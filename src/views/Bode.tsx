@@ -5,8 +5,9 @@ import uPlot from 'uplot';
 import { bodeEta, bodeMaxHz, bodePlan, bodeSlow, fmtHz } from '../device';
 import { bodeResults, spanAtLeast, unwrapPhase, wrap180, type BodePt, type BodeResults } from '../dsp';
 import * as io from '../io';
-import { AXIS, Plot, legendIn, legendValue } from '../Plot';
-import { useDev } from '../store';
+import { axis, Plot, legendIn, legendValue } from '../Plot';
+import { useDev, type Theme } from '../store';
+import { colors } from '../theme';
 import { Btn, Panel, Row, Seg, Select, Stat } from '../ui';
 
 export function Bode() {
@@ -53,14 +54,14 @@ export function Bode() {
           <svg viewBox="0 0 280 120" className="w-full text-muted" fill="none" stroke="currentColor" strokeWidth="1.5">
             <rect x="8" y="42" width="56" height="36" rx="4" />
             <text x="36" y="64" textAnchor="middle" fill="currentColor" stroke="none" fontSize="11">GEN</text>
-            <rect x="130" y="42" width="56" height="36" rx="4" stroke="#3b82f6" />
-            <text x="158" y="64" textAnchor="middle" fill="#3b82f6" stroke="none" fontSize="11">DUT</text>
+            <rect x="130" y="42" width="56" height="36" rx="4" className="stroke-accent" />
+            <text x="158" y="64" textAnchor="middle" className="fill-accent" stroke="none" fontSize="11">DUT</text>
             <path d="M64 60 H130" />
-            <path d="M96 60 V20 H244" stroke="#facc15" />
-            <path d="M186 60 H244" stroke="#22d3ee" />
+            <path d="M96 60 V20 H244" className="stroke-ch1" />
+            <path d="M186 60 H244" className="stroke-ch2" />
             <circle cx="96" cy="60" r="3" fill="currentColor" />
-            <text x="250" y="24" fill="#facc15" stroke="none" fontSize="11">CH1</text>
-            <text x="250" y="64" fill="#22d3ee" stroke="none" fontSize="11">CH2</text>
+            <text x="250" y="24" className="fill-ch1" stroke="none" fontSize="11">CH1</text>
+            <text x="250" y="64" className="fill-ch2" stroke="none" fontSize="11">CH2</text>
             <text x="8" y="108" fill="currentColor" stroke="none" fontSize="10">CH1 = DUT input · CH2 = DUT output</text>
           </svg>
         </Panel>
@@ -86,13 +87,22 @@ type Point = BodePt;
 type Cur = { a: number; b: number; drag: 'a' | 'b' | null };
 const at = (i: number, n: number) => Math.min(i, n - 1);
 
+// The x window of the plot just destroyed. A theme change rebuilds the plot for its colours, so only
+// that rebuild takes a drag-zoom over; toggling the cursors still starts from the full range.
+type Zoom = { theme: Theme; min?: number; max?: number };
+function restoreZoom(u: uPlot, z: Zoom | null, theme: Theme) {
+  if (z && z.theme !== theme && z.min != null && z.max != null) u.setScale('x', { min: z.min, max: z.max });
+}
+
 // The gain/phase chart. uPlot's live legend sits in the panel header: the hovered point's values.
 // f0/f1/f2 tags and the A/B lines are painted by uPlot's draw hook; A/B are dragged on uPlot's overlay.
 function ResponseChart({ pts, res, progress, slow }: { pts: Point[]; res: BodeResults; progress: number | null; slow: number | null }) {
   const legend = useRef<HTMLDivElement>(null);
   const cursors = useDev((s) => s.bodeCursors);
+  const theme = useDev((s) => s.theme);
   const setView = useDev((s) => s.set);
   const plot = useRef<uPlot | null>(null);
+  const zoom = useRef<Zoom | null>(null);
   const marks = useRef(res); // read by the draw hook, so new results need no plot rebuild
   const cur = useRef<Cur>({ a: 0, b: Math.max(0, pts.length - 1), drag: null }); // A first, B last
   const onMove = useRef(() => {}); // the readout re-renders on a drag (set by CursorReadout)
@@ -105,18 +115,18 @@ function ResponseChart({ pts, res, progress, slow }: { pts: Point[]; res: BodeRe
     legend: legendIn(legend),
     cursor: { y: false, drag: { x: !cursors } }, // with cursors on, a drag moves a line instead of zooming
     hooks: {
-      ready: [(u) => { plot.current = u; if (cursors) bindCursors(u, cur.current, () => onMove.current()); }],
+      ready: [(u) => { plot.current = u; restoreZoom(u, zoom.current, theme); if (cursors) bindCursors(u, cur.current, () => onMove.current()); }],
       draw: [(u) => drawMarks(u, marks.current, cursors ? cur.current : null)],
-      destroy: [() => { plot.current = null; }],
+      destroy: [(u) => { zoom.current = { theme, min: u.scales.x.min, max: u.scales.x.max }; plot.current = null; }],
     },
     scales: { x: { time: false, distr: 3, log: 10 }, db: { range: (_u, mn, mx) => spanAtLeast(mn, mx, 6) }, ph: { range: (_u, mn, mx) => spanAtLeast(mn, mx, 90) } },
     axes: [
-      { ...AXIS, values: (_u, t) => t.map((v) => (v == null ? '' : fmtHz(v, true))) },
-      { ...AXIS, scale: 'db', size: 64, values: (_u, t) => t.map((v) => (v == null ? '' : `${v} dB`)) },
-      { ...AXIS, scale: 'ph', side: 1, size: 48, grid: { show: false }, values: (_u, t) => t.map((v) => (v == null ? '' : `${v}°`)) },
+      { ...axis(), values: (_u, t) => t.map((v) => (v == null ? '' : fmtHz(v, true))) },
+      { ...axis(), scale: 'db', size: 64, values: (_u, t) => t.map((v) => (v == null ? '' : `${v} dB`)) },
+      { ...axis(), scale: 'ph', side: 1, size: 48, grid: { show: false }, values: (_u, t) => t.map((v) => (v == null ? '' : `${v}°`)) },
     ],
-    series: SERIES,
-  }), [cursors]);
+    series: series(),
+  }), [cursors, theme]);
   const data = useMemo<uPlot.AlignedData>(() => [pts.map((p) => p.f), pts.map((p) => p.db), pts.map((p) => p.ph)], [pts]);
   const right = (
     <div className="flex items-center gap-3">
@@ -175,8 +185,6 @@ function Results({ pts, res, planned }: { pts: Point[]; res: BodeResults; planne
   );
 }
 
-const TAG = '#8b949e', LINE = '#3b82f6'; // axis grey, accent
-
 // Vertical marks on the plot area: the analysis' f0/f1/f2 (dotted, top row) and the A/B lines (solid,
 // second row). Canvas pixels throughout (valToPos with `true`, bbox, pxRatio).
 function drawMarks(u: uPlot, res: BodeResults, cur: Cur | null) {
@@ -191,7 +199,7 @@ function drawMarks(u: uPlot, res: BodeResults, cur: Cur | null) {
     if (m.f == null) continue;
     const x = Math.round(u.valToPos(m.f, 'x', true)), w = ctx.measureText(m.label).width;
     if (x < bbox.left || x > right) continue;
-    ctx.strokeStyle = ctx.fillStyle = m.solid ? LINE : TAG;
+    ctx.strokeStyle = ctx.fillStyle = m.solid ? colors().accent : colors().muted;
     ctx.setLineDash(m.solid ? [] : [2 * px, 3 * px]);
     ctx.beginPath();
     ctx.moveTo(x, bbox.top);
@@ -248,10 +256,10 @@ const signed = (v: number) => `${sign(v)}${Math.abs(v).toFixed(1)}`;
 const hzOrDash = (f: number | null) => (f === null ? '—' : fmtHz(f, true));
 
 // Series with their live-legend labels and values.
-const SERIES: uPlot.Series[] = [
+const series = (): uPlot.Series[] => [
   { label: 'f', value: legendValue(fmtHz) },
-  { label: 'Gain CH2/CH1', scale: 'db', stroke: '#facc15', width: 2, points: { size: 4 }, value: legendValue((v) => `${v.toFixed(2)} dB`) },
-  { label: 'Phase', scale: 'ph', stroke: '#22d3ee', width: 1.5, dash: [6, 4], points: { size: 3 }, value: legendValue((v) => `${v.toFixed(1)}°`) },
+  { label: 'Gain CH2/CH1', scale: 'db', stroke: colors().ch[0], width: 2, points: { size: 4 }, value: legendValue((v) => `${v.toFixed(2)} dB`) },
+  { label: 'Phase', scale: 'ph', stroke: colors().ch[1], width: 1.5, dash: [6, 4], points: { size: 3 }, value: legendValue((v) => `${v.toFixed(1)}°`) },
 ];
 
 // Round stops below the sine ceiling, then the ceiling itself, so the highest frequency is selectable.

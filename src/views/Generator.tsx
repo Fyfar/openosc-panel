@@ -177,11 +177,11 @@ function Preview({ g, model }: { g: Gen; model: Model }) {
   return (
     <Panel title="Preview" right={<span className="font-mono text-[11px] text-muted">{label}</span>}>
       <svg viewBox="0 0 800 180" className="h-44 w-full" preserveAspectRatio="none">
-        {[0, 1, 2, 3].map((i) => <line key={i} x1={i * 200} x2={i * 200} y1="0" y2="180" stroke="#30363d" strokeDasharray="3 5" />)}
-        <line x1="0" x2="800" y1={y(hi)} y2={y(hi)} stroke="#8b949e55" strokeDasharray="6 6" />
-        <line x1="0" x2="800" y1={y(lo)} y2={y(lo)} stroke="#8b949e55" strokeDasharray="6 6" />
+        {[0, 1, 2, 3].map((i) => <line key={i} x1={i * 200} x2={i * 200} y1="0" y2="180" className="stroke-chart-grid" strokeDasharray="3 5" />)}
+        <line x1="0" x2="800" y1={y(hi)} y2={y(hi)} className="stroke-muted" strokeOpacity={1 / 3} strokeDasharray="6 6" />
+        <line x1="0" x2="800" y1={y(lo)} y2={y(lo)} className="stroke-muted" strokeOpacity={1 / 3} strokeDasharray="6 6" />
         <g transform={`translate(0 ${y(hi)})`}>
-          <path d={path(g.shape, g.duty, 800, (hi - lo) * 160, 4)} fill="none" stroke={g.out ? '#22c55e' : '#3b82f6'} strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
+          <path d={path(g.shape, g.duty, 800, (hi - lo) * 160, 4)} fill="none" className={g.out ? 'stroke-success' : 'stroke-accent'} strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
         </g>
       </svg>
     </Panel>
@@ -236,7 +236,7 @@ function OutputPanel({ g, model, over, set }: { g: Gen; model: Model; over: bool
         disabled={over}
         className={clsx(
           'flex w-full items-center justify-center gap-2 rounded-lg border py-4 text-base font-bold transition-all disabled:opacity-40',
-          g.out ? 'border-success bg-success/15 text-success shadow-[0_0_24px_rgba(34,197,94,0.25)]' : 'border-border bg-canvas text-muted hover:text-fg',
+          g.out ? 'border-success bg-success/15 text-success shadow-[0_0_24px_color-mix(in_srgb,var(--color-success)_var(--glow-box),transparent)]' : 'border-border bg-canvas text-muted hover:text-fg',
         )}
       >
         <Power size={18} /> {g.out ? 'ON' : 'OFF'}

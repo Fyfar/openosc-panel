@@ -1,13 +1,14 @@
 import { clsx } from 'clsx';
 import {
-  Activity, AudioWaveform, Camera, ChartSpline, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  MoreVertical, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, X,
+  Activity, AudioWaveform, Camera, ChartSpline, Check, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
+  MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { fmtHz, FW, SHAPES, SWITCH_MS, type Mode } from './device';
 import * as io from './io';
-import { unsavedData, useDev } from './store';
+import { THEMES, unsavedData, useDev } from './store';
+import { setTheme } from './theme';
 import { Btn } from './ui';
 import version from '../VERSION?raw';
 import { Dmm } from './views/Dmm';
@@ -75,7 +76,7 @@ function Header() {
             aria-label={t.label}
             className={clsx(
               'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
-              mode === t.id ? 'bg-accent text-white' : 'text-muted hover:text-fg',
+              mode === t.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg',
             )}
           >
             {t.icon}
@@ -107,6 +108,7 @@ function Header() {
         </Btn>
         <Btn onClick={() => set({ shot: true })} title="Device screenshot (DISP:DATA?)"><Camera size={14} /></Btn>
         <Btn active={con} onClick={() => set({ console: !con })} title="SCPI console"><SquareTerminal size={14} /></Btn>
+        <ThemePicker />
         <div className="relative">
           <Btn onClick={() => setMenu(!menu)} title="More"><MoreVertical size={14} /></Btn>
           {menu && (
@@ -119,6 +121,26 @@ function Header() {
         </div>
       </div>
     </header>
+  );
+}
+
+// A native popover: closes on Escape or a click outside. It stays open on a pick, to compare themes.
+function ThemePicker() {
+  const theme = useDev((s) => s.theme);
+  return (
+    <>
+      <Btn popoverTarget="theme-menu" title="Theme" className="[anchor-name:--theme]"><Palette size={14} /></Btn>
+      <div id="theme-menu" popover="auto" className="inset-auto mt-1 mr-0 w-56 rounded-md border border-border bg-panel p-1 text-sm font-normal text-fg shadow-xl [position-anchor:--theme] [position-area:bottom_span-left]">
+        {THEMES.map((t) => (
+          <button key={t.id} onClick={() => setTheme(t.id)} aria-pressed={t.id === theme} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface">
+            <span data-swatch={t.id} className="h-4 w-4 shrink-0 rounded-full border border-muted" />
+            <span className="flex-1">{t.label}</span>
+            <span className="text-[11px] text-muted">{t.kind}</span>
+            <Check size={14} className={t.id === theme ? 'text-accent' : 'invisible'} />
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -217,6 +239,7 @@ function ConnectScreen() {
       <div className="w-full max-w-lg space-y-4">
         <div className="flex items-center gap-2 text-lg font-semibold">
           <Activity size={22} className="text-accent" /> OpenOSC Panel
+          <div className="-my-0.5 ml-auto flex"><ThemePicker /></div>
         </div>
         <div className="rounded-lg border border-border bg-panel p-5">
           <h1 className="text-xl font-semibold">Connect your ZT703S or ZT706S</h1>
@@ -257,7 +280,7 @@ function Console() {
         <button aria-label="Close console" onClick={() => useDev.getState().set({ console: false })} className="text-muted hover:text-fg"><X size={15} /></button>
       </div>
       <div className="flex-1 overflow-auto p-3 font-mono text-xs leading-5">
-        {log.map((l, i) => <div key={i} className={clsx('break-all', l.startsWith('>') ? 'text-accent' : 'text-fg')}>{l}</div>)}
+        {log.map((l, i) => <div key={i} className={clsx('break-all', l.startsWith('>') ? 'text-command' : 'text-fg')}>{l}</div>)}
         <div ref={end} />
       </div>
       <input
@@ -300,7 +323,8 @@ function ScreenshotDialog() {
           <h2 className="text-sm font-semibold">Device screenshot <span className="font-normal text-muted">{size}{ms ? ` · ${ms} ms` : ''}</span></h2>
           <button aria-label="Close" onClick={close} className="text-muted hover:text-fg"><X size={16} /></button>
         </div>
-        <div className="flex aspect-[4/3] w-[640px] max-w-full items-center justify-center rounded border border-border bg-black">
+        {/* Black behind the device screen in every theme; while loading, the spinner needs the theme's plot colour. */}
+        <div className={clsx('flex aspect-[4/3] w-[640px] max-w-full items-center justify-center rounded border border-border', url ? 'bg-black' : 'bg-plot')}>
           {url ? <img ref={img} src={url} alt="Device screen" onLoad={(e) => setSize(`· ${e.currentTarget.naturalWidth}×${e.currentTarget.naturalHeight}`)} className="h-full w-full object-contain [image-rendering:pixelated]" /> : <Loader2 className="animate-spin text-muted" />}
         </div>
         <div className="mt-3 flex justify-end gap-2">

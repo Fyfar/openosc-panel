@@ -1,13 +1,14 @@
 // Self-check for the pure logic: typed frequency, DMM scaling, Bode maths/plan/restore,
 // scope measurements and generator command order. Run: `npm run check`.
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { bodeEta, bodePlan, bodeSlow, decidesHigh, dmmScale, fmtStable, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, parseHz, parseSI, scaleFor, startsFreqEntry, VDIV_MV, type TrigType } from '../src/device.ts';
 import { addStat, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, type FftWindow, type Frame } from '../src/dsp.ts';
 import { parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
 import { genDiff } from '../src/io/gen.ts';
-import { unsavedData, useDev } from '../src/store.ts';
+import { initialTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
 
 let checks = 0;
@@ -732,6 +733,80 @@ for (const [s, want, what] of [
   const fast = median(() => decimate(r, 0, x1, cols)), raw = median(rawScan);
   assert.ok(raw / fast >= 2, `decimate ${fast.toFixed(2)} ms vs raw scan ${raw.toFixed(2)} ms`);
   checks++;
+}
+
+// --- themes: a saved choice is trusted only if it names a theme. A token a theme forgets silently
+// shows the default dark colour there, and a literal colour in a component ignores every theme ---
+{
+  for (const [saved, id] of [
+    ['dark', 'dark'], ['carbon', 'carbon'], ['datasheet', 'datasheet'], ['frontpanel', 'frontpanel'],
+    [null, 'dark'], ['', 'dark'], ['solarized', 'dark'], ['constructor', 'dark'],
+  ] as const) {
+    assert.equal(initialTheme(saved), id, `initialTheme(${saved})`);
+    checks++;
+  }
+  const src = new URL('../src/', import.meta.url);
+  const css = readFileSync(new URL('index.css', src), 'utf8');
+  const block = (head: string) => css.split(`\n${head} {`)[1]?.split('\n}')[0] ?? '';
+  const tokens = (head: string) => [...block(head).matchAll(/(--(?:color|glow|trig)-[\w-]+):/g)].map((m) => m[1]).sort();
+  const base = tokens('@theme static');
+  assert.ok(base.includes('--color-plot') && base.includes('--glow-text') && base.includes('--trig-alpha'), `default theme tokens: ${base}`);
+  for (const { id } of THEMES.slice(1)) {
+    assert.deepEqual(tokens(`[data-theme='${id}']`), base, `theme ${id} defines exactly the default's tokens`);
+    checks++;
+  }
+  // WCAG contrast of text on its background, for pairs that were once unreadable or look alike.
+  const lum = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  for (const { id } of THEMES) {
+    const body = block(id === 'dark' ? '@theme static' : `[data-theme='${id}']`);
+    const of = (name: string) => body.match(new RegExp(`--color-${name}: (#[0-9a-f]{6});`))?.[1] ?? assert.fail(`${id}: no #rrggbb --color-${name}`);
+    for (const [text, on] of [['on-border', 'border'], ['command', 'panel'], ['muted', 'plot']] as const) {
+      const ratio = contrast(of(text), of(on));
+      assert.ok(ratio >= 4.5, `${id}: ${text} on ${on} is ${ratio.toFixed(2)}:1`);
+      checks++;
+    }
+    assert.notEqual(of('command'), of('fg'), `${id}: sent console commands stand apart from replies`);
+    checks++;
+  }
+  // bg-black stays allowed: dialog backdrops and the device screenshot are the same in every theme.
+  const hues = 'slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose';
+  const utils = 'text|border(?:-[trblxyse])?|ring|outline|fill|stroke|shadow|accent|caret|decoration|divide|placeholder|from|via|to';
+  const literal = new RegExp([
+    '#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\\b',
+    '\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\(',
+    `\\b(?:bg|${utils})-(?:(?:${hues})-\\d{2,3}|white)\\b`,
+    `\\b(?:${utils})-black\\b`,
+    '([\'"`])(?:white|black|red|green|blue|yellow|orange|purple|cyan|magenta|gray|grey|silver)\\1',
+  ].join('|'), 'g');
+  // Comments are dropped first: an issue number such as #123 reads as a colour.
+  const literals = (code: string) => code.replace(/\/\*[\s\S]*?\*\/|(?<![:'"`])\/\/.*/g, '').match(literal) ?? [];
+  // Planted violations: a pattern that stops matching would pass the scan below for ever.
+  for (const bad of [
+    "'#fff'", 'bg-[#07090d]', 'rgba(0,0,0,0.5)', 'hsl(0 0% 50%)', 'oklch(0.7 0.1 200)', 'className="border-white"',
+    'border-t-black', 'text-red-500', 'bg-sky-400/20', 'fill="white"', "g.fillStyle = 'red'", "'https://x' + '#fff'",
+  ]) {
+    assert.ok(literals(bad).length, `caught as a literal colour: ${bad}`);
+    checks++;
+  }
+  for (const fine of [
+    '// see issue #123', '{/* #fff */}', 'bg-black/60', 'text-amber bg-amber/10', 'tone="success"', 'colors().ch',
+    'color-mix(in srgb, var(--color-ch1) 33%, transparent)',
+  ]) {
+    assert.deepEqual(literals(fine), [], `not a literal colour: ${fine}`);
+    checks++;
+  }
+  const found = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f))
+    .flatMap((f) => literals(readFileSync(new URL(f, src), 'utf8')).map((m) => `${f}: ${m}`));
+  assert.deepEqual(found, [], 'colours come from the theme tokens (index.css)');
+  checks += 2;
 }
 
 console.log(`check-logic: ${checks} checks passed`);
