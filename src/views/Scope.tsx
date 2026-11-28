@@ -5,8 +5,9 @@ import { decidesHigh, fmtStable, fmtTime, fmtVolt, genHalvesScope, HALVED_NOTE, 
 import { measure, type Frame, type Meas } from '../dsp';
 import * as io from '../io';
 import { useDev, type Channel, type CursorMode, type State } from '../store';
+import { colors } from '../theme';
 import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, strokeGrid, Toggle } from '../ui';
-import { COLOR as FFT_COLOR, fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
+import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
 import { TriggerBody, trigText } from './ScopeTrigger';
 
 // Roll runs with Auto sweep from 200 ms/div (wiki: Oscilloscope → Roll mode), Edge trigger only
@@ -96,7 +97,7 @@ export function Scope() {
           </div>
         </div>
 
-        <div className="relative overflow-hidden rounded-lg border border-border bg-[#07090d]">
+        <div className="relative overflow-hidden rounded-lg border border-border bg-plot">
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-3 py-1.5 font-mono text-[11px] text-muted">
             <span>
               {fmtTime(tb)}/div · {fmtSps(status.srate)}{halved && <span className="text-amber" title={HALVED_NOTE}> (GEN: max /2)</span>} · {(s.mdepth / 1024).toFixed(0)}K pts
@@ -157,7 +158,7 @@ function Fold({ title, summary, open, onToggle, color, lead, tail, children }: {
   title: string; summary: string; open: boolean; onToggle: () => void; color?: string; lead?: React.ReactNode; tail?: React.ReactNode; children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-lg border border-border bg-panel" style={{ borderColor: open && color ? `${color}55` : undefined }}>
+    <section className="rounded-lg border border-border bg-panel" style={{ borderColor: open && color ? `color-mix(in srgb, ${color} 33.33%, transparent)` : undefined }}>
       <div className="flex items-center gap-2 px-3">
         {lead}
         <button onClick={onToggle} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-2 py-2.5 text-left text-sm font-semibold">
@@ -196,8 +197,8 @@ function Sidebar({ s, set, setCh, say }: {
             aria-label={`Switch CH${i + 1} ${c.on ? 'off' : 'on'}`}
             aria-pressed={c.on}
             title={c.on && !other.on ? 'The last enabled channel cannot be switched off' : c.on ? 'Switch off' : 'Switch on'}
-            className="flex h-5 w-9 shrink-0 items-center justify-center rounded font-mono text-[11px] font-bold text-black disabled:cursor-not-allowed"
-            style={{ background: c.on ? CH_COLOR[i] : '#30363d' }}
+            className={clsx('flex h-5 w-9 shrink-0 items-center justify-center rounded font-mono text-[11px] font-bold disabled:cursor-not-allowed', c.on ? 'text-on-channel' : 'text-on-border')}
+            style={{ background: c.on ? CH_COLOR[i] : 'var(--color-border)' }}
           >
             {c.on ? 'ON' : 'OFF'}
           </button>
@@ -351,7 +352,7 @@ function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const st = useDev.getState(), c = ref.current!, k = cur.current;
-      const now = [io.scopeData.frames, st.scope, st.cursors, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
+      const now = [io.scopeData.frames, st.scope, st.cursors, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
       if (now.every((v, i) => v === last[i])) return;
       last = now;
       draw(c, st.scope, io.scopeData.frames, k, st.cursors);
@@ -376,7 +377,7 @@ function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], cur: Cur
   drawMarkers(g, W, H, s, dpr);
 
   if (!frames.length) {
-    g.fillStyle = '#8b949e';
+    g.fillStyle = colors().muted;
     g.font = `${13 * dpr}px "Geist Variable", sans-serif`;
     g.textAlign = 'center';
     g.fillText('Waiting for a frame…', W / 2, H / 2 - 12 * dpr);
@@ -401,7 +402,7 @@ function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number
   for (let i = 1; i < 8; i++) { g.moveTo(0, i * dy); g.lineTo(W, i * dy); }
   strokeGrid(g, dpr);
   // Centre cross and its ticks: one path, one stroke.
-  g.strokeStyle = '#5a6678';
+  g.strokeStyle = colors().axis;
   g.beginPath();
   g.moveTo(W / 2, 0); g.lineTo(W / 2, H);
   g.moveTo(0, H / 2); g.lineTo(W, H / 2);
@@ -415,7 +416,7 @@ function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, 
   const vd = vdiv(ch), offs = ch.offsetDiv * vd, dy = H / 8;
   const Y = (v: number) => H / 2 - ((v + offs) / vd) * dy;
   const lo = f.lo ?? f.volts, hi = f.hi ?? f.volts, n = lo.length;
-  g.strokeStyle = CH_COLOR[f.ch];
+  g.strokeStyle = colors().ch[f.ch];
   g.lineWidth = 1.3 * dpr;
   g.beginPath();
   let started = false;
@@ -436,7 +437,7 @@ function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, 
 // or L. Dots carry less ink than dashes, so that line is stronger to read alike (owner, bench 0.17.0).
 function levelLine(g: CanvasRenderingContext2D, W: number, y: number, color: string, tag: 'T' | 'H' | 'L', dpr: number) {
   const decides = tag === 'T';
-  g.strokeStyle = color + (decides ? '55' : 'cc');
+  g.strokeStyle = color + (decides ? colors().trigAlpha : 'cc');
   g.setLineDash(decides ? [6 * dpr, 6 * dpr] : [2 * dpr, 3 * dpr]);
   g.lineWidth = decides ? 1 : dpr;
   line(g, 0, y, W, y);
@@ -450,23 +451,24 @@ function drawMarkers(g: CanvasRenderingContext2D, W: number, H: number, s: State
     if (!ch.on) return;
     const vd = vdiv(ch), offs = ch.offsetDiv * vd;
     const Y = (v: number) => H / 2 - ((v + offs) / vd) * dy;
-    marker(g, 0, clampY(Y(0), H), CH_COLOR[i], String(i + 1), 'right', dpr);
+    const color = colors().ch[i];
+    marker(g, 0, clampY(Y(0), H), color, String(i + 1), 'right', dpr);
     if (s.trig.src !== i + 1) return;
     const t = s.trig;
-    if (!isBand(t.type)) return levelLine(g, W, clampY(Y(t.level), H), CH_COLOR[i], 'T', dpr);
+    if (!isBand(t.type)) return levelLine(g, W, clampY(Y(t.level), H), color, 'T', dpr);
     const high = decidesHigh(t);
-    levelLine(g, W, clampY(Y(t.lvHigh), H), CH_COLOR[i], high ? 'T' : 'H', dpr);
-    levelLine(g, W, clampY(Y(t.lvLow), H), CH_COLOR[i], high ? 'L' : 'T', dpr);
+    levelLine(g, W, clampY(Y(t.lvHigh), H), color, high ? 'T' : 'H', dpr);
+    levelLine(g, W, clampY(Y(t.lvLow), H), color, high ? 'L' : 'T', dpr);
   });
   const xTrig = (s.trig.pos / 100) * W;
-  g.fillStyle = '#f59e0b';
+  g.fillStyle = colors().amber;
   g.beginPath();
   g.moveTo(xTrig - 6 * dpr, 0); g.lineTo(xTrig + 6 * dpr, 0); g.lineTo(xTrig, 8 * dpr);
   g.fill();
 }
 
 function drawCursors(g: CanvasRenderingContext2D, W: number, H: number, cur: Cur, mode: CursorMode, dpr: number) {
-  g.strokeStyle = g.fillStyle = '#3b82f6';
+  g.strokeStyle = g.fillStyle = colors().accent;
   g.lineWidth = 1.5 * dpr;
   g.font = `${11 * dpr}px "Geist Mono Variable", monospace`;
   g.setLineDash([5 * dpr, 4 * dpr]);
@@ -487,7 +489,7 @@ function marker(g: CanvasRenderingContext2D, x: number, y: number, color: string
   if (dir === 'right') { g.moveTo(x0, y - h / 2); g.lineTo(x0 + w - 5 * dpr, y - h / 2); g.lineTo(x0 + w, y); g.lineTo(x0 + w - 5 * dpr, y + h / 2); g.lineTo(x0, y + h / 2); }
   else { g.moveTo(x0 + w, y - h / 2); g.lineTo(x0 + 5 * dpr, y - h / 2); g.lineTo(x0, y); g.lineTo(x0 + 5 * dpr, y + h / 2); g.lineTo(x0 + w, y + h / 2); }
   g.fill();
-  g.fillStyle = '#000';
+  g.fillStyle = colors().onChannel;
   g.font = `bold ${10 * dpr}px "Geist Mono Variable", monospace`;
   g.fillText(text, x0 + (dir === 'right' ? 3 : 7) * dpr, y + 3.5 * dpr);
 }
@@ -511,7 +513,7 @@ function savePng(trace: HTMLCanvasElement, spectrum: HTMLCanvasElement | null) {
   const top = trace.height + (spectrum?.height ?? 0);
   out.width = W; // resizing resets the context
   out.height = top + lines.length * row + 2 * pad;
-  g.fillStyle = '#07090d';
+  g.fillStyle = colors().plot;
   g.fillRect(0, 0, out.width, out.height);
   g.drawImage(trace, 0, 0);
   if (spectrum) g.drawImage(spectrum, 0, trace.height);
@@ -527,7 +529,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
   add([
     `${fmtTime(TIMEBASES[s.tb])}/div`, fmtSps(scopeStatus.srate), `${(s.mdepth / 1024).toFixed(0)}K pts`,
     `trigger ${trigText(s.trig)}`,
-  ], ' · ', '#8b949e');
+  ], ' · ', colors().muted);
   s.ch.forEach((c, i) => {
     if (!c.on) return;
     const f = io.scopeData.frames.find((fr) => fr.ch === i), m = f && readouts(f);
@@ -536,13 +538,13 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
       parts.push(`Freq ${m.src === 'SPEC' ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}`, `Vpp ${fmtStable(m.vpp, 'V', 4).text}`);
       if (m.clipped) notes.push(`CH${i + 1} clipped: Vpp reads low. Raise volts/div or move the trace.`);
     }
-    add(parts, '   ', CH_COLOR[i]);
+    add(parts, '   ', colors().ch[i]);
   });
   if (withFft) {
     const fft = fftPngText();
-    add(fft.cells, '   ', FFT_COLOR);
+    add(fft.cells, '   ', colors().fft);
     notes.push(...fft.notes);
   }
-  for (const note of notes) add(note.split(' '), ' ', '#f59e0b');
+  for (const note of notes) add(note.split(' '), ' ', colors().amber);
   return lines;
 }

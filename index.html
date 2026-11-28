@@ -7,6 +7,8 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233b82f6' stroke-width='2.5'%3E%3Cpath d='M22 12h-4l-3 9L9 3l-3 9H2'/%3E%3C/svg%3E" />
     <title>OpenOSC Panel</title>
+    <!-- Before the first paint, so a light theme never flashes dark. src/theme.ts owns the key. -->
+    <script>try { document.documentElement.dataset.theme = localStorage.getItem('openosc-panel.theme'); } catch {}</script>
   </head>
   <body>
     <div id="root"></div>

@@ -5,6 +5,7 @@ import '@fontsource-variable/geist-mono';
 import './index.css';
 import { App } from './App';
 import './pwa';
+import { loadTheme } from './theme';
 
 // A render error would otherwise blank the page while the device keeps running (generator on).
 class Crash extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -19,12 +20,14 @@ class Crash extends Component<{ children: ReactNode }, { error: Error | null }> 
           <h1 className="text-lg font-semibold">The panel crashed</h1>
           <p className="text-muted">The device keeps its last settings: a running generator stays on. Reload to reconnect.</p>
           <pre className="overflow-auto rounded bg-canvas p-2 font-mono text-xs text-danger">{error.message}</pre>
-          <button onClick={() => location.reload()} className="rounded-md border border-accent bg-accent px-3 py-1.5 text-xs font-semibold text-white">Reload</button>
+          <button onClick={() => location.reload()} className="rounded-md border border-accent bg-accent px-3 py-1.5 text-xs font-semibold text-on-accent">Reload</button>
         </div>
       </div>
     );
   }
 }
+
+loadTheme();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

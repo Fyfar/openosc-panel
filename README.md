@@ -65,6 +65,8 @@ install, no backend. Your data never leaves your machine.
 - The panel switches the device between its scope and multimeter modes for you, in about a
   second.
 - For advanced users: a console to send the firmware's text commands (SCPI) directly.
+- **Four colour themes**, two dark and two light, for the whole app. Pick one with the palette
+  button; it is remembered.
 - Install it as an app from the browser's address bar: no installer, and it works offline once
   you've opened it online.
 
@@ -102,7 +104,8 @@ The stock firmware has no remote control, so the panel can't connect to it. Two 
   device. The generator keeps running across the switch.
 - The multimeter recording is kept until you press **Clear data**. At 1.8 million readings
   logging stops: export the CSV, then clear to start a new one.
-- Settings, scope captures and Bode results are not saved between visits.
+- Apart from your colour theme and the multimeter recording, nothing is saved between visits:
+  panel settings, scope captures and Bode results start fresh.
 - Each online launch loads the latest version. If a new one comes out while the panel is open,
   it asks first (**Update** / **Later**) and never reloads on its own, so an unsaved log is safe.
 - One device, one tab: the serial port is exclusive.

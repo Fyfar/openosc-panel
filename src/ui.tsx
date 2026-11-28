@@ -1,8 +1,10 @@
 import { clsx } from 'clsx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Children, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { colors } from './theme';
 
-export const CH_COLOR = ['#facc15', '#22d3ee'];
+// For DOM styles; canvas code takes colors().ch.
+export const CH_COLOR = ['var(--color-ch1)', 'var(--color-ch2)'];
 
 // A typed number (parseSI notation): shows fmt(value), focus selects it, Enter or blur commits. Text left
 // as shown commits nothing: the field shows rounded digits, so applying them would change the value, or
@@ -35,7 +37,7 @@ export function SiField({ value, fmt, onCommit, label, inputRef, disabled, class
 
 // The division grid of the scope trace and the FFT: strokes the current path dotted.
 export function strokeGrid(g: CanvasRenderingContext2D, dpr: number) {
-  g.strokeStyle = '#465263';
+  g.strokeStyle = colors().grid;
   g.lineWidth = 1;
   g.setLineDash([2 * dpr, 3 * dpr]);
   g.stroke();
@@ -102,7 +104,7 @@ export function Seg<T extends string | number>({ value, options, onChange, size 
           className={clsx(
             'flex-1 rounded-[5px] font-medium whitespace-nowrap transition-colors disabled:opacity-35',
             size === 'sm' ? 'px-3 py-1 text-xs' : 'px-2 py-0.5 text-[11px]',
-            o.id === value ? 'bg-accent text-white' : 'text-muted hover:text-fg',
+            o.id === value ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg',
           )}
         >
           {o.label}
@@ -124,7 +126,7 @@ export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChang
         onClick={() => onChange(!on)}
         className={clsx('relative h-5 w-9 shrink-0 rounded-full transition-colors', on ? 'bg-accent' : 'bg-surface border border-border')}
       >
-        <span className={clsx('absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all', on ? 'left-[18px]' : 'left-0.5')} />
+        <span className={clsx('absolute top-0.5 h-4 w-4 rounded-full transition-all', on ? 'left-[18px] bg-knob' : 'left-0.5 bg-knob-off')} />
       </button>
     </label>
   );
@@ -174,22 +176,23 @@ export function Select<T extends string | number>({ value, options, onChange, la
   );
 }
 
-export function Btn({ children, onClick, tone = 'neutral', active, className, title, disabled }: {
+export function Btn({ children, onClick, tone = 'neutral', active, className, title, disabled, popoverTarget }: {
   children: ReactNode; onClick?: () => void; tone?: 'neutral' | 'accent' | 'success' | 'danger' | 'amber';
-  active?: boolean; className?: string; title?: string; disabled?: boolean;
+  active?: boolean; className?: string; title?: string; disabled?: boolean; popoverTarget?: string;
 }) {
   const tones = {
     neutral: active ? 'border-accent/60 bg-accent/15 text-fg' : 'border-border bg-surface text-fg hover:border-muted',
-    accent: 'border-accent bg-accent text-white hover:brightness-110',
-    success: active ? 'border-success bg-success text-black' : 'border-success/40 bg-success/10 text-success hover:bg-success/20',
-    danger: active ? 'border-danger bg-danger text-white' : 'border-danger/40 bg-danger/10 text-danger hover:bg-danger/20',
-    amber: active ? 'border-amber bg-amber text-black' : 'border-amber/40 bg-amber/10 text-amber hover:bg-amber/20',
+    accent: 'border-accent bg-accent text-on-accent hover:brightness-110',
+    success: active ? 'border-success bg-success text-on-fill' : 'border-success/40 bg-success/10 text-success hover:bg-success/20',
+    danger: active ? 'border-danger bg-danger text-on-danger' : 'border-danger/40 bg-danger/10 text-danger hover:bg-danger/20',
+    amber: active ? 'border-amber bg-amber text-on-fill' : 'border-amber/40 bg-amber/10 text-amber hover:bg-amber/20',
   };
   return (
     <button
       title={title}
       disabled={disabled}
       onClick={onClick}
+      popoverTarget={popoverTarget}
       className={clsx('inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-40', tones[tone], className)}
     >
       {children}
@@ -215,7 +218,7 @@ export function Slider({ label, value, min, max, step, show, onChange, color }: 
         <span className="text-muted">{label}</span>
         <span className="font-mono tabular-nums" style={{ color }}>{show}</span>
       </div>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} onDoubleClick={() => onChange(0)} className="w-full" style={{ accentColor: color ?? '#3b82f6' }} />
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} onDoubleClick={() => onChange(0)} className="w-full" style={{ accentColor: color ?? 'var(--color-accent)' }} />
     </label>
   );
 }

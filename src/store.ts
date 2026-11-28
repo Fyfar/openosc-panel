@@ -2,6 +2,16 @@ import { create } from 'zustand';
 import type { DmmFunc, HoldMode, Mode, Model, Profile, Shape, TrigType, TrigWhen } from './device';
 import { emptyStats, type DmmStats, type FftSpan, type FftWindow } from './dsp';
 
+// Colour themes; their colours are in index.css. The first is the default.
+export const THEMES = [
+  { id: 'dark', label: 'Dark', kind: 'dark' },
+  { id: 'carbon', label: 'Carbon', kind: 'dark' },
+  { id: 'datasheet', label: 'Datasheet', kind: 'light' },
+  { id: 'frontpanel', label: 'Front Panel', kind: 'light' },
+] as const;
+export type Theme = (typeof THEMES)[number]['id'];
+export const initialTheme = (saved: string | null): Theme => THEMES.find((t) => t.id === saved)?.id ?? 'dark';
+
 export type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching';
 
 export type Channel = { on: boolean; coup: 'DC' | 'AC'; probe: number; vdivMv: number; offsetDiv: number };
@@ -36,6 +46,7 @@ export type State = {
   consoleLog: string[];
   shot: boolean;
   stats: string;
+  theme: Theme; // set through theme.ts, which also applies and saves it
   // View-only flags: kept out of the dmm/scope slices so toggling them sends no SCPI.
   cursors: CursorMode;
   fft: boolean;
@@ -105,6 +116,7 @@ export const useDev = create<State>((set) => ({
   shot: false,
   update: false,
   stats: '',
+  theme: 'dark',
   cursors: 'OFF',
   fft: false,
   fftWin: 'HANN',

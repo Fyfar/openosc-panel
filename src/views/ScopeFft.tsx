@@ -8,10 +8,9 @@ import {
 } from '../dsp';
 import * as io from '../io';
 import { useDev, type FftScale } from '../store';
+import { colors } from '../theme';
 import { Columns, M, Seg, strokeGrid } from '../ui';
 
-export const COLOR = '#d946ef'; // the FFT's trace and readout colour
-const MUTED = '#8b949e';
 const SNAP_PX = 6; // a placed marker takes the highest point this close to the pointer
 const WINDOW_LABEL: Record<FftWindow, string> = { RECT: 'Rect', HANN: 'Hann', HAMM: 'Hamming', BLACK: 'Blackman' };
 const SCALES: { id: FftScale; label: string }[] = [{ id: 'DBV', label: 'dBV' }, { id: 'DBFS', label: 'dBFS' }, { id: 'LIN', label: 'Linear' }];
@@ -94,7 +93,7 @@ function everyFrame(changed: () => void) {
 function useSpectrum() {
   useSyncExternalStore(everyFrame, snapshot);
   // The settings the model reads, as one value that changes only when one of them does.
-  useDev((s) => [s.fftSrc, s.fftWin, s.fftScale, s.fftSpan, s.fftMarkers,
+  useDev((s) => [s.theme, s.fftSrc, s.fftWin, s.fftScale, s.fftSpan, s.fftMarkers,
     ...s.scope.ch.map((c) => `${c.on} ${c.vdivMv} ${c.probe}`)].join());
   return model();
 }
@@ -154,7 +153,7 @@ const cells = (m: Model) => (m.markers ? [...peakCells(m), ...markerCells(m)] : 
 export const SpectrumReadout = memo(function SpectrumReadout() {
   const m = useSpectrum();
   return (
-    <Columns className="border-t border-border pt-1.5" head={<span className="font-bold" style={{ color: COLOR }}>FFT</span>}>
+    <Columns className="border-t border-border pt-1.5" head={<span className="font-bold text-fft">FFT</span>}>
       {cells(m).map((c) => <M key={c.l} {...c} />)}
     </Columns>
   );
@@ -199,9 +198,9 @@ function drawLevelLabels({ g, top, h, dpr }: Plot, { level, vd }: Model) {
   const [hi, lo] = level.range(4 * vd);
   for (let i = 0; i < level.lines; i++) {
     const text = level.tick(hi - (i * (hi - lo)) / level.lines), y = top + (i / level.lines) * h;
-    g.fillStyle = '#07090dcc';
+    g.fillStyle = `${colors().plot}cc`;
     g.fillRect(2 * dpr, y + 2 * dpr, g.measureText(text).width + 4 * dpr, 13 * dpr);
-    g.fillStyle = MUTED;
+    g.fillStyle = colors().muted;
     g.fillText(text, 4 * dpr, y + 12 * dpr);
   }
 }
@@ -211,7 +210,7 @@ function drawFrequencies({ g, W, top, h, dpr }: Plot, { spanHz }: Model) {
   g.beginPath();
   for (let i = 1; i * px < W; i++) { g.moveTo(i * px, top); g.lineTo(i * px, top + h); }
   strokeGrid(g, dpr);
-  g.fillStyle = MUTED;
+  g.fillStyle = colors().muted;
   for (let i = 0; i * px <= W + 1; i += every) {
     const text = fmtHz(i * step, true), w = g.measureText(text).width;
     g.fillText(text, Math.min(W - w - 2 * dpr, Math.max(2 * dpr, i * px - w / 2)), top + h + 12 * dpr);
@@ -222,7 +221,7 @@ function drawFrequencies({ g, W, top, h, dpr }: Plot, { spanHz }: Model) {
 function drawCurve(p: Plot, m: Model, { amp, binHz }: Spectrum) {
   const perBin = (binHz / m.spanHz) * p.W;
   let col = Math.floor(perBin), best = amp[1];
-  p.g.strokeStyle = COLOR;
+  p.g.strokeStyle = colors().fft;
   p.g.lineWidth = 1.2 * p.dpr;
   p.g.beginPath();
   for (let k = 2; k < amp.length && col <= p.W; k++) {
@@ -240,7 +239,7 @@ function drawPeakTag(p: Plot, m: Model) {
   const { g, W, dpr } = p, peak = m.peak;
   if (peak?.withheld !== null || peak.hz > m.spanHz) return;
   const x = (peak.hz / m.spanHz) * W, y = Math.max(p.top + 14 * dpr, yOf(p, m, peak.amp) - 3 * dpr);
-  g.fillStyle = COLOR;
+  g.fillStyle = colors().fft;
   g.beginPath();
   g.moveTo(x, y); g.lineTo(x - 4 * dpr, y - 6 * dpr); g.lineTo(x + 4 * dpr, y - 6 * dpr);
   g.fill();
@@ -249,7 +248,7 @@ function drawPeakTag(p: Plot, m: Model) {
 }
 
 function drawMarkerLines({ g, W, top, h, dpr }: Plot, { a, b, spanHz }: Model) {
-  g.strokeStyle = g.fillStyle = '#3b82f6';
+  g.strokeStyle = g.fillStyle = colors().accent;
   g.lineWidth = 1.5 * dpr;
   g.setLineDash([5 * dpr, 4 * dpr]);
   for (const [id, p] of [['A', a], ['B', b]] as const) {
@@ -273,12 +272,12 @@ function drawSpectrum(c: HTMLCanvasElement, m: Model) {
   const g = c.getContext('2d')!;
   g.font = FONT(dpr);
   const head = wrap(g, caption(m), ' · ', c.width - 16 * dpr);
-  g.fillStyle = COLOR;
+  g.fillStyle = colors().fft;
   head.forEach((line, i) => g.fillText(line, 8 * dpr, (13 + 14 * i) * dpr));
   const top = (6 + 14 * head.length) * dpr;
   const p: Plot = { g, W: c.width, top, h: c.height - top - 16 * dpr, dpr };
   if (!m.sp) {
-    g.fillStyle = MUTED;
+    g.fillStyle = colors().muted;
     g.textAlign = 'center';
     g.fillText(m.f ? NOTE.few : 'Waiting for spectrum data…', c.width / 2, c.height / 2);
     return;
@@ -308,7 +307,7 @@ function Controls({ shown }: { shown: 0 | 1 }) {
   const setView = useDev((st) => st.set);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-panel px-2 py-1">
-      <span className="font-mono text-[11px] font-semibold" style={{ color: COLOR }}>FFT</span>
+      <span className="font-mono text-[11px] font-semibold text-fft">FFT</span>
       <Seg size="xs" value={shown} options={([0, 1] as const).map((i) => ({ id: i, label: `CH${i + 1}`, disabled: !ch[i].on }))} onChange={(fftSrc) => setView({ fftSrc })} />
       <Seg size="xs" value={win} options={FFT_WINDOWS.map((id) => ({ id, label: WINDOW_LABEL[id] }))} onChange={(fftWin) => setView({ fftWin })} />
       <Seg size="xs" value={scale} options={SCALES} onChange={(fftScale) => setView({ fftScale })} />
@@ -357,7 +356,7 @@ export const SpectrumPanel = memo(function SpectrumPanel({ canvas }: { canvas: R
   const onPointer = useMarkerDrag(m);
   useSpectrumCanvas(canvas, m);
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-[#07090d]">
+    <div className="overflow-hidden rounded-lg border border-border bg-plot">
       <Controls shown={m.ch} />
       {notes(m).length > 0 && (
         <div className="space-y-0.5 px-3 py-1.5 text-[11px]">

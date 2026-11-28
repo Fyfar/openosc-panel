@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import uPlot from 'uplot';
+import { colors } from './theme';
 
 // Thin uPlot host: rebuilds on `opts` identity change, pushes `data` without rebuilding.
 // `x` pins the x window via setScale (pair it with `scales.x.auto: false`): uPlot then finds the
@@ -30,4 +31,8 @@ export function Plot({ opts, data, x, className }: { opts: Omit<uPlot.Options, '
 export const legendIn = (box: RefObject<HTMLElement | null>): uPlot.Legend => ({ live: true, mount: (_u, el) => box.current?.replaceChildren(el) });
 export const legendValue = (fmt: (v: number) => string) => (_u: uPlot, v: number | null) => (v == null ? '—' : fmt(v));
 
-export const AXIS = { stroke: '#8b949e', grid: { stroke: '#30363d', width: 1 }, ticks: { stroke: '#30363d', width: 1 }, font: '11px "Geist Mono Variable", monospace' };
+// Colours are read when the options are built: put `theme` in the deps of the `opts` memo.
+export const axis = () => {
+  const c = colors(), line = { stroke: c.chartGrid, width: 1 };
+  return { stroke: c.muted, grid: line, ticks: line, font: '11px "Geist Mono Variable", monospace' };
+};
