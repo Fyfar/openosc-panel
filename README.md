@@ -21,8 +21,8 @@ install, no backend. Your data never leaves your machine.
 
 ## How to run it
 
-Use **Chrome, Edge, Opera or Firefox 151+** on a desktop. Plug the device in over USB, then pick
-one:
+Use **Chrome, Edge, Opera or Firefox 151+** on a desktop. Plug the device in over USB, then
+pick one:
 
 1. **Open the [live app](https://fyfar.github.io/openosc-panel/).** Nothing to install. Optional:
    install it from the address bar and it gets its own window and icon, works offline, and
@@ -30,22 +30,10 @@ one:
 2. **Download one file:**
    [`openosc-panel.html`](https://github.com/Fyfar/openosc-panel/releases/latest/download/openosc-panel.html)
    from the latest release and open it in Chrome or Edge. It needs no internet and no server,
-   and works from a USB stick too. It doesn't update itself: download it again for a newer version.
-3. **Run it from source** (Node 22.18+):
-
-   ```sh
-   git clone https://github.com/Fyfar/openosc-panel.git && cd openosc-panel
-   npm install
-   npm run dev
-   ```
-
-   Then open [http://localhost:5173](http://localhost:5173).
+   and works from a USB stick too. It doesn't update itself: download it again for a newer
+   version.
 
 Then click **Connect device** and choose the meter's serial port.
-
-To host your own copy, run `npm run build` and serve `dist/` from any static host with HTTPS.
-On GitHub: fork the repo, set *Settings → Pages → Source* to **GitHub Actions**, then run
-*Actions → Deploy to GitHub Pages → Run workflow*.
 
 ## Features
 
@@ -149,6 +137,22 @@ The stock firmware has no remote control, so the panel can't connect to it. Two 
 
 > Independent project, not affiliated with ZOYI or ZOTEK, and separate from the OpenOSC
 > firmware project. Product names are used only to identify the hardware.
+
+## Development
+
+Needs Node 22.18+.
+
+```sh
+git clone https://github.com/Fyfar/openosc-panel.git && cd openosc-panel
+npm install
+npm run dev
+```
+
+Then open [http://localhost:5173](http://localhost:5173).
+
+To host your own copy, run `npm run build` and serve `dist/` from any static host with HTTPS.
+On GitHub: fork the repo, set *Settings → Pages → Source* to **GitHub Actions**, then run
+*Actions → Deploy to GitHub Pages → Run workflow*.
 
 ## Contributing
 
