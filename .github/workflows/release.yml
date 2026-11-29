@@ -1,0 +1,74 @@
+name: Desktop apps
+
+# Package the panel as a desktop app for macOS (arm64 + x64), Windows (x64) and Linux (x64) when a
+# release is published, and attach the installers to it. Run it by hand to get the files as
+# workflow artifacts without a release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: --mac
+          - os: windows-latest
+            target: --win
+          - os: ubuntu-latest
+            target: --linux
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # gh release upload
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22 # engines: >=22.18 (type stripping, module.registerHooks)
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Same gates as ci.yml: never ship a build the checks reject.
+      - name: Build (typecheck + Vite)
+        run: npm run build
+
+      - name: Self-checks
+        run: npm run check
+
+      - name: Package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false' # unsigned unless CSC_LINK/CSC_KEY_PASSWORD are set
+        run: npx electron-builder --config electron-builder.cjs ${{ matrix.target }} --publish never
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          gh release upload "${{ github.event.release.tag_name }}" release/*.dmg release/*.zip release/*.exe release/*.AppImage release/*.deb --clobber
+
+      - name: Keep as workflow artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+            release/*.AppImage
+            release/*.deb
+          retention-days: 7

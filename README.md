@@ -137,6 +137,38 @@ To host your own copy, run `npm run build` and serve `dist/` from any static hos
 On GitHub: fork the repo, set *Settings → Pages → Source* to **GitHub Actions**, then run
 *Actions → Deploy to GitHub Pages → Run workflow*.
 
+## Desktop app
+
+The same panel also comes as a desktop app for **macOS, Windows and Linux**. It finds the
+device by itself, with no port picker and no browser needed.
+
+| Multimeter | Oscilloscope |
+| --- | --- |
+| ![Desktop app: multimeter](./images/desktop-dmm.png) | ![Desktop app: oscilloscope](./images/desktop-scope.png) |
+
+Download it from the [Releases](https://github.com/Fyfar/openosc-panel/releases) page:
+
+| System | File |
+| --- | --- |
+| macOS (Apple silicon / Intel) | `…-arm64.dmg` / `….dmg` |
+| Windows | `…Setup….exe` (installer) or the portable `….exe` |
+| Linux | `….AppImage` or `….deb` |
+
+The builds are not code-signed. On macOS, open the app the first time with right-click →
+**Open**. On Windows, choose **More info → Run anyway** in SmartScreen. On Linux, add yourself
+to the `dialout` group for serial access (`sudo usermod -aG dialout $USER`, then log in again).
+
+To run or package it from the source:
+
+```sh
+npm install
+npm run desktop          # build and start the desktop app
+npm run dist:mac         # or dist:win / dist:linux → release/
+```
+
+Publishing a GitHub release runs *Desktop apps* (`.github/workflows/release.yml`), which builds
+all three systems and attaches the installers to that release.
+
 ## Contributing
 
 Issues and pull requests are welcome, ZT706S reports most of all. Before sending code, run
