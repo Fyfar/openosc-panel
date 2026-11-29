@@ -11,7 +11,7 @@ const IN_FLIGHT = 4; // the firmware parser's queue (scpi/parser.cpp)
 export const VID = 0x0483;
 const PID = 0x572a;
 
-export type Reply = { text?: string; bin?: Uint8Array };
+type Reply = { text?: string; bin?: Uint8Array };
 export type Run = (lines: string[], timeout?: number) => Promise<Reply[]>;
 
 export class Link {
