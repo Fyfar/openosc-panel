@@ -235,14 +235,14 @@ const lastValue = () => dmmRec.v(dmmRec.length - 1);
   };
   await link.open(dev.port);
   runLoop('dmm', dmmLoop);
-  await sleep(200); // the config read
+  await until(() => dev.written.includes('SYST:DMM:RES?'), 'the config read is done, polling');
   const hidden = await passes(900);
   page.hidden = false;
   await sleep(150);
   const visible = await passes(500);
   page.hidden = true;
   hold = '1';
-  await sleep(300); // RES? reports HOLD, the store follows
+  await until(() => useDev.getState().dmm.hold, 'RES? reports HOLD, the store follows');
   const held = await passes(500);
   await stopLoop();
   await link.close();
@@ -307,18 +307,16 @@ const lastValue = () => dmmRec.v(dmmRec.length - 1);
   startDmmLog();
   await link.open(dev.port);
   runLoop('dmm', dmmLoop);
-  await sleep(600);
-  assert.ok(dmmRec.coulombs > 0.1, `0.5 A for 0.6 s counts (${dmmRec.coulombs} A·s)`);
+  await until(() => dmmRec.coulombs > 0.1, '0.5 A counts charge');
   rel = 1;
-  await sleep(300); // a reading already on the wire may still join
+  await until(() => useDev.getState().dmm.rel, 'REL reaches the store'); // readings before it may still add
   const kept = dmmRec.coulombs, rows = dmmRec.valid;
-  await sleep(500);
-  assert.ok(dmmRec.valid > rows, 'REL readings are still recorded');
+  await until(() => dmmRec.valid >= rows + 3, 'REL readings are still recorded');
   assert.equal(dmmRec.coulombs, kept, 'REL readings add no charge');
   await stopLoop();
   await link.close();
   await freshDmm();
-  checks += 3;
+  checks++;
 }
 
 // --- thermocouple types the app converts: DC mV + the app's junction → °C; REL blank, out of range OL;
@@ -593,8 +591,7 @@ const nulls = () => recValues().filter(Number.isNaN).length;
   startDmmLog();
   await setMode('gen');
   const armedPolls = sent();
-  await sleep(400);
-  assert.ok(sent() > armedPolls, 'an armed trigger keeps polling the meter in the generator view');
+  await until(() => sent() > armedPolls, 'an armed trigger keeps polling the meter in the generator view');
   m.value = '6';
   await until(() => dmmState().logging, 'and starts logging there');
   stopDmmLog();
@@ -603,7 +600,7 @@ const nulls = () => recValues().filter(Number.isNaN).length;
   await link.close();
   useDev.setState({ link: 'disconnected', mode: 'scope', profile: 'DS1052' });
   await freshDmm();
-  checks += 4;
+  checks += 3;
 }
 
 // --- the reading limit: logging stops at REC_MAX with the data kept, and starts again only after Clear
@@ -900,31 +897,30 @@ async function runScope(fw: string, fft: boolean, samples?: number) {
 
 // --- settings follow the device keys: every 500 ms while they work; under SYST:REM (keys locked) only
 // the status is polled, until Remote ends on the device (MENU hold) and the settings are caught up at once
-async function scopeReads(cfg: Record<string, string>, ms: number, change?: (c: Record<string, string>) => void) {
+async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string) => number) => Promise<void>, change?: (c: Record<string, string>) => void) {
   const s = fakeScope();
   Object.assign(s.cfg, cfg);
   useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, fft: false, remote: false });
   await link.open(s.dev.port);
   runLoop('scope', scopeLoop);
-  await sleep(ms);
   const count = (q: string) => s.dev.written.filter((c) => c === q).length;
+  await ready(count);
   const before = { settings: count('CHAN1:SCAL?'), status: count('TRIG:STAT?') };
   change?.(s.cfg);
   return { before, stop: async () => { await stopLoop(); await link.close(); } };
 }
 {
-  const open = await scopeReads({ 'SYST:REM?': '0' }, 2200, (c) => (c['CHAN1:SCAL?'] = '2'));
-  assert.ok(open.before.settings >= 3, `keys working: ${open.before.settings} settings reads in 2.2 s`);
+  const open = await scopeReads({ 'SYST:REM?': '0' }, (n) => until(() => n('CHAN1:SCAL?') >= 3, 'keys working: settings read again and again'), (c) => (c['CHAN1:SCAL?'] = '2'));
   await until(() => useDev.getState().scope.ch[0].vdivMv === 2000, 'a V/div turned on the device keys reaches the app', 1500);
   await open.stop();
 
-  const locked = await scopeReads({ 'SYST:REM?': '1' }, 2200, (c) => { c['SYST:REM?'] = '0'; c['CHAN1:SCAL?'] = '0.5'; });
+  const locked = await scopeReads({ 'SYST:REM?': '1' }, () => sleep(2200), (c) => { c['SYST:REM?'] = '0'; c['CHAN1:SCAL?'] = '0.5'; });
   assert.equal(useDev.getState().remote, true, 'Remote seen in the status poll');
   assert.equal(locked.before.settings, 1, `locked: ${locked.before.settings} settings reads in 2.2 s, want only the first`);
   assert.ok(locked.before.status >= 3, `locked: status still polled (${locked.before.status})`);
   await until(() => useDev.getState().scope.ch[0].vdivMv === 500 && !useDev.getState().remote, 'Remote ended on the device: settings caught up', 1500);
   await locked.stop();
-  checks += 4;
+  checks += 3;
 }
 
 // --- FFT data: every sample of the screen window, a second read at most every 500 ms ---------
@@ -963,7 +959,7 @@ await withScope({ fft: false }, async (s) => {
 scopeData.fft = { ch: 0, seq: 1, xinc: 1, xorig: 0, volts: new Float32Array(1) };
 await withScope({ fft: true }, async (s) => {
   assert.equal(scopeData.fft, null, 'a new loop forgets the previous spectrum data');
-  await sleep(1600);
+  await until(() => s.reads.length >= 3, 'three full-window reads');
   const f = scopeData.fft!;
   assert.ok(f, 'spectrum data arrives');
   assert.ok(s.reads.length >= 3 && minGap(s.reads) >= MIN_GAP, `${s.reads.length} reads, closest ${minGap(s.reads)} ms apart`);
@@ -1110,7 +1106,8 @@ await withScope({ fft: false, decode: true }, async (s) => {
   useDev.setState({ scopeStatus: { ...useDev.getState().scopeStatus, lastSweep: 'AUTO' } });
   await link.open(dev.port);
   runLoop('scope', scopeLoop);
-  await sleep(1500); // past the loop's first full settings read
+  const polledAfterSettings = () => dev.written.slice(dev.written.indexOf('TRIG:EDGE:SOUR?') + 1).filter((c) => c === 'TRIG:STAT?').length;
+  await until(() => dev.written.includes('TRIG:EDGE:SOUR?') && polledAfterSettings() >= 2, 'past the first full settings read', 3000);
   swe = 'SING';
   for (const end = performance.now() + 5000; useDev.getState().scope.sweep !== 'SING' && performance.now() < end;) await sleep(50);
   await stopLoop();
@@ -1136,11 +1133,10 @@ await withScope({ fft: false, decode: true }, async (s) => {
     useDev.getState().patch('scope', { trig: { ...useDev.getState().scope.trig, level: k / 100 } });
     await sleep(20);
   }
-  await sleep(1200);
-  const lev = dev.written.filter((c) => c.startsWith('TRIG:EDGE:LEV'));
-  assert.ok(lev.length <= 4, `${lev.length} level batches for a 0.6 s drag`);
-  assert.equal(lev.at(-1), 'TRIG:EDGE:LEV 0.3', 'the final value is sent');
-  checks += 2;
+  const lev = () => dev.written.filter((c) => c.startsWith('TRIG:EDGE:LEV'));
+  await until(() => lev().at(-1) === 'TRIG:EDGE:LEV 0.3', 'the final value is sent');
+  assert.ok(lev().length <= 4, `${lev().length} level batches for a 0.6 s drag`);
+  checks++;
 
   const s0 = useDev.getState().scope;
   remote('scope', { ...s0, trig: { ...s0.trig } }, true);
