@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { bodeEta, bodePlan, bodeSlow, decidesHigh, dmmScale, fmtCharge, fmtStable, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, parseHz, parseSI, scaleFor, startsFreqEntry, VDIV_MV, type TrigType } from '../src/device.ts';
 import { addStat, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, type FftWindow, type Frame } from '../src/dsp.ts';
-import { parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
+import { parseDecCsv, parseDecRes, parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
 import { genDiff } from '../src/io/gen.ts';
@@ -481,6 +481,33 @@ checks += 6;
   assert.ok(Number.isNaN(parseMeas('NAN,1,1,NAN,0,0,0,0,NAN,0,NAN,NAN,NAN,NAN,NAN,0,NONE')!.freq));
   assert.equal(parseMeas('NAN'), null, 'a failed query (-230) gives no readouts');
   checks += 4;
+}
+
+// --- DEC:RES? (18 fields, scpi/decode.cpp) and DEC:DATA? CSV (columns by name, csv_stream.cpp) --------
+{
+  const r = parseDecRes('done,UART,2,1,3,0,0,4096,4096,7,812,123456789,32768,0x0BADF00D,0x12345678,100000000,1,5')!;
+  assert.deepEqual(r, { status: 'done', protocol: 'UART', events: 2, lost: 1, dropped: 3, revision: 5 });
+  for (const bad of ['-230', '0', '', 'done,UART,2,1,3,0,0,4096,4096,7,812,123456789,32768,0x0BADF00D,0x12345678,100000000,1']) {
+    assert.equal(parseDecRes(bad), null, `DEC:RES? "${bad}" is no result`);
+  }
+  checks += 5;
+
+  const head = 'event_index,group,cont,group_last,start_sample,end_sample,start_s,end_s,time_ref,protocol,kind,status,flags,flags_hex,id_hex,id_bits,lin_pid_hex,rw,element_bits,element_count,data_hex,data_ascii,crc_model';
+  const uart = [
+    '# format=openosc-decode-events-csv-v2', '# protocol=uart', '# decode_status=done', '# events=3', head,
+    '0,0,0,1,100,200,-0.000001000000,0.000000500000,trigger,uart,uart_data,ok,,0x0000,,,,,8,1,48,"H",',
+    '1,1,0,1,300,400,0.000002000000,0.000003000000,trigger,uart,uart_data,ok,PARITY|FRAMING,0x0180,,,,,8,1,69,"i",',
+    '2,2,0,1,500,600,0.000004000000,0.000005000000,trigger,uart,uart_data,ok,,0x0000,,,,,8,3,2C 22 5C,",""\\\\",',
+  ].join('\r\n') + '\r\n';
+  assert.deepEqual(parseDecCsv(uart).map((e) => [e.start, e.kind, e.hex, e.ascii, e.flags]), [
+    [-0.000001, 'uart_data', '48', 'H', ''], [0.000002, 'uart_data', '69', 'i', 'PARITY|FRAMING'],
+    [0.000004, 'uart_data', '2C 22 5C', ',"\\\\', ''],
+  ], 'rows by column name; a quoted field keeps its comma and its doubled quote');
+  const dmx = parseDecCsv(['# format=openosc-decode-events-csv-v3', `kind,start_s,flags,data_hex,data_ascii,dmx_first_slot,dmx_slots,break_s,mab_s`,
+    'dmx_packet,0.5,,00 FF,,1,2,0.000092,0.000012', ''].join('\n'));
+  assert.deepEqual(dmx.map((e) => [e.start, e.kind, e.hex, e.ascii]), [[0.5, 'dmx_packet', '00 FF', '']], 'v3 (more columns, another order) by name, LF endings');
+  assert.deepEqual(parseDecCsv('# events=0\r\n' + head + '\r\n'), [], 'no events: header only');
+  checks += 3;
 }
 
 // --- trigDiff: the meter refuses (-222) a band end that crosses the other (measured 0.21.19). Replaying the

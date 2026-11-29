@@ -1,5 +1,5 @@
 import { clsx } from 'clsx';
-import { ChevronRight, Crosshair, Info, Download, ImageDown, Play, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
+import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Play, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { decidesHigh, fmtStable, fmtTime, fmtVolt, genHalvesScope, HALVED_NOTE, interleaveBlockers, isBand, MEM_DEPTHS, PROBES, TIMEBASES, vdiv, VDIV_MV } from '../device';
 import { measure, type Frame, type Meas } from '../dsp';
@@ -7,6 +7,7 @@ import * as io from '../io';
 import { useDev, type Channel, type CursorMode, type State } from '../store';
 import { colors } from '../theme';
 import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, strokeGrid, Toggle } from '../ui';
+import { DecodePanel } from './ScopeDecode';
 import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
 import { TriggerBody, trigText } from './ScopeTrigger';
 
@@ -38,6 +39,7 @@ export function Scope() {
   const patch = useDev((st) => st.patch);
   const cursors = useDev((st) => st.cursors);
   const fft = useDev((st) => st.fft);
+  const decode = useDev((st) => st.decode);
   const setView = useDev((st) => st.set);
   const [toast, setToast] = useState<string | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -93,6 +95,7 @@ export function Scope() {
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_MODES} onChange={(c) => setView({ cursors: c })} /></span>
             <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
+            <Btn active={decode} title="Show the meter's protocol decoder result" onClick={() => setView({ decode: !decode })}><Binary size={13} /> Decode</Btn>
             <Btn title="Fetch the full record and save CSV" onClick={() => void csv()}><Download size={13} /> CSV</Btn>
             <Btn title="Save plot as PNG" onClick={() => savePng(canvas.current!, fftCanvas.current)}><ImageDown size={13} /></Btn>
           </div>
@@ -121,6 +124,7 @@ export function Scope() {
         </div>
 
         {fft && <SpectrumPanel canvas={fftCanvas} />}
+        {decode && <DecodePanel />}
 
         <Measurements cur={cur} onDrag={onDrag} />
       </div>
