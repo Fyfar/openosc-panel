@@ -11,7 +11,7 @@ import { flushGen, readGen } from './gen';
 import { flushScope, forgetWav, scopeLoop } from './scope';
 
 export { download } from './core';
-export { atLimit, clearDmmData, dmmRec, exportDmmLog, liveTrig, logMatches, setTrig, startDmmLog, stopDmmLog } from './dmm';
+export { atLimit, clearDmmData, dmmRec, exportDmmLog, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from './dmm';
 export { discardSaved, restoreSaved } from './saved';
 export { exportScopeCsv, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
 export { bodeStop, bodeSweep } from './bode';

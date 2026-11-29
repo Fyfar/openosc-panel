@@ -81,7 +81,7 @@ async function start() {
     db = await openDb();
     const m = await readMeta(db.transaction('meta'));
     mark = { gen: dmmRec.gen, length: m?.length ?? 0 };
-    if (m && m.valid > 0) set({ savedOffer: { func: m.recorded.func, fahrenheit: m.recorded.fahrenheit, valid: m.valid, last: m.last, known: m.schema === SCHEMA } });
+    if (m && m.valid > 0) set({ savedOffer: { func: m.recorded.func, fahrenheit: m.recorded.fahrenheit, tc: m.recorded.tc, valid: m.valid, last: m.last, known: m.schema === SCHEMA } });
   } catch {
     db = null;
     return off('unavailable');
