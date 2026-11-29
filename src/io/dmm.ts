@@ -87,8 +87,9 @@ type Poll = { func?: string; n: number; winT: number; cfgDue: number };
 export async function dmmLoop(id: number) {
   const p: Poll = { n: 0, winT: now(), cfgDue: 0 };
   while (alive(id)) {
+    let waited = false;
     try {
-      await poll(p);
+      waited = await poll(p);
     } catch {
       if (link.closed) break;
       p.cfgDue = 0; // a query timed out (Link has resynced): re-read the config, keep polling
@@ -97,14 +98,23 @@ export async function dmmLoop(id: number) {
       set({ stats: `CDC · ${((p.n * 1000) / (now() - p.winT)).toFixed(1)} readings/s · errors ${get().errors}` });
       p.n = 0; p.winT = now();
     }
-    await sleep(100); // DMM queries cost ~0.5 ms; the meter chip gives ~3 readings/s
+    if (!waited) await sleep(100); // DMM queries cost ~0.5 ms; the meter chip gives ~3 readings/s
   }
 }
 
-async function poll(p: Poll) {
+// A hidden tab runs timers about once a second (Chrome, Firefox), so there READ? paces the loop: the
+// firmware answers it at the meter's next reading (2 s at most, then NAN/-230), and RES? right after it
+// carries that reading (every sequence number, ~330 ms apart, ZT703S 0.21.19). Not while visible: an
+// edit would wait behind it, up to 2 s on a slow function. Under HOLD it answers NAN/-221 at once.
+const waitsForReading = () => typeof document !== 'undefined' && document.hidden && !get().dmm.hold;
+
+// True when the meter itself paced this pass (READ? answered a reading).
+async function poll(p: Poll): Promise<boolean> {
   if (!p.cfgDue) { await readDmmCfg(true); p.cfgDue = now() + 1500; }
+  const wait = waitsForReading();
+  const replies = await link.texts(wait ? ['READ?', 'SYST:DMM:RES?', '*CLS'] : ['SYST:DMM:RES?']);
   // SYST:DMM:RES?: func id, value, status, sec value, sec qty, range idx, range mode, HOLD, REL, seq, ts
-  const f = (await link.q('SYST:DMM:RES?')).split(',');
+  const f = replies.at(-1)!.split(',');
   if (f.length >= 10) {
     if (+f[9] !== lastSeq) await take(p, f);
     // Range index is 1-based, 0 = unknown (scpi/meter.cpp): keep the last known one then.
@@ -114,6 +124,7 @@ async function poll(p: Poll) {
     p.cfgDue = now() + 1500;
     await readDeviceSide();
   }
+  return wait && replies[0] !== 'NAN';
 }
 
 // A reading not seen before.

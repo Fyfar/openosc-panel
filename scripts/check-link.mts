@@ -212,6 +212,48 @@ const lastValue = () => dmmRec.v(dmmRec.length - 1);
   checks++;
 }
 
+// --- a hidden tab: READ? (answered at the meter's next reading) paces the loop, not the 100 ms timer,
+// which a hidden tab runs about once a second; never while visible (an edit would wait behind it) or
+// under HOLD (the meter answers -221 at once)
+{
+  let seq = 200, hold = '0';
+  const cfg: Record<string, string> = {
+    'FUNC?': '"VOLT"', 'SYST:DMM:RANG:LIST?': '3,2.5,25,250', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
+    'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
+  };
+  const dev = fakePort((c) => {
+    if (c === 'READ?') return { after: 30, reply: '1.5' };
+    return c === 'SYST:DMM:RES?' ? `0,1.5,0,NAN,0,1,1,${hold},0,${++seq},0` : cfg[c] ?? null;
+  });
+  const page = { hidden: true };
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: page });
+  const passes = async (ms: number) => {
+    const from = dev.written.length;
+    await sleep(ms);
+    const sent = dev.written.slice(from);
+    return { read: sent.filter((c) => c === 'READ?').length, res: sent.filter((c) => c === 'SYST:DMM:RES?').length };
+  };
+  await link.open(dev.port);
+  runLoop('dmm', dmmLoop);
+  await sleep(200); // the config read
+  const hidden = await passes(900);
+  page.hidden = false;
+  await sleep(150);
+  const visible = await passes(500);
+  page.hidden = true;
+  hold = '1';
+  await sleep(300); // RES? reports HOLD, the store follows
+  const held = await passes(500);
+  await stopLoop();
+  await link.close();
+  Reflect.deleteProperty(globalThis, 'document');
+  assert.ok(hidden.read >= 10 && hidden.res >= hidden.read, `hidden: READ? paces the loop (${hidden.read} READ?, ${hidden.res} RES? in 0.9 s; the timer gives ~9)`);
+  assert.equal(visible.read, 0, 'visible: no READ?');
+  assert.ok(visible.res >= 2, 'visible: the timed poll goes on');
+  assert.equal(held.read, 0, 'under HOLD: no READ?');
+  checks += 4;
+}
+
 // --- °F: RES? stays in °C (the meter converts only its screen), so the panel converts, without the
 // +32 under REL; a unit change on the meter stops logging and the data stays in °F
 {
@@ -675,7 +717,9 @@ async function runScope(fw: string, fft: boolean, samples?: number) {
   assert.deepEqual(useDev.getState().scopeStatus.fcnt.map(String), ['1000.5', 'NaN'], 'counter per channel');
   assert.deepEqual(useDev.getState().scopeStatus.interleave, { active: false, blockers: 12 });
   assert.equal(sent.at(-1), 'WAV:SNAP', 'held frame released on stop');
-  checks += 9;
+  assert.equal(sent[0], 'WAV:SEQ?', 'the first settings read holds a record first (cheap reads)');
+  assert.ok(!sent.some((c) => /^WAV:(MODE|FORM) /.test(c)), 'no no-op WAV:MODE / WAV:FORM');
+  checks += 11;
 
   const scale = { yinc: 0.01, zero: 0, yref: 128 }, win = { first: 22768, end: 42768, interval: 1e-8 };
   assert.deepEqual(scopeData.frames.map((x) => [x.win, x.scale]), [[win, scale], [win, scale]], 'WAV:FRAM? frames say where they sit and how they scale');
