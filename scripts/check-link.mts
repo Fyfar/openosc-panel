@@ -1,69 +1,12 @@
-// Self-check for src/link.ts and the DMM loop against a fake one-command-at-a-time device.
-// Run: `npm run check`. Covers reply framing, the late-reply resync, tx atomicity, and a poll
-// loop surviving a timeout (each of these broke or was missing before 0.5.0).
+// Self-check for src/link.ts (framing, pipelining, late replies, identify), the Bode sweep and the
+// firmware dialog, against a fake one-command-at-a-time device. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { Link, sleep } from '../src/link.ts';
-import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
-import { answerFw, connect, disconnect, setMode } from '../src/io/index.ts'; // also: the store → SCPI subscription (drag coalescing)
-import { clearDmmData, dmmCsvParts, dmmLoop, dmmRec, flushDmm, liveReading, logMatches, setDmmFunc, setThermocouple, setTrig, startDmmLog, stopDmmLog } from '../src/io/dmm.ts';
-import { REC_MAX } from '../src/recording.ts';
-import { emptyStats } from '../src/dsp.ts';
-import { scopeData, scopeLoop, scopeRun } from '../src/io/scope.ts';
+import { link } from '../src/io/core.ts';
+import { answerFw, connect, disconnect } from '../src/io/index.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
-import { NO_TRIG, useDev } from '../src/store.ts';
-
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-const IDN = 'OpenOSC,DS1052,TEST0001,0.21.7';
-type Answer = string | Uint8Array | { after: number; reply: string } | null;
-
-// Answers each line in order and only after the previous answer, like the firmware. `ahead`: the most
-// lines ever received past the last answered query (the firmware parser holds 4).
-function fakePort(answer: (cmd: string) => Answer) {
-  let out!: ReadableStreamDefaultController<Uint8Array>;
-  let busy = Promise.resolve();
-  let pending = '', answered = -1;
-  const written: string[] = [];
-  const seen = { ahead: 0 };
-  const emit = (b: Uint8Array) => { try { out.enqueue(b); } catch { /* port closed */ } };
-  const port = {
-    readable: new ReadableStream<Uint8Array>({ start(c) { out = c; } }),
-    writable: new WritableStream<Uint8Array>({
-      write(chunk) {
-        pending += dec.decode(chunk);
-        for (let i = pending.indexOf('\n'); i >= 0; i = pending.indexOf('\n')) {
-          const cmd = pending.slice(0, i), at = written.length;
-          pending = pending.slice(i + 1);
-          written.push(cmd);
-          seen.ahead = Math.max(seen.ahead, at - answered);
-          busy = busy.then(async () => {
-            await sleep(0); // a real port's reads are tasks: a loop that never sleeps must not starve timers
-            const a = answer(cmd);
-            if (a === null) return;
-            if (a instanceof Uint8Array) emit(a);
-            else if (typeof a === 'string') emit(enc.encode(a + '\n'));
-            else { await sleep(a.after); emit(enc.encode(a.reply + '\n')); }
-            if (cmd.includes('?')) answered = at;
-          });
-        }
-      },
-    }),
-    open: async () => {},
-    close: async () => {},
-    getInfo: () => ({}),
-  };
-  // drop: the cable is pulled (the reader errors, as Web Serial's does).
-  return { port: port as unknown as SerialPort, written, seen, drop: () => out.error(new Error('device lost')) };
-}
-
-let checks = 0;
-
-// Recorded data outlives a loop and a link: each DMM section starts from none.
-const freshDmm = async () => { stopDmmLog(); await clearDmmData(); };
-const dmmCsv = () => dmmCsvParts().join('');
-// The recorded entries; NaN = a break (OL, blank or pause).
-const recValues = () => Array.from({ length: dmmRec.length }, (_, i) => dmmRec.v(i));
-const lastValue = () => dmmRec.v(dmmRec.length - 1);
+import { useDev } from '../src/store.ts';
+import { type Answer, check, enc, fakePort, IDN, passed, tableDevice } from './fake-device.mts';
 
 // --- framing: a binary block is cut by its length, not by the 0x0a bytes inside it --------
 {
@@ -74,7 +17,7 @@ const lastValue = () => dmmRec.v(dmmRec.length - 1);
     for (let r = l.take(); r; r = l.take()) got.push(r.text ?? [...r.bin!]);
   }
   assert.deepEqual(got, ['a', [1, 10, 35, 10, 2], 'next']);
-  checks++;
+  check();
 }
 
 // --- run: one reply per query, none for set-commands -------------------------------------
@@ -83,14 +26,14 @@ const lastValue = () => dmmRec.v(dmmRec.length - 1);
   const l = new Link();
   await l.open(dev.port);
   assert.deepEqual((await l.run(['X 1', 'A?', 'Y 2', 'B?'])).map((r) => r.text), ['a', 'b']);
-  checks++;
+  check();
 
   // tx holds the chain: a run queued meanwhile goes after both of the tx's batches.
   const t = l.tx(async (run) => { await run(['A?']); await sleep(50); await run(['B?']); });
   const r = l.run(['A?']);
   await Promise.all([t, r]);
   assert.deepEqual(dev.written.slice(-3), ['A?', 'B?', 'A?']);
-  checks++;
+  check();
   await l.close();
 }
 
@@ -105,7 +48,7 @@ const lastValue = () => dmmRec.v(dmmRec.length - 1);
   assert.deepEqual((await l.run(lines)).map((r) => r.text), ['slow', 'a', 'b', 'c', 'd', 'e', 'f', 'g']);
   assert.ok(dev.seen.ahead >= 3, `queries pipelined: at most ${dev.seen.ahead} line(s) ahead of an answer`);
   assert.ok(dev.seen.ahead <= 4, `${dev.seen.ahead} lines ahead of the last answer: more than the parser holds`);
-  checks += 3;
+  check(3);
   await l.close();
 }
 
@@ -116,7 +59,7 @@ const lastValue = () => dmmRec.v(dmmRec.length - 1);
   await l.open(dev.port);
   await assert.rejects(l.run(['SLOW?'], 300), /timeout/);
   assert.equal(await l.q('A?'), 'a', 'late "slow" reply shifted the next answer');
-  checks++;
+  check();
   await l.close();
 }
 
@@ -126,1033 +69,8 @@ const lastValue = () => dmmRec.v(dmmRec.length - 1);
   const l = new Link();
   await l.open(dev.port);
   assert.equal(await l.identify(), IDN);
-  checks++;
+  check();
   await l.close();
-}
-
-// --- the DMM loop keeps polling after a query times out (it used to die silently), and turns
-// on the secondary reading: the firmware reports it only after FUNC2 FREQ (session flag, off at boot)
-{
-  let seq = 0, func2 = false;
-  const res = () => `1,1.234,0,${func2 ? '50.02' : 'NAN'},${func2 ? 4 : 0},1,1,0,0,${++seq},0`;
-  const cfg: Record<string, string> = {
-    'FUNC?': '"VOLT AC"', 'SYST:DMM:RANG:LIST?': '3,2.5,25,250', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0',
-    'SYST:DMM:REL?': '0', 'SYST:DMM:HOLD:MODE?': 'MAN', '*IDN?': IDN, 'SYST:ERR?': '0,"No error"',
-    'SYST:DMM:TEMP:CJUN?': '22.5', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:REM?': '0',
-  };
-  const dev = fakePort((c) => {
-    if (c === 'FUNC2 FREQ') func2 = true;
-    return c === 'SYST:DMM:RES?' ? (seq === 2 ? { after: 3500, reply: res() } : res()) : cfg[c] ?? null;
-  });
-  startDmmLog();
-  await link.open(dev.port);
-  runLoop('dmm', dmmLoop);
-  for (const end = performance.now() + 9000; (useDev.getState().reading?.seq ?? 0) < 6 && performance.now() < end;) await sleep(100);
-  await stopLoop();
-  await link.close();
-  assert.ok((useDev.getState().reading?.seq ?? 0) >= 6, `loop stopped at seq ${useDev.getState().reading?.seq}`);
-  assert.equal(useDev.getState().reading?.sec, 50.02, 'secondary (AC frequency) reaches the reading');
-  assert.equal(useDev.getState().dmm.cj, 22.5, 'stored manual junction is read back');
-  checks += 3;
-
-  const csv = dmmCsv().trim().split('\n');
-  assert.equal(csv[0], 'time,function,value,unit');
-  assert.match(csv[1], /^\d{4}-\d\d-\d\dT[\d:.]+Z,AC Voltage,1\.234,V$/);
-  checks++;
-}
-
-// --- Type K hint: set only by a refused CONF:TEMP (no cold junction), cleared by a function change
-{
-  let func = '"VOLT"', err = '0,"No error"';
-  const dev = fakePort((c) => {
-    if (c === 'CONF:TEMP') err = '-221,"Settings conflict"';
-    if (c === '*CLS') err = '0,"No error"';
-    const cfg: Record<string, string> = {
-      'FUNC?': func, 'SYST:DMM:RANG:LIST?': '3,2.5,25,250', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
-      'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:ERR?': err, '*IDN?': IDN, 'SYST:REM?': '0',
-    };
-    return cfg[c] ?? null;
-  });
-  await link.open(dev.port);
-  const v = { ...useDev.getState().dmm, func: 'VDC' as const, cj: null };
-  await flushDmm({ ...v, cj: 21 }, { ...v, func: 'TEMP', cj: 21 });
-  assert.equal(useDev.getState().junctionNeeded, false, 'with a manual junction stored, -221 is not about the junction');
-  dmmRec.push(1, 1.5);
-  dmmRec.push(2, 1.6);
-  const kept = dmmRec.length;
-  useDev.setState({ logging: true });
-  await flushDmm(v, { ...v, func: 'TEMP' });
-  assert.equal(useDev.getState().junctionNeeded, true, 'refused CONF:TEMP asks for a junction');
-  assert.equal(dmmRec.length, kept, 'a refused CONF keeps the current trend');
-  assert.equal(useDev.getState().logging, true, 'and keeps logging');
-  func = '"RES"'; // the user turns the meter's own keys
-  await flushDmm(v, { ...v, func: 'RES' });
-  assert.equal(useDev.getState().junctionNeeded, false, 'any other function change clears it');
-  await link.close();
-  await freshDmm();
-  checks += 5;
-}
-
-// --- an overload reading: SYST:DMM:RES? sends NAN with status 6 (not MEAS?'s 1E+9) --------
-{
-  let seq = 100;
-  const cfg: Record<string, string> = {
-    'FUNC?': '"RES"', 'SYST:DMM:RANG:LIST?': '2,250,2500', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
-    'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-  };
-  const dev = fakePort((c) => (c === 'SYST:DMM:RES?' ? `2,NAN,6,NAN,0,2,1,0,0,${++seq},0` : cfg[c] ?? null));
-  useDev.setState({ reading: null });
-  await link.open(dev.port);
-  runLoop('dmm', dmmLoop);
-  for (const end = performance.now() + 3000; !useDev.getState().reading && performance.now() < end;) await sleep(50);
-  await stopLoop();
-  await link.close();
-  const r = useDev.getState().reading;
-  assert.deepEqual([r?.over, r?.blank, r?.v], [true, false, null], 'overload shows OL, not ----');
-  checks++;
-}
-
-// --- a hidden tab: READ? (answered at the meter's next reading) paces the loop, not the 100 ms timer,
-// which a hidden tab runs about once a second; never while visible (an edit would wait behind it) or
-// under HOLD (the meter answers -221 at once)
-{
-  let seq = 200, hold = '0';
-  const cfg: Record<string, string> = {
-    'FUNC?': '"VOLT"', 'SYST:DMM:RANG:LIST?': '3,2.5,25,250', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
-    'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-  };
-  const dev = fakePort((c) => {
-    if (c === 'READ?') return { after: 30, reply: '1.5' };
-    return c === 'SYST:DMM:RES?' ? `0,1.5,0,NAN,0,1,1,${hold},0,${++seq},0` : cfg[c] ?? null;
-  });
-  const page = { hidden: true };
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: page });
-  const passes = async (ms: number) => {
-    const from = dev.written.length;
-    await sleep(ms);
-    const sent = dev.written.slice(from);
-    return { read: sent.filter((c) => c === 'READ?').length, res: sent.filter((c) => c === 'SYST:DMM:RES?').length };
-  };
-  await link.open(dev.port);
-  runLoop('dmm', dmmLoop);
-  await until(() => dev.written.includes('SYST:DMM:RES?'), 'the config read is done, polling');
-  const hidden = await passes(900);
-  page.hidden = false;
-  await sleep(150);
-  const visible = await passes(500);
-  page.hidden = true;
-  hold = '1';
-  await until(() => useDev.getState().dmm.hold, 'RES? reports HOLD, the store follows');
-  const held = await passes(500);
-  await stopLoop();
-  await link.close();
-  Reflect.deleteProperty(globalThis, 'document');
-  assert.ok(hidden.read >= 10 && hidden.res >= hidden.read, `hidden: READ? paces the loop (${hidden.read} READ?, ${hidden.res} RES? in 0.9 s; the timer gives ~9)`);
-  assert.equal(visible.read, 0, 'visible: no READ?');
-  assert.ok(visible.res >= 2, 'visible: the timed poll goes on');
-  assert.equal(held.read, 0, 'under HOLD: no READ?');
-  checks += 4;
-}
-
-// --- °F: RES? stays in °C (the meter converts only its screen), so the panel converts, without the
-// +32 under REL; a unit change on the meter stops logging and the data stays in °F
-{
-  let seq = 200, unit = 'F', rel = 0, value = 25;
-  const dev = fakePort((c) => {
-    const cfg: Record<string, string> = {
-      'FUNC?': '"TEMP"', 'SYST:DMM:RANG:LIST?': '0', 'AUTO?': '0', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': String(rel),
-      'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': '22.5', 'SYST:DMM:TEMP:UNIT?': unit,
-      'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-    };
-    return c === 'SYST:DMM:RES?' ? `12,${value},0,NAN,0,0,-1,0,${rel},${++seq},0` : cfg[c] ?? null;
-  });
-  const shows = async (v: number, what: string) => {
-    for (const end = performance.now() + 4000; useDev.getState().reading?.v !== v && performance.now() < end;) await sleep(50);
-    assert.equal(useDev.getState().reading?.v, v, what);
-  };
-  useDev.setState({ reading: null });
-  await freshDmm();
-  startDmmLog();
-  await link.open(dev.port);
-  runLoop('dmm', dmmLoop);
-  await shows(77, '25 °C shows as 77 °F');
-  assert.equal(useDev.getState().dstats.min, 77, 'statistics are in °F too');
-  assert.match(dmmCsv().trim().split('\n').at(-1)!, /,Temperature,77,°F$/);
-  rel = 1; value = 10;
-  await shows(18, 'a REL difference converts without +32');
-  rel = 0; value = 25; unit = 'C';
-  await shows(25, 'back to °C after the unit changes on the meter');
-  assert.equal(useDev.getState().logging, false, 'a unit change stops logging');
-  assert.ok(recValues().every((v) => Number.isNaN(v) || v === 77 || v === 18) && useDev.getState().dstats.max === 77, 'no °C in the °F data');
-  assert.ok(dmmCsv().trim().split('\n').slice(1).every((row) => row.endsWith(',°F')));
-  assert.equal(logMatches(useDev.getState().recorded, 'TEMP', false), false, '°C does not match °F data');
-  await stopLoop();
-  await link.close();
-  await freshDmm();
-  checks += 9;
-}
-
-// --- charge: readings under REL (a difference, not the current) add nothing, the total stays -------
-{
-  let seq = 300, rel = 0;
-  const dev = fakePort((c) => {
-    const cfg: Record<string, string> = {
-      'FUNC?': '"CURR"', 'SYST:DMM:RANG:LIST?': '2,2.5,10', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': String(rel),
-      'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C',
-      'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-    };
-    return c === 'SYST:DMM:RES?' ? `6,0.5,0,NAN,0,1,1,0,${rel},${++seq},0` : cfg[c] ?? null;
-  });
-  await freshDmm();
-  startDmmLog();
-  await link.open(dev.port);
-  runLoop('dmm', dmmLoop);
-  await until(() => dmmRec.coulombs > 0.1, '0.5 A counts charge');
-  rel = 1;
-  await until(() => useDev.getState().dmm.rel, 'REL reaches the store'); // readings before it may still add
-  const kept = dmmRec.coulombs, rows = dmmRec.valid;
-  await until(() => dmmRec.valid >= rows + 3, 'REL readings are still recorded');
-  assert.equal(dmmRec.coulombs, kept, 'REL readings add no charge');
-  await stopLoop();
-  await link.close();
-  await freshDmm();
-  checks++;
-}
-
-// --- thermocouple types the app converts: DC mV + the app's junction → °C; REL blank, out of range OL;
-// a type is its own function; the meter leaving DC mV drops the type ----------------------------------
-{
-  let seq = 400, rel = 0, value = '0.005269', id = 8, func = 'VOLT';
-  const dev = fakePort((c) => {
-    const cfg: Record<string, string> = {
-      'FUNC?': `"${func}"`, 'SYST:DMM:RANG:LIST?': id === 8 ? '2,0.025,0.25' : '0', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': String(rel),
-      'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C',
-      'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-    };
-    return c === 'SYST:DMM:RES?' ? `${id},${value},0,NAN,0,1,1,0,${rel},${++seq},0` : cfg[c] ?? null;
-  });
-  const until = async (ok: () => boolean, what: string) => {
-    for (const end = performance.now() + 4000; !ok() && performance.now() < end;) await sleep(50);
-    assert.ok(ok(), what);
-  };
-  await freshDmm();
-  useDev.setState({ reading: null, tc: 'J', tcCj: 0, dmm: { ...useDev.getState().dmm, func: 'MVDC' } });
-  startDmmLog();
-  await link.open(dev.port);
-  runLoop('dmm', dmmLoop);
-  await until(() => Math.abs((useDev.getState().reading?.v ?? 0) - 100) < 0.01, 'type J: 5.269 mV with the junction at 0 °C reads 100 °C');
-  assert.equal(useDev.getState().reading?.sec, 0.005269, 'the measured mV is the secondary value');
-  assert.deepEqual([useDev.getState().recorded?.func, useDev.getState().recorded?.tc], ['TEMP', 'J'], 'recorded as temperature of type J');
-  assert.match(dmmCsv().trim().split('\n').at(-1)!, /,Temperature \(type J\),\d+\.?\d*,°C$/);
-  rel = 1;
-  await until(() => useDev.getState().reading?.blank === true, 'REL: a mV difference is no temperature (blank)');
-  rel = 0; value = '0.1';
-  await until(() => useDev.getState().reading?.over === true, '100 mV is above type J: OL');
-  const n = useDev.getState().dstats.n;
-  await sleep(300);
-  assert.equal(useDev.getState().dstats.n, n, 'OL and blank are not counted');
-  value = '0.005269';
-  useDev.setState({ tc: 'T' });
-  await until(() => !useDev.getState().logging, 'another type stops logging');
-  assert.ok(useDev.getState().recorded?.tc === 'J' && (useDev.getState().reading?.v ?? 0) > 120, 'the data stays type J, the readout is type T');
-  assert.equal(logMatches(useDev.getState().recorded, 'TEMP', false, 'T'), false, 'type T does not match type J data');
-  id = 12; func = 'TEMP'; value = '21.5';
-  await until(() => useDev.getState().tc === null, 'the meter leaving DC mV drops the type');
-  await until(() => useDev.getState().reading?.v === 21.5, 'then the readout is the meter\'s own type K');
-  await stopLoop();
-  await link.close();
-  useDev.setState({ tc: null, tcCj: 25 });
-  await freshDmm();
-  checks += 11;
-}
-
-// --- a meter whose CONF settles in 1 s (answered through ctl's SYST:ERR?): a type picked meanwhile is
-// sent, not undone by the readback; the old function's reading never shows under the new one; °F set on
-// the meter reaches an app type (independent review, 0.21.0) -----------------------------------------
-{
-  const CONFS: Record<string, { id: number; func: string; value: string }> = {
-    'CONF:TEMP': { id: 12, func: 'TEMP', value: '21.5' }, 'CONF:MVOL:DC': { id: 8, func: 'VOLT', value: '0.005269' },
-    'CONF:VOLT:DC': { id: 0, func: 'VOLT', value: '0.001' }, 'CONF:RES': { id: 2, func: 'RES', value: '1000' },
-  };
-  const m = { ...CONFS['CONF:RES'], unit: 'C', seq: 600, pending: null as null | (typeof CONFS)[string] };
-  const dev = fakePort((c) => {
-    if (CONFS[c]) { m.pending = CONFS[c]; return null; }
-    if (c === 'SYST:ERR?' && m.pending) {
-      const p = m.pending;
-      m.pending = null;
-      return { after: 1000, reply: (Object.assign(m, p), '0,"No error"') };
-    }
-    const cfg: Record<string, string> = {
-      'FUNC?': `"${m.func}"`, 'SYST:DMM:RANG:LIST?': m.id === 8 ? '2,0.025,0.25' : m.id === 12 ? '0' : '3,250,2500,25000', 'AUTO?': '1',
-      'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0', 'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': '25', 'SYST:DMM:TEMP:UNIT?': m.unit,
-      'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-    };
-    return c === 'SYST:DMM:RES?' ? `${m.id},${m.value},0,NAN,0,1,1,0,0,${++m.seq},0` : cfg[c] ?? null;
-  });
-  const s = () => useDev.getState();
-  const until = async (ok: () => boolean, what: string) => {
-    for (const end = performance.now() + 5000; !ok() && performance.now() < end;) await sleep(50);
-    assert.ok(ok(), what);
-  };
-  await freshDmm();
-  useDev.setState({ reading: null, tc: null, tcCj: 0, fahrenheit: false, link: 'connected' });
-  remote('dmm', { func: 'RES' }, true); // as connect leaves it: store and lastSent agree
-  await link.open(dev.port);
-  runLoop('dmm', dmmLoop);
-  await until(() => s().reading?.v === 1000, '1 kΩ before the click');
-  setDmmFunc('VDC');
-  await sleep(300);
-  assert.equal(liveReading(s()), null, 'while CONF:VOLT:DC settles, the 1 kΩ reading is not shown as volts (nor warned about)');
-  await until(() => liveReading(s())?.v === 0.001, 'DC V once the meter switched');
-  setDmmFunc('TEMP');
-  await sleep(300);
-  setThermocouple('J');
-  await until(() => Math.abs((liveReading(s())?.v ?? 0) - 100) < 0.01, 'type J picked while CONF:TEMP settled: sent after it, reads 100 °C');
-  assert.ok(dev.written.includes('CONF:MVOL:DC') && s().tc === 'J', 'the pick survives the readback of the CONF before it');
-  startDmmLog();
-  await until(() => s().recorded?.tc === 'J', 'logging type J');
-  m.unit = 'F';
-  await until(() => Math.abs((liveReading(s())?.v ?? 0) - 212) < 0.02, '°F set on the meter: type J reads 212 °F');
-  assert.equal(s().logging, false, 'and the unit change stops logging');
-  await stopLoop();
-  await link.close();
-  useDev.setState({ tc: null, tcCj: 25, fahrenheit: false });
-  await freshDmm();
-  checks += 8;
-}
-
-// --- picking a type: K is the meter's TEMP, any other switches to DC mV; any function click drops it -----
-{
-  setThermocouple('E');
-  assert.deepEqual([useDev.getState().dmm.func, useDev.getState().tc], ['MVDC', 'E']);
-  setDmmFunc('MVDC');
-  assert.deepEqual([useDev.getState().dmm.func, useDev.getState().tc], ['MVDC', null], 'the mV button drops the type');
-  setThermocouple('N');
-  setThermocouple('K');
-  assert.deepEqual([useDev.getState().dmm.func, useDev.getState().tc], ['TEMP', null], 'K is the meter\'s own');
-  useDev.setState({ dmm: { ...useDev.getState().dmm, func: 'VDC' } });
-  checks += 3;
-}
-
-// A fake meter the test turns: function, ranges and reading. `seq` stands still while `held`.
-function fakeMeter() {
-  const m = { id: 0, func: 'VOLT', ranges: '3,2.5,25,250', value: '1.5', status: 0, seq: 1000, held: false };
-  const dev = fakePort((c) => {
-    if (c === 'SYST:DMM:RES?') return `${m.id},${m.value},${m.status},NAN,0,1,1,0,0,${m.held ? m.seq : ++m.seq},0`;
-    const cfg: Record<string, string> = {
-      'FUNC?': `"${m.func}"`, 'SYST:DMM:RANG:LIST?': m.ranges, 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
-      'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-    };
-    return cfg[c] ?? (c.includes('?') ? 'NAN' : null);
-  });
-  const VDC = { id: 0, func: 'VOLT', ranges: '3,2.5,25,250', value: '1.5', status: 0 };
-  const RES = { id: 2, func: 'RES', ranges: '2,250,2500', value: '100', status: 0 };
-  return { m, dev, VDC, RES };
-}
-const dmmState = () => useDev.getState();
-const nulls = () => recValues().filter(Number.isNaN).length;
-
-// --- recording: only while logging; stop pauses; a function change stops it; Clear is the only reset
-{
-  const { m, dev, VDC, RES } = fakeMeter();
-  // Three more readings have been through the loop.
-  const polled = async () => { const to = m.seq + 3; await until(() => (dmmState().reading?.seq ?? 0) >= to, 'readings keep coming'); };
-  const recorded = () => [dmmState().dstats.n, dmmRec.valid, dmmRec.length];
-  const rows = () => dmmCsv().trim().split('\n').slice(1);
-  useDev.setState({ reading: null });
-  await link.open(dev.port);
-  await freshDmm();
-  runLoop('dmm', dmmLoop);
-  await polled();
-  assert.deepEqual(recorded(), [0, 0, 0], 'nothing is recorded before logging starts');
-  assert.equal(dmmState().reading?.v, 1.5, 'the readout is live without logging');
-
-  startDmmLog();
-  await until(() => dmmState().dstats.n >= 3, 'logging records');
-  assert.deepEqual([dmmRec.valid, rows().length], [dmmState().dstats.n, dmmState().dstats.n], 'statistics, recording and CSV hold the same readings');
-  assert.deepEqual(dmmState().recorded, { func: 'VDC', fahrenheit: false, rangeMax: 2.5 }, 'what the data is');
-
-  Object.assign(m, { value: 'NAN', status: 6 });
-  await until(() => dmmState().reading?.over === true, 'OL');
-  let n = dmmState().dstats.n;
-  await polled();
-  assert.deepEqual([dmmState().dstats.n, dmmRec.valid, Number.isNaN(lastValue())], [n, n, true], 'OL breaks the line and is not counted');
-  Object.assign(m, VDC);
-  await until(() => lastValue() === 1.5, 'recording again after OL');
-  assert.equal(rows().length, dmmState().dstats.n, 'one CSV row per counted reading, none for the break');
-
-  stopDmmLog();
-  const [rows0, , points] = recorded();
-  assert.deepEqual([dmmState().logging, Number.isNaN(lastValue())], [false, true], 'stop breaks the line');
-  await polled();
-  assert.deepEqual([dmmState().dstats.n, dmmRec.length], [rows0, points], 'stopped: nothing is added');
-  startDmmLog();
-  await until(() => dmmState().dstats.n > rows0, 'starting again adds to the data');
-  assert.ok(Number.isNaN(dmmRec.v(points - 1)), 'the break stays between the two runs');
-
-  m.id = 13; // dmm::Function::Unknown
-  await polled();
-  n = dmmState().dstats.n;
-  await polled();
-  assert.deepEqual([dmmState().logging, dmmState().dstats.n], [true, n], 'an unknown function is neither recorded nor a change');
-  m.id = 0;
-  await until(() => dmmState().dstats.n > n, 'recording goes on');
-
-  Object.assign(m, RES);
-  await until(() => !dmmState().logging, 'a function change stops logging');
-  await until(() => dmmState().dmm.func === 'RES', 'the panel follows');
-  n = dmmState().dstats.n;
-  await polled();
-  assert.equal(dmmState().dstats.n, n);
-  assert.ok(rows().every((r) => r.includes(',DC Voltage,')) && !recValues().includes(100), 'no reading of the new function in the data');
-  assert.equal(logMatches(dmmState().recorded, dmmState().dmm.func, false), false, 'resistance does not match volt data');
-  Object.assign(m, VDC);
-  await until(() => dmmState().dmm.func === 'VDC', 'switched back');
-  assert.equal(logMatches(dmmState().recorded, 'VDC', false), true);
-
-  startDmmLog();
-  await until(() => dmmState().dstats.n > n, 'resumed on the same function');
-  Object.assign(m, { id: 8, ranges: '2,0.025,0.25', value: '0.0012' }); // FUNC? still says VOLT
-  await until(() => !dmmState().logging && dmmState().dmm.func === 'MVDC', 'V → mV on the meter keys stops logging and is followed');
-  assert.ok(!recValues().includes(0.0012));
-
-  await clearDmmData();
-  assert.deepEqual([...recorded(), dmmState().recorded, rows().filter(Boolean).length], [0, 0, 0, null, 0], 'Clear data empties everything');
-  assert.equal(dmmState().logging, false);
-  assert.ok(dev.written.includes('SYST:DMM:STAT:RES'), 'and resets the meter statistics');
-
-  Object.assign(m, VDC);
-  await until(() => dmmState().dmm.func === 'VDC', 'back on V');
-  startDmmLog();
-  await until(() => dmmState().dstats.n >= 3, 'logging');
-  n = dmmState().dstats.n;
-  const cleared = clearDmmData();
-  assert.equal(dmmState().dstats.n, 0);
-  await cleared;
-  await until(() => dmmState().dstats.n >= 1, 'Clear while logging keeps logging');
-  assert.deepEqual([dmmState().logging, dmmRec.valid], [true, dmmState().dstats.n]);
-
-  await freshDmm();
-  Object.assign(m, RES, { value: 'NAN', status: 6 });
-  await until(() => dmmState().dmm.func === 'RES' && dmmState().reading?.over === true, 'open probes');
-  startDmmLog();
-  await polled();
-  Object.assign(m, { id: 5, func: 'CAP', ranges: '1,0.000001' });
-  await until(() => !dmmState().logging, 'a change stops logging with nothing recorded yet');
-  startDmmLog();
-  await polled();
-  assert.deepEqual([dmmState().logging, dmmState().dstats.n], [true, 0], 'with no data, any function can be logged');
-
-  // The meter goes away: a profile switch or a lost link.
-  for (const gone of ['switching', 'disconnected'] as const) {
-    await freshDmm();
-    Object.assign(m, VDC);
-    await until(() => dmmState().dmm.func === 'VDC' && dmmState().reading?.v === 1.5, 'back on V');
-    useDev.setState({ link: 'connected' });
-    startDmmLog();
-    await until(() => dmmState().dstats.n >= 1, 'logging');
-    useDev.setState({ link: gone });
-    assert.deepEqual([dmmState().logging, dmmState().dstats.n > 0, Number.isNaN(lastValue())], [false, true, true], `link ${gone}: logging stops, data kept`);
-  }
-
-  await stopLoop();
-  await link.close();
-  checks += 23;
-}
-
-// --- the generator view keeps the meter profile: logging goes on there, each reading once, no break
-{
-  const { m, dev } = fakeMeter();
-  const sent = () => dev.written.filter((c) => c === 'SYST:DMM:RES?').length;
-  await link.open(dev.port);
-  await freshDmm();
-  useDev.setState({ link: 'connected', profile: 'XDM1041', mode: 'dmm', reading: null });
-  await setMode('dmm');
-  startDmmLog();
-  await until(() => dmmState().dstats.n >= 2, 'logging in the multimeter view');
-  m.held = true; // no new reading across the view change
-  await sleep(300);
-  const n = dmmState().dstats.n, breaks = nulls();
-  await setMode('gen');
-  await sleep(400);
-  assert.equal(dmmState().dstats.n, n, 'a view change records no reading twice');
-  m.held = false;
-  await until(() => dmmState().dstats.n > n + 2, 'the generator view keeps recording');
-  await setMode('dmm');
-  await until(() => dmmState().dstats.n > n + 4, 'and back');
-  assert.deepEqual([dmmState().logging, nulls()], [true, breaks], 'no break from switching views');
-  stopDmmLog();
-  await setMode('gen');
-  const polls = sent();
-  await sleep(400);
-  assert.equal(sent(), polls, 'no meter polling in the generator view without logging');
-  await setMode('dmm');
-  setTrig({ start: { above: true, v: 5 } });
-  startDmmLog();
-  await setMode('gen');
-  const armedPolls = sent();
-  await until(() => sent() > armedPolls, 'an armed trigger keeps polling the meter in the generator view');
-  m.value = '6';
-  await until(() => dmmState().logging, 'and starts logging there');
-  stopDmmLog();
-  useDev.setState({ trig: NO_TRIG });
-  await stopLoop();
-  await link.close();
-  useDev.setState({ link: 'disconnected', mode: 'scope', profile: 'DS1052' });
-  await freshDmm();
-  checks += 3;
-}
-
-// --- the reading limit: logging stops at REC_MAX with the data kept, and starts again only after Clear
-{
-  const { dev } = fakeMeter();
-  await link.open(dev.port);
-  await freshDmm();
-  for (let i = 0; i < REC_MAX - 2; i++) dmmRec.push(i / 3, 1.5);
-  useDev.setState({ dstats: { ...emptyStats(), n: dmmRec.valid }, recorded: { func: 'VDC', fahrenheit: false, rangeMax: 2.5 }, reading: null });
-  runLoop('dmm', dmmLoop);
-  startDmmLog();
-  await until(() => !dmmState().logging, 'logging stops at the limit');
-  assert.deepEqual([dmmState().dstats.n, dmmRec.valid], [REC_MAX, REC_MAX], 'exactly the limit is recorded');
-  startDmmLog();
-  assert.equal(dmmState().logging, false, 'Start is refused at the limit');
-  await clearDmmData();
-  startDmmLog();
-  assert.equal(dmmState().logging, true, 'after Clear data logging starts');
-  await stopLoop();
-  await link.close();
-  await freshDmm();
-  checks += 4;
-}
-
-// --- a saved recording on offer is never overwritten: Start is refused until Restore or Discard.
-// Under Node there is no IndexedDB, so saving reports itself unavailable and nothing else changes.
-{
-  await freshDmm();
-  assert.deepEqual(dmmState().saveState, { kind: 'off', why: 'unavailable' }, 'no storage under Node');
-  useDev.setState({ savedOffer: { func: 'VDC', fahrenheit: false, valid: 10, last: 1, known: true } });
-  startDmmLog();
-  assert.equal(dmmState().logging, false, 'Start is refused while a saved recording is offered');
-  useDev.setState({ savedOffer: null });
-  startDmmLog();
-  assert.equal(dmmState().logging, true, 'and works once it is gone');
-  await freshDmm();
-  checks += 3;
-}
-
-// --- the logging trigger: a start condition arms, a stop condition ends any run, Repeat re-arms only
-// after a reading outside the start condition, and everything that stops logging also disarms
-{
-  const { m, dev, VDC, RES } = fakeMeter();
-  // At least one reading of this value has been through the loop.
-  const feed = async (value: string, status = 0) => {
-    Object.assign(m, { value, status });
-    const to = m.seq + 2;
-    await until(() => (dmmState().reading?.seq ?? 0) >= to, `reading ${value}`);
-  };
-  // The recording with repeated values folded: one entry per value per run, NaN between runs.
-  const runs = () => recValues().filter((v, i, a) => i === 0 || !Object.is(v, a[i - 1]));
-  const idle = async () => { stopDmmLog(); useDev.setState({ trig: NO_TRIG }); await clearDmmData(); };
-  const state = () => [dmmState().armed, dmmState().logging];
-  useDev.setState({ reading: null });
-  await link.open(dev.port);
-  await freshDmm();
-  runLoop('dmm', dmmLoop);
-  await feed('0.2');
-
-  // The reset writes NO_TRIG, the very object already there: only counting writes sees it.
-  const setState = useDev.setState;
-  let trigWrites = 0;
-  useDev.setState = (...a: Parameters<typeof setState>) => { if (typeof a[0] === 'object' && 'trig' in a[0]) trigWrites++; return setState(...a); };
-  await feed('0.3');
-  useDev.setState = setState;
-  assert.deepEqual([trigWrites, dmmState().armed], [0, false], 'no condition: readings never write the trigger');
-
-  setTrig({ start: { above: true, v: 1 } });
-  startDmmLog();
-  assert.deepEqual(state(), [true, false], 'a start condition arms instead of logging');
-  setTrig({ start: { above: true, v: 5 } });
-  assert.equal(dmmState().trig.start?.v, 1, 'the start condition is locked while armed');
-  await feed('0.2');
-  await feed('NAN', 6);
-  assert.deepEqual([...state(), dmmRec.length], [true, false, 0], 'a reading below the value and OL start nothing');
-  await feed('1.2');
-  assert.deepEqual([...state(), dmmRec.v(0)], [false, true, 1.2], 'the crossing starts logging as its first reading');
-  setTrig({ start: null });
-  assert.ok(dmmState().trig.start, 'the start condition is locked while logging');
-  stopDmmLog();
-  assert.deepEqual(state(), [false, false], 'a manual stop disarms');
-  startDmmLog();
-  stopDmmLog();
-  const n = dmmRec.length;
-  await feed('1.3');
-  assert.deepEqual([...state(), dmmRec.length], [false, false, n], 'Disarm: a reading past the value starts nothing');
-  startDmmLog();
-  await feed('1.3');
-  assert.deepEqual(state(), [false, true], 'a value already past when arming starts logging');
-
-  await idle();
-  await feed('1.5');
-  setTrig({ stop: { above: false, v: 1 } });
-  startDmmLog();
-  assert.deepEqual(state(), [false, true], 'with only a stop condition Start logs at once');
-  await feed('1.5');
-  setTrig({ stop: { above: false, v: 1.2 } });
-  await feed('1.1');
-  assert.deepEqual([...state(), runs()], [false, false, [1.5, 1.1, NaN]], 'a cut-off moved during the run stops it, its reading recorded');
-
-  await idle();
-  await feed('0.2');
-  setTrig({ start: { above: true, v: 1 }, stop: { above: false, v: 0.5 }, repeat: true });
-  startDmmLog();
-  for (const v of ['1.2', '0.4', '0.2', '1.5']) await feed(v);
-  assert.deepEqual([dmmState().logging, runs()], [true, [1.2, 0.4, NaN, 1.5]], 'Repeat: two runs, a gap between them');
-
-  await idle();
-  await feed('3.5');
-  setTrig({ start: { above: false, v: 4.1 }, stop: { above: false, v: 3 }, repeat: true });
-  startDmmLog();
-  await feed('3.5');
-  await feed('2.9');
-  await feed('2.8');
-  assert.deepEqual(state(), [true, false], 'Repeat re-arms but waits: still past the start value');
-  await feed('4.2');
-  await feed('4.0');
-  assert.deepEqual([dmmState().logging, runs()], [true, [3.5, 2.9, NaN, 4.0]], 'the next run starts after a reading outside');
-
-  stopDmmLog();
-  setTrig({ repeat: false });
-  startDmmLog();
-  await feed('3.5');
-  await feed('2.9');
-  assert.deepEqual(state(), [false, false], 'one-shot: an automatic stop leaves the trigger idle');
-  const one = dmmRec.length;
-  await feed('3.5');
-  assert.equal(dmmRec.length, one, 'and a reading meeting the start condition starts nothing');
-
-  await feed('4.5');
-  startDmmLog();
-  await clearDmmData();
-  assert.deepEqual([...state(), dmmRec.length], [true, false, 0], 'Clear data keeps the trigger armed');
-
-  useDev.setState({ savedOffer: { func: 'VDC', fahrenheit: false, valid: 10, last: 1, known: true } });
-  stopDmmLog();
-  startDmmLog();
-  assert.equal(dmmState().armed, false, 'arming is refused while a saved recording is offered');
-  useDev.setState({ savedOffer: null, dstats: { ...emptyStats(), n: REC_MAX } });
-  startDmmLog();
-  assert.equal(dmmState().armed, false, 'and at the limit');
-  useDev.setState({ dstats: { ...emptyStats(), n: REC_MAX - 1 }, recorded: { func: 'VDC', fahrenheit: false, rangeMax: 25 } });
-  setTrig({ repeat: true });
-  startDmmLog();
-  await feed('3.5');
-  assert.deepEqual(state(), [false, false], 'the limit reached in a triggered run disarms, Repeat or not');
-
-  await idle();
-  setTrig({ start: { above: true, v: 1 } });
-  startDmmLog();
-  useDev.setState({ link: 'connected' });
-  useDev.setState({ link: 'disconnected' });
-  assert.equal(dmmState().armed, false, 'a lost connection disarms');
-
-  startDmmLog();
-  Object.assign(m, RES);
-  await until(() => !dmmState().armed, 'a reading of another function disarms');
-  assert.deepEqual(dmmState().trig, NO_TRIG, 'and clears the conditions');
-  Object.assign(m, VDC);
-  await until(() => dmmState().dmm.func === 'VDC', 'back on V DC');
-
-  await stopLoop();
-  await link.close();
-  await idle();
-  checks += 21;
-}
-
-// A fake from three tables: set-commands change state, `wave` queries are computed, `cfg` are fixed.
-function tableDevice(setting: Record<string, (arg: string) => void>, wave: Record<string, () => Answer>, cfg: Record<string, string>) {
-  return fakePort((c) => {
-    const [cmd, arg] = c.split(' ');
-    setting[cmd]?.(arg);
-    return wave[c]?.() ?? cfg[c] ?? (c.includes('?') ? 'NAN' : null);
-  });
-}
-
-// --- scope loop: 0.21.9 reads both channels with one WAV:FRAM? (PEAK when decimated) plus the device's readouts; 0.21.7 never gets a command it doesn't know (-113)
-function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record still filling
-  const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
-  // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
-  const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, short: 0, rail: 128 };
-  const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
-  const cfg: Record<string, string> = {
-    '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
-    'CHAN1:DISP?': '1', 'CHAN2:DISP?': '1', 'CHAN1:PROB?': '1', 'CHAN2:PROB?': '1', 'CHAN1:SCAL?': '1', 'CHAN2:SCAL?': '1',
-    'CHAN1:OFFS?': '0', 'CHAN2:OFFS?': '0', 'TRIG:STAT?': 'TD', 'TRIG:SWE?': 'AUTO', 'TRIG:EDGE:SOUR?': 'CHAN1',
-    'CHAN1:FCNT?': '1000.5', 'CHAN2:FCNT?': 'NAN', 'ACQ:INT:STAT?': '0,12', 'ACQ:PROG?': '0,7,0,0',
-    'WAV:PRE?': `0,0,${samples},1,1e-8,${samples < 65536 ? 0 : -1e-8 * trig},0,0.01,0,128`,
-    'WAV:MEAS? SCR': '1000,2,0.7,0.001,0,-1,1,0.7,50,20,NAN,1000.5,2,1,-1,0,EDGE',
-  };
-  const block = (payload: Uint8Array) => {
-    const len = String(payload.length).padStart(9, '0');
-    return Uint8Array.from([...enc.encode(`#9${len}`), ...payload, 10]);
-  };
-  const points = () => {
-    const n = (w.stop || samples) - w.star + 1, stride = w.poin && n > w.poin ? Math.ceil(n / w.poin) : 1;
-    return { n: Math.ceil(n / stride), stride, peak: w.peak && w.poin > 0 };
-  };
-  const data = () => {
-    const p = points(), bytes = new Uint8Array(p.n * (p.peak ? 2 : 1) - (w.poin ? 0 : knob.short)).fill(128);
-    if (!w.poin) { bytes[7] = knob.rail; reads.push({ at: performance.now(), src: w.src, star: w.star, stop: w.stop }); }
-    return block(bytes);
-  };
-  const frame = () => {
-    const p = points(), pre = `0,${p.peak ? 1 : 0},${p.n},1,${1e-8 * p.stride},${1e-8 * (w.star - 1 - trig)},0,0.01,0,128`;
-    const shown = [1, 2].filter((n) => cfg[`CHAN${n}:DISP?`] === '1');
-    if (cfg['TRIG:STAT?'] !== 'STOP') w.seq++; // a held record keeps its sequence
-    const head = enc.encode(`${w.seq},${shown.length}\n${shown.map((n) => `CHAN${n},${pre}\n`).join('')}`);
-    return block(Uint8Array.from([...head, ...new Uint8Array(shown.length * p.n * (p.peak ? 2 : 1)).fill(128)]));
-  };
-  const setting: Record<string, (arg: string) => void> = {
-    'WAV:SOUR': (a) => (w.src = a), 'WAV:STAR': (a) => (w.star = +a), 'WAV:STOP': (a) => (w.stop = +a),
-    'WAV:POIN': (a) => (w.poin = +a), 'WAV:POIN:MODE': (a) => (w.peak = a === 'PEAK'),
-  };
-  // The meter's decoder (scpi/decode.cpp): an error query answers NAN and queues its code.
-  const decoder = { stat: '1', rev: 5, fail: false, csv: '# protocol=uart\r\nstart_s,kind,data_hex,data_ascii,flags\r\n0.001,uart_data,48,"H",\r\n' };
-  const wave: Record<string, () => Answer> = {
-    'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew)), 'WAV:DATA?': data, 'WAV:FRAM?': frame,
-    'DEC:STAT?': () => decoder.stat,
-    'DEC:RES?': () => (decoder.stat === '1' ? `done,UART,1,0,0,0,0,10,10,1,${w.seq},1,0,0x0,0x0,1,1,${decoder.rev}` : 'NAN'),
-    'DEC:DATA?': () => (decoder.fail || decoder.stat !== '1' ? 'NAN' : block(enc.encode(decoder.csv))),
-  };
-  const dev = tableDevice(setting, wave, cfg);
-  return { dev, cfg, reads, knob, decoder };
-}
-
-// The firmware rule a second WAV:PRE? on a channel breaks: it releases that channel's record and
-// waits only 1 s for a newer one, so with slow records the data read after it never comes.
-function repeatedPre(sent: string[]): number {
-  let src = 'CHAN1', bad = 0;
-  const pending = new Set<string>();
-  for (const c of sent) {
-    if (c.startsWith('WAV:SOUR ')) src = c.slice(9);
-    else if (c === 'WAV:PRE?') { if (pending.has(src)) bad++; pending.add(src); }
-    else if (c === 'WAV:DATA?' || c === 'WAV:FRAM?') pending.clear();
-  }
-  return bad;
-}
-
-async function runScope(fw: string, fft: boolean, samples?: number) {
-  const { dev } = fakeScope(samples);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft });
-  await link.open(dev.port);
-  runLoop('scope', scopeLoop);
-  for (const end = performance.now() + 4000; scopeData.version < 4 && performance.now() < end;) await sleep(50);
-  await stopLoop();
-  await link.close();
-  return dev.written;
-}
-{
-  const sent = await runScope('0.21.9', false);
-  const f = scopeData.frames;
-  assert.equal(f.length, 2, 'both channels from WAV:FRAM?');
-  assert.ok(sent.lastIndexOf('WAV:DATA?') < sent.indexOf('WAV:FRAM?'), 'one per-channel pass for the geometry, then WAV:FRAM? only');
-  assert.equal(repeatedPre(sent), 0, 'no second WAV:PRE? on a channel before its data');
-  assert.ok(sent.includes('WAV:POIN:MODE PEAK') && f[0].lo && f[1].hi, 'decimated window comes as PEAK pairs');
-  assert.ok(sent.includes(`WAV:STAR ${32768 - 10000 + 1}`) && sent.includes(`WAV:STOP ${32768 + 10000}`), 'window cut around the trigger');
-  assert.equal(scopeData.meas[0]?.freq, 1000, "device readouts (WAV:MEAS?) reach scopeData");
-  assert.deepEqual(useDev.getState().scopeStatus.fcnt.map(String), ['1000.5', 'NaN'], 'counter per channel');
-  assert.deepEqual(useDev.getState().scopeStatus.interleave, { active: false, blockers: 12 });
-  assert.equal(sent.at(-1), 'WAV:SNAP', 'held frame released on stop');
-  assert.equal(sent[0], 'WAV:SEQ?', 'the first settings read holds a record first (cheap reads)');
-  assert.ok(!sent.some((c) => /^WAV:(MODE|FORM) /.test(c)), 'no no-op WAV:MODE / WAV:FORM');
-  checks += 11;
-
-  const scale = { yinc: 0.01, zero: 0, yref: 128 }, win = { first: 22768, end: 42768, interval: 1e-8 };
-  assert.deepEqual(scopeData.frames.map((x) => [x.win, x.scale]), [[win, scale], [win, scale]], 'WAV:FRAM? frames say where they sit and how they scale');
-
-  const fftSent = await runScope('0.21.9', true);
-  assert.ok(fftSent.includes('WAV:POIN 1024') && fftSent.includes('WAV:POIN:MODE PEAK') && !fftSent.includes('WAV:POIN 2048'), 'FFT leaves the trace decimation alone');
-  assert.ok(scopeData.frames[0].lo && scopeData.frames[1].hi, 'trace frames keep their envelope with FFT on');
-  checks += 3;
-
-  const filling = await runScope('0.21.9', false, 788);
-  assert.ok(!filling.includes('WAV:FRAM?') && filling.includes('WAV:DATA?'), 'a record short of ACQ:MDEP? never sets the WAV:FRAM? geometry');
-  assert.equal(repeatedPre(filling), 0, 'no second WAV:PRE? on a channel before its data (filling record)');
-  checks += 2;
-
-  const old = await runScope('0.21.7', false);
-  assert.ok(scopeData.frames.length === 2 && old.includes('WAV:DATA?'), '0.21.7: per-channel reads');
-  assert.ok(!old.some((c) => /FRAM|POIN:MODE|MEAS\?/.test(c)), '0.21.7 never gets 0.21.9 commands');
-  assert.equal(scopeData.meas[0], null, '0.21.7: readouts computed in the browser');
-  assert.deepEqual(scopeData.frames[0].win, { first: 22768, end: 42768, interval: 1e-8 }, 'per-channel frames say where they sit');
-  assert.deepEqual(scopeData.frames[0].scale, { yinc: 0.01, zero: 0, yref: 128 });
-  checks += 5;
-
-  // WAV:STAR/STOP/POIN/POIN:MODE are session variables, each a device pass while capture is paused:
-  // stated once per channel on the geometry pass, then FRAM? alone while the window holds.
-  const frames = sent.filter((c) => c === 'WAV:FRAM?').length, poin = sent.filter((c) => c === 'WAV:POIN 1024').length;
-  assert.ok(frames >= 3 && poin <= 2, `${frames} WAV:FRAM?, ${poin} WAV:POIN 1024`);
-  checks++;
-}
-
-// --- settings follow the device keys: every 500 ms while they work; under SYST:REM (keys locked) only
-// the status is polled, until Remote ends on the device (MENU hold) and the settings are caught up at once
-async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string) => number) => Promise<void>, change?: (c: Record<string, string>) => void) {
-  const s = fakeScope();
-  Object.assign(s.cfg, cfg);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, fft: false, remote: false });
-  await link.open(s.dev.port);
-  runLoop('scope', scopeLoop);
-  const count = (q: string) => s.dev.written.filter((c) => c === q).length;
-  await ready(count);
-  const before = { settings: count('CHAN1:SCAL?'), status: count('TRIG:STAT?') };
-  change?.(s.cfg);
-  return { before, stop: async () => { await stopLoop(); await link.close(); } };
-}
-{
-  const open = await scopeReads({ 'SYST:REM?': '0' }, (n) => until(() => n('CHAN1:SCAL?') >= 3, 'keys working: settings read again and again'), (c) => (c['CHAN1:SCAL?'] = '2'));
-  await until(() => useDev.getState().scope.ch[0].vdivMv === 2000, 'a V/div turned on the device keys reaches the app', 1500);
-  await open.stop();
-
-  const locked = await scopeReads({ 'SYST:REM?': '1' }, () => sleep(2200), (c) => { c['SYST:REM?'] = '0'; c['CHAN1:SCAL?'] = '0.5'; });
-  assert.equal(useDev.getState().remote, true, 'Remote seen in the status poll');
-  assert.equal(locked.before.settings, 1, `locked: ${locked.before.settings} settings reads in 2.2 s, want only the first`);
-  assert.ok(locked.before.status >= 3, `locked: status still polled (${locked.before.status})`);
-  await until(() => useDev.getState().scope.ch[0].vdivMv === 500 && !useDev.getState().remote, 'Remote ended on the device: settings caught up', 1500);
-  await locked.stop();
-  checks += 3;
-}
-
-// --- FFT data: every sample of the screen window, a second read at most every 500 ms ---------
-type Fake = ReturnType<typeof fakeScope>;
-type Setup = { fft: boolean; decode?: boolean; fw?: string; samples?: number; cfg?: Record<string, string> };
-async function withScope({ fft, decode = false, fw = '0.21.9', samples, cfg }: Setup, body: (s: Fake) => Promise<void>) {
-  const s = fakeScope(samples);
-  Object.assign(s.cfg, cfg);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft, fftSrc: 0, decode });
-  await link.open(s.dev.port);
-  runLoop('scope', scopeLoop);
-  try {
-    await body(s);
-  } finally {
-    await stopLoop();
-    await link.close();
-  }
-  assert.equal(repeatedPre(s.dev.written), 0, 'no second WAV:PRE? on a channel before its data (FFT runs)');
-  checks++;
-}
-async function until(cond: () => boolean, what: string, ms = 2000) {
-  for (const end = performance.now() + ms; !cond() && performance.now() < end;) await sleep(10);
-  assert.ok(cond(), what);
-  checks++;
-}
-const minGap = (reads: Fake['reads']) => Math.min(...reads.slice(1).map((r, i) => r.at - reads[i].at));
-const MIN_GAP = 450; // 500 ms, less the fake port's jitter on a loaded CI runner (without the limit: ~15 ms)
-
-await withScope({ fft: false }, async (s) => {
-  await sleep(1600);
-  assert.deepEqual([s.reads.length, scopeData.fft], [0, null], 'FFT off: no full-window read');
-  assert.ok(!s.dev.written.some((c) => c.startsWith('DEC:')), 'Decode off: no DEC: command');
-  checks += 2;
-});
-
-scopeData.fft = { ch: 0, seq: 1, xinc: 1, xorig: 0, volts: new Float32Array(1) };
-await withScope({ fft: true }, async (s) => {
-  assert.equal(scopeData.fft, null, 'a new loop forgets the previous spectrum data');
-  await until(() => s.reads.length >= 3, 'three full-window reads');
-  const f = scopeData.fft!;
-  assert.ok(f, 'spectrum data arrives');
-  assert.ok(s.reads.length >= 3 && minGap(s.reads) >= MIN_GAP, `${s.reads.length} reads, closest ${minGap(s.reads)} ms apart`);
-  assert.ok(scopeData.version > 2 * s.reads.length, 'trace frames keep coming between the reads');
-  assert.deepEqual([f.ch, f.volts.length, f.screen, f.xinc, f.clipped, f.lo, f.volts[0]], [0, 20000, 20000, 1e-8, false, undefined, 0]);
-  assert.ok(Math.abs(f.xorig + 1e-4) < 1e-12, `window starts 10 000 samples before the trigger: ${f.xorig}`);
-  assert.ok(s.dev.written.join('|').includes('WAV:POIN 0|WAV:DATA?|WAV:SEQ?'), 'one batch, no preamble');
-  let full = false, stale = 0;
-  for (const c of s.dev.written) {
-    if (c === 'WAV:POIN 0') full = true;
-    if (c === 'WAV:POIN 1024') full = false;
-    if (c === 'WAV:FRAM?' && full) stale++;
-  }
-  assert.equal(stale, 0, 'a trace frame after a full-window read states its WAV:POIN again');
-  checks += 8;
-});
-
-await withScope({ fft: true }, async (s) => {
-  await until(() => !!scopeData.fft, 'first read');
-  const good = scopeData.fft;
-  s.knob.seqSkew = 1; // another record answered
-  await sleep(600);
-  s.knob.seqSkew = 0;
-  s.knob.short = 1; // another length
-  await sleep(600);
-  assert.equal(scopeData.fft, good, 'a wrong sequence or length is discarded');
-  assert.ok(s.reads.length >= 3 && minGap(s.reads) >= MIN_GAP, `discarded reads are not retried early: ${minGap(s.reads)} ms`);
-  checks += 2;
-  s.knob.short = 0;
-  const n = s.reads.length;
-  await until(() => s.reads.length > n, 'the next regular read');
-  useDev.setState({ fftSrc: 1 });
-  await until(() => scopeData.fft?.ch === 1, 'a source change reads at once', 300);
-  assert.equal(s.reads.at(-1)!.src, 'CHAN2');
-  checks++;
-  useDev.setState({ fft: false });
-  await until(() => scopeData.fft === null, 'FFT off drops the data');
-});
-
-await withScope({ fft: true, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
-  await sleep(1600);
-  assert.equal(s.reads.length, 1, 'stopped and unchanged: not read again');
-  checks++;
-  s.cfg['TIM:SCAL?'] = '1e-5';
-  await until(() => scopeData.fft?.volts.length === 10_000, 'stopped, but the window changed: read again');
-});
-
-await withScope({ fft: true, samples: 524_288, cfg: { 'TIM:SCAL?': '1e-3' } }, async (s) => {
-  await until(() => !!scopeData.fft, 'long window read');
-  assert.deepEqual([s.reads[0].star, s.reads[0].stop], [229_377, 294_912], 'the middle 65 536 samples');
-  assert.deepEqual([scopeData.fft!.volts.length, scopeData.fft!.screen], [65_536, 524_288]);
-  checks += 2;
-});
-
-for (const rail of [0, 255]) {
-  await withScope({ fft: true }, async (s) => {
-    s.knob.rail = rail;
-    await until(() => scopeData.fft?.clipped === true, `a byte at ${rail} marks the window clipped`);
-  });
-}
-
-await withScope({ fft: true, cfg: { 'CHAN1:DISP?': '0' } }, async () => {
-  await until(() => scopeData.fft?.ch === 1, 'source off: the other channel');
-});
-
-await withScope({ fft: true, fw: '0.21.7' }, async (s) => {
-  await until(() => scopeData.fft?.volts.length === 20_000, '0.21.7 reads the full window too');
-  assert.ok(!s.dev.written.some((c) => /FRAM|POIN:MODE|MEAS\?/.test(c)), '0.21.7 never gets 0.21.9 commands, FFT on');
-  checks++;
-});
-
-// --- decoder: off sends nothing (above); on, the result is checked at most every 500 ms in the held-frame
-// window and its CSV downloaded once per new revision; a failed download keeps the table and retries ----
-const dec_ = () => useDev.getState().decoder;
-await withScope({ fft: false, decode: true }, async (s) => {
-  const count = (q: string) => s.dev.written.filter((c) => c === q).length;
-  await until(() => dec_()?.table?.events[0]?.ascii === 'H', 'decoded events reach the store');
-  assert.deepEqual(dec_()?.res, { status: 'done', protocol: 'UART', events: 1, lost: 0, dropped: 0, revision: 5 });
-  await sleep(1600);
-  assert.equal(count('DEC:DATA?'), 1, 'an unchanged result is downloaded once');
-  assert.ok(count('DEC:RES?') >= 3 && count('DEC:RES?') <= 5, `${count('DEC:RES?')} checks in ~2 s, 500 ms apart`);
-  const lead = s.dev.written.indexOf('DEC:STAT?');
-  assert.deepEqual(s.dev.written.slice(lead, lead + 3), ['DEC:STAT?', 'DEC:RES?', '*CLS'], 'one batch; *CLS clears a -230');
-  checks += 3;
-
-  s.decoder.rev = 6;
-  await until(() => count('DEC:DATA?') === 2 && dec_()?.table?.revision === 6, 'a new revision is downloaded', 1500);
-
-  s.decoder.fail = true;
-  s.decoder.rev = 7;
-  await until(() => count('DEC:DATA?') >= 3, 'revision 7 is tried', 1500);
-  await sleep(100);
-  assert.equal(dec_()?.table?.revision, 6, 'a failed download keeps the last table');
-  s.decoder.fail = false;
-  await until(() => dec_()?.table?.revision === 7, 'and is retried at the next check', 1500);
-
-  s.decoder.stat = '0';
-  const before = count('DEC:DATA?');
-  await until(() => dec_()?.on === false, 'decoder off at the meter is seen', 1500);
-  assert.equal(dec_()?.table, null, 'no events with the meter decoder off');
-  await sleep(700);
-  assert.equal(count('DEC:DATA?'), before, 'nothing downloaded with the meter decoder off');
-  checks += 2;
-
-  useDev.setState({ decode: false });
-  await until(() => dec_() === null, 'Decode off forgets the decoder state', 1500);
-  const sent = s.dev.written.length;
-  await sleep(1200);
-  assert.ok(!s.dev.written.slice(sent).some((c) => c.startsWith('DEC:')), 'Decode turned off: no DEC: command after');
-  checks++;
-});
-
-// --- qualified trigger settings: read only from 0.21.19; older firmware's reads leave them alone ----
-{
-  const trig = () => useDev.getState().scope.trig;
-  const QUAL = /TRIG:(MODE|WHEN|TIME|LEV:)|TRIG:POL/;
-  const settingsRead = (s: Fake) => s.dev.written.filter((c) => c === 'TRIG:EDGE:SOUR?').length;
-  useDev.setState((st) => ({ scope: { ...st.scope, trig: { ...st.scope.trig, type: 'RUNT', lvLow: 0.25 } } }));
-  await withScope({ fft: false, fw: '0.21.14' }, async (s) => {
-    await until(() => settingsRead(s) >= 2, '0.21.14: settings read twice');
-    assert.ok(!s.dev.written.some((c) => QUAL.test(c)), '0.21.14 never gets a qualified trigger command');
-    assert.deepEqual([trig().type, trig().lvLow], ['RUNT', 0.25], 'a settings read keeps the fields it does not read');
-    checks += 2;
-  });
-  const cfg = {
-    'TRIG:MODE?': 'SLOP', 'TRIG:WHEN?': 'INS', 'TRIG:TIME:LOW?': '2.5e-4', 'TRIG:TIME:UPP?': '4e-4',
-    'TRIG:LEV:LOW?': '5.03974798322e-1', 'TRIG:LEV:HIGH?': '2.01589919329e+0', 'TRIG:EDGE:SLOP?': 'NEG',
-  };
-  await withScope({ fft: false, fw: '0.21.19', cfg }, async () => {
-    await until(() => trig().type === 'SLOP', '0.21.19 reads the trigger type');
-    const t = trig();
-    assert.deepEqual([t.when, t.tLow, t.tUpp, t.lvLow, t.lvHigh, t.slope], ['INS', 2.5e-4, 4e-4, 0.503974798322, 2.01589919329, 'NEG']);
-    checks++;
-  });
-}
-
-// --- Single, then waiting for a trigger (no frames, so no full settings read): the loop still
-// learns the device is in Single, and Run restores Auto first instead of re-arming another single
-{
-  let swe = 'AUTO'; // the device's sweep: Single is pressed once the loop is running
-  const dev = fakePort((c) => ({ '*IDN?': IDN, 'TRIG:STAT?': 'WAIT', 'TRIG:SWE?': swe, 'ACQ:PROG?': '1,9,100,0', 'CHAN1:DISP?': '1', 'SYST:ERR?': '0,"No error"' })[c] ?? (c.includes('?') ? 'NAN' : null));
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, fft: false });
-  useDev.getState().patch('scope', { sweep: 'AUTO' });
-  useDev.setState({ scopeStatus: { ...useDev.getState().scopeStatus, lastSweep: 'AUTO' } });
-  await link.open(dev.port);
-  runLoop('scope', scopeLoop);
-  const polledAfterSettings = () => dev.written.slice(dev.written.indexOf('TRIG:EDGE:SOUR?') + 1).filter((c) => c === 'TRIG:STAT?').length;
-  await until(() => dev.written.includes('TRIG:EDGE:SOUR?') && polledAfterSettings() >= 2, 'past the first full settings read', 3000);
-  swe = 'SING';
-  for (const end = performance.now() + 5000; useDev.getState().scope.sweep !== 'SING' && performance.now() < end;) await sleep(50);
-  await stopLoop();
-  assert.equal(useDev.getState().scope.sweep, 'SING', 'sweep read while waiting');
-  assert.equal(useDev.getState().scopeStatus.stat, 'WAIT');
-  const from = dev.written.length;
-  await scopeRun();
-  await link.close();
-  const sent = dev.written.slice(from);
-  assert.ok(sent.indexOf('TRIG:SWE AUTO') >= 0 && sent.indexOf('TRIG:SWE AUTO') < sent.indexOf('RUN'), `Run after Single: ${sent.join(' | ')}`);
-  checks += 3;
-}
-
-// --- a slider drag while each batch waits (behind a frame read): one batch in flight, the last value
-// sent last, instead of one queued batch per 60 ms, each restarting the device's capture
-{
-  const dev = fakePort((c) => (c === 'SYST:ERR?' ? { after: 300, reply: '0,"No error"' } : c.includes('?') ? 'NAN' : null));
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, model: 'ZT703S' });
-  await link.open(dev.port);
-  remote('scope', {}, true); // what the device has: the diff base
-  useDev.setState({ link: 'connected' });
-  for (let k = 1; k <= 30; k++) {
-    useDev.getState().patch('scope', { trig: { ...useDev.getState().scope.trig, level: k / 100 } });
-    await sleep(20);
-  }
-  const lev = () => dev.written.filter((c) => c.startsWith('TRIG:EDGE:LEV'));
-  await until(() => lev().at(-1) === 'TRIG:EDGE:LEV 0.3', 'the final value is sent');
-  assert.ok(lev().length <= 4, `${lev().length} level batches for a 0.6 s drag`);
-  checks++;
-
-  const s0 = useDev.getState().scope;
-  remote('scope', { ...s0, trig: { ...s0.trig } }, true);
-  assert.equal(useDev.getState().scope, s0, 'an unchanged readback keeps the slice (no re-render)');
-  checks++;
-  useDev.setState({ link: 'disconnected' });
-
-  // *OPC? waits for the ZT706S module's acknowledge; the ZT703S's own DAC needs no extra round trip.
-  for (const model of ['ZT706S', 'ZT703S'] as const) {
-    useDev.setState({ model });
-    const from = dev.written.length;
-    await ctl(['SOUR:FREQ 100']);
-    assert.equal(dev.written.slice(from).includes('*OPC?'), model === 'ZT706S', `${model}: *OPC? after a generator command`);
-  }
-  checks += 2;
-  await link.close();
 }
 
 // --- Bode sweep: whole records from a fresh acquisition, slow records waited for, generator stop ---
@@ -1224,7 +142,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.ok(!sweep.includes('*OPC?'), 'ZT703S: no *OPC? per point');
   assert.equal(r.ats.at(-1), null, 'no point being measured after the sweep');
   [1000, 10 ** 3.5, 10_000].forEach((f, i) => near(r.ats[i] ?? NaN, f, 1e-6, 'point being measured, in plan order'));
-  checks += 7;
+  check(7);
 
   const fast = await runBode((st) => (st.nanAt = 2), 6); // Scope screen last at 1 µs/div
   assert.deepEqual(fast.points, r.points, 'the Scope screen\'s timebase changes nothing');
@@ -1233,7 +151,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
     const other = await runBode((st) => { st.nanAt = 2; st.saved = left; });
     assert.deepEqual(other.points, r.points, `scope left at ${left} V/div changes nothing`);
   }
-  checks += 4;
+  check(4);
 
   // 0.21.19 left in Runt: Edge before any channel change, Runt back after the channels and the level.
   const runt = await runBode((st) => (st.nanAt = 2), 15, '0.21.19');
@@ -1249,7 +167,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.equal(r.points.length, 2, 'a point with no record before its deadline is skipped');
   assert.match(r.error ?? '', /1 point\(s\) skipped/);
   assert.equal(useDev.getState().bode.running, false);
-  checks += 3;
+  check(3);
 }
 {
   const r = await runBode((st) => (st.outOffAt = 3));
@@ -1258,7 +176,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.ok(r.sent.lastIndexOf('ACQ:MDEP 262144') > r.sent.lastIndexOf('WAV:DATA?'), 'restore still sent');
   assert.equal(r.ats.at(-1), null, 'generator stop: no point being measured');
   near(r.ats.at(-2) ?? NaN, 10_000, 1e-6, 'generator stop: the point with the output off was the last measured');
-  checks += 5;
+  check(5);
 }
 
 {
@@ -1268,7 +186,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.equal(silent.points.length, 3, `silent CH2: ${silent.points.length} points, ${silent.error}`);
   const climb = await runBode((st) => (st.amp = [30, 15])); // 60 Vpp input: climbs from the 1 V/div start to 10 V/div
   assert.equal(climb.points.length, 3, `60 Vpp input: ${climb.points.length} points, ${climb.error}`);
-  checks += 2;
+  check(2);
 }
 
 {
@@ -1286,7 +204,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.equal(r.ats.at(-1), null, 'stop: no point being measured');
   const again = await runBode(() => {});
   assert.equal(again.points.length, 3, `a stop does not carry into the next sweep: ${again.points.length} points`);
-  checks += 7;
+  check(7);
 }
 
 // --- firmware below FW.min or unreadable: nothing after identification until the user answers -----
@@ -1317,7 +235,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.equal(useDev.getState().link, 'connected', 'Connect anyway connects');
   assert.ok(old.dev.written.includes('SYST:REM?'), 'and starts talking to the meter');
   await disconnect();
-  checks += 4;
+  check(4);
 
   const declined = connectTo('');
   await until(() => useDev.getState().fwWarn !== null);
@@ -1326,7 +244,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   await declined.done;
   assert.equal(useDev.getState().link, 'disconnected', 'Disconnect closes');
   assert.deepEqual(declined.dev.written, ID_BATCH, 'Disconnect sends nothing more');
-  checks += 3;
+  check(3);
 
   const pulled = connectTo('0.21.3');
   await until(() => useDev.getState().fwWarn !== null);
@@ -1337,14 +255,14 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   answerFw(true); // a late click on a dialog that is gone
   await sleep(50);
   assert.deepEqual(pulled.dev.written, ID_BATCH, 'a late Connect anyway starts nothing');
-  checks += 3;
+  check(3);
 
   const fine = connectTo('0.21.19');
   await fine.done;
   assert.equal(useDev.getState().fwWarn, null, 'supported firmware: no dialog');
   assert.equal(useDev.getState().link, 'connected');
   await disconnect();
-  checks += 2;
+  check(2);
 }
 
-console.log(`check-link: ${checks} checks passed`);
+passed('check-link');
