@@ -34,9 +34,9 @@ jobs:
       - name: Build (typecheck + Vite)
         run: npm run build
 
-      # A file left un-inlined would not load from file://; catch it here, before a release needs it.
+      # The plugin deletes what it inlined; any other file left would not load from file://.
       - name: Single-file build
-        run: npm run build:single && ! grep -q '\./assets/' dist/single/index.html
+        run: npm run build:single && test "$(ls dist/single)" = openosc-panel.html
 
       - name: Self-checks
         run: npm run check

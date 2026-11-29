@@ -30,10 +30,7 @@ jobs:
         run: npm run build
 
       - name: Single-file build
-        run: |
-          npm run build:single
-          ! grep -q '\./assets/' dist/single/index.html
-          mv dist/single/index.html dist/single/openosc-panel.html
+        run: npm run build:single && test "$(ls dist/single)" = openosc-panel.html
 
       - name: Keep the file for the upload job
         uses: actions/upload-artifact@v4
