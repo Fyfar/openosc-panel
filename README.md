@@ -124,7 +124,15 @@ The stock firmware has no remote control, so the panel can't connect to it. Two 
 
 ## Run it yourself
 
-The quickest way is the [live app](https://fyfar.github.io/openosc-panel/). To run it locally:
+The quickest way is the [live app](https://fyfar.github.io/openosc-panel/). Install it from the
+address bar and it runs from your computer, offline too, and offers updates when you're online.
+
+**Single file, no install:** download
+[`openosc-panel.html`](https://github.com/Fyfar/openosc-panel/releases/latest/download/openosc-panel.html)
+from the latest release and open it in Chrome or Edge. It needs no internet and no server, and
+works from a USB stick too. It doesn't update itself: download it again for a newer version.
+
+**From source** (Node 22.18+):
 
 ```sh
 npm install
