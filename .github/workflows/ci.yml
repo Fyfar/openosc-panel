@@ -34,9 +34,9 @@ jobs:
       - name: Build (typecheck + Vite)
         run: npm run build
 
-      # Fails if Vite's output stops matching what the inliner expects, before a release needs it.
+      # A file left un-inlined would not load from file://; catch it here, before a release needs it.
       - name: Single-file build
-        run: npm run build:single
+        run: npm run build:single && ! grep -q '\./assets/' dist/single/index.html
 
       - name: Self-checks
         run: npm run check
