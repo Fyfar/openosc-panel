@@ -18,12 +18,13 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # a hung fake-device check would otherwise run 6 h
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version: 22 # engines: >=22.18 (type stripping, module.registerHooks)
           cache: npm
@@ -33,6 +34,10 @@ jobs:
 
       - name: Build (typecheck + Vite)
         run: npm run build
+
+      # The plugin deletes what it inlined; any other file left would not load from file://.
+      - name: Single-file build
+        run: npm run build:single && test "$(ls dist/single)" = openosc-panel.html
 
       - name: Self-checks
         run: npm run check

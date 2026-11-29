@@ -20,10 +20,10 @@ export type DecEvent = { start: number; kind: string; hex: string; ascii: string
 export type DecTable = { revision: number; events: DecEvent[] };
 export type Decoder = { on: boolean; res: DecRes | null; table: DecTable | null };
 
-export type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching';
+type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching';
 
 export type Channel = { on: boolean; coup: 'DC' | 'AC'; probe: number; vdivMv: number; offsetDiv: number };
-export type Sweep = 'AUTO' | 'NORM' | 'SING';
+type Sweep = 'AUTO' | 'NORM' | 'SING';
 // slope: also the qualified types' polarity (one firmware field). level: Edge and Pulse; lvLow/lvHigh:
 // the Runt and Rise/fall band (volts); tLow/tUpp: time limits (seconds).
 export type ScopeTrig = {

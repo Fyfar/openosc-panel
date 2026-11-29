@@ -6,7 +6,7 @@
 // `win` and `scale` say where a device frame sits in its record (samples first…end − 1, `interval`
 // seconds apart) and how its bytes became volts: enough to read the same window again.
 export type RecordWindow = { first: number; end: number; interval: number };
-export type Scale = { yinc: number; zero: number; yref: number }; // volts = (byte − yref − zero) · yinc
+type Scale = { yinc: number; zero: number; yref: number }; // volts = (byte − yref − zero) · yinc
 export type Frame = {
   ch: 0 | 1; seq: number; xinc: number; xorig: number; volts: Float32Array; lo?: Float32Array; hi?: Float32Array;
   win?: RecordWindow; scale?: Scale;
@@ -313,7 +313,7 @@ export const fftSpanHz = (s: Spectrum, span: FftSpan) => (span === 'FULL' ? s.to
 
 // The strongest component and how far to trust it. Thresholds come from simulation: under 5 periods
 // the level is rough, under 2 or within 2 resolutions of half the sample rate both values are.
-export type Peak = {
+type Peak = {
   hz: number; amp: number; withheld: 'none' | 'low' | 'limit' | null;
   fewPeriods: boolean; approxHz: boolean; approxLevel: boolean;
 };
@@ -332,7 +332,7 @@ export function findPeak(s: Spectrum, vdiv: number, win: FftWindow): Peak {
 // Why the spectrum may mislead, as ids in the order the panel lists them (the view holds the text).
 // samples: analysed; screen: samples across the screen; swing and vdiv in volts.
 export const MIN_FFT_SAMPLES = 64;
-export type FftState = {
+type FftState = {
   samples: number; screen: number; clipped: boolean; swing: number; vdiv: number; peak: Peak | null; spanHz: number;
 };
 export type FftNote = 'partial' | 'clipped' | 'small' | 'few' | 'low' | 'limit' | 'periods' | 'rect' | 'beyond';
@@ -393,7 +393,7 @@ export function addStat(s: DmmStats, v: number, lsd: number): DmmStats {
 
 export const stdDev = (s: DmmStats) => (s.n ? Math.sqrt(s.m2 / s.n) : 0); // population σ
 
-export type Bin = { value: number; count: number; kind: 'under' | 'in' | 'over' };
+type Bin = { value: number; count: number; kind: 'under' | 'in' | 'over' };
 
 // One bin per displayable value, centred on the most-counted one (or `center` when empty).
 // Shows ±10 bins at least, grows to include data within ±100 bins; anything further collects
