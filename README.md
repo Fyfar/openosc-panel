@@ -12,7 +12,7 @@ install, no backend. Your data never leaves your machine.
 
 ![OpenOSC Panel: oscilloscope, generator, Bode and multimeter for the ZOYI ZT703S on OpenOSC firmware, shown as the multimeter, oscilloscope and generator views](./images/hero.jpg)
 
-### **[Open the app →](https://fyfar.github.io/openosc-panel/)**
+### **[Open the app →](https://fyfar.github.io/openosc-panel/)** · [User guide →](https://github.com/Fyfar/openosc-panel/wiki)
 
 > [!IMPORTANT]
 > This panel works **only with the [OpenOSC](https://github.com/bve/OpenOSC) firmware**. The
@@ -134,6 +134,9 @@ The stock firmware has no remote control, so the panel can't connect to it. Two 
 - Each online launch loads the latest version. If a new one comes out while the panel is open,
   it asks first (**Update** / **Later**) and never reloads on its own, so an unsaved log is safe.
 - One device, one tab: the serial port is exclusive.
+
+Every view, its limits, what to expect from its speed and how to fix common problems are in the
+[user guide](https://github.com/Fyfar/openosc-panel/wiki).
 
 > Independent project, not affiliated with ZOYI or ZOTEK, and separate from the OpenOSC
 > firmware project. Product names are used only to identify the hardware.
