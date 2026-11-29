@@ -46,6 +46,9 @@ install, no backend. Your data never leaves your machine.
   notes on the panel when a spectrum can't be trusted.
 - **Catch glitches and bad pulses** with Pulse width, Runt and Rise/fall triggers: set the
   polarity, the levels and a time limit like `50us` (OpenOSC 0.21.19 or newer).
+- **Decoded serial data in a table:** turn on the meter's decoder (Analyze → Decoder: UART, RS-232,
+  RS-485, DMX512, I2C, SPI, LIN or CAN), then **Decode** in the panel lists every decoded event with its time,
+  hex, ASCII and error flags. Off by default; while off the panel doesn't ask the meter for anything extra.
 - Export the full capture record as CSV, not just what's on screen.
 
 ### Bode plot

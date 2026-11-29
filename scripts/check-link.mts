@@ -819,11 +819,16 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     'WAV:SOUR': (a) => (w.src = a), 'WAV:STAR': (a) => (w.star = +a), 'WAV:STOP': (a) => (w.stop = +a),
     'WAV:POIN': (a) => (w.poin = +a), 'WAV:POIN:MODE': (a) => (w.peak = a === 'PEAK'),
   };
+  // The meter's decoder (scpi/decode.cpp): an error query answers NAN and queues its code.
+  const decoder = { stat: '1', rev: 5, fail: false, csv: '# protocol=uart\r\nstart_s,kind,data_hex,data_ascii,flags\r\n0.001,uart_data,48,"H",\r\n' };
   const wave: Record<string, () => Answer> = {
     'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew)), 'WAV:DATA?': data, 'WAV:FRAM?': frame,
+    'DEC:STAT?': () => decoder.stat,
+    'DEC:RES?': () => (decoder.stat === '1' ? `done,UART,1,0,0,0,0,10,10,1,${w.seq},1,0,0x0,0x0,1,1,${decoder.rev}` : 'NAN'),
+    'DEC:DATA?': () => (decoder.fail || decoder.stat !== '1' ? 'NAN' : block(enc.encode(decoder.csv))),
   };
   const dev = tableDevice(setting, wave, cfg);
-  return { dev, cfg, reads, knob };
+  return { dev, cfg, reads, knob, decoder };
 }
 
 // The firmware rule a second WAV:PRE? on a channel breaks: it releases that channel's record and
@@ -924,11 +929,11 @@ async function scopeReads(cfg: Record<string, string>, ms: number, change?: (c: 
 
 // --- FFT data: every sample of the screen window, a second read at most every 500 ms ---------
 type Fake = ReturnType<typeof fakeScope>;
-type Setup = { fft: boolean; fw?: string; samples?: number; cfg?: Record<string, string> };
-async function withScope({ fft, fw = '0.21.9', samples, cfg }: Setup, body: (s: Fake) => Promise<void>) {
+type Setup = { fft: boolean; decode?: boolean; fw?: string; samples?: number; cfg?: Record<string, string> };
+async function withScope({ fft, decode = false, fw = '0.21.9', samples, cfg }: Setup, body: (s: Fake) => Promise<void>) {
   const s = fakeScope(samples);
   Object.assign(s.cfg, cfg);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft, fftSrc: 0 });
+  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft, fftSrc: 0, decode });
   await link.open(s.dev.port);
   runLoop('scope', scopeLoop);
   try {
@@ -951,7 +956,8 @@ const MIN_GAP = 450; // 500 ms, less the fake port's jitter on a loaded CI runne
 await withScope({ fft: false }, async (s) => {
   await sleep(1600);
   assert.deepEqual([s.reads.length, scopeData.fft], [0, null], 'FFT off: no full-window read');
-  checks++;
+  assert.ok(!s.dev.written.some((c) => c.startsWith('DEC:')), 'Decode off: no DEC: command');
+  checks += 2;
 });
 
 scopeData.fft = { ch: 0, seq: 1, xinc: 1, xorig: 0, volts: new Float32Array(1) };
@@ -1026,6 +1032,47 @@ await withScope({ fft: true, cfg: { 'CHAN1:DISP?': '0' } }, async () => {
 await withScope({ fft: true, fw: '0.21.7' }, async (s) => {
   await until(() => scopeData.fft?.volts.length === 20_000, '0.21.7 reads the full window too');
   assert.ok(!s.dev.written.some((c) => /FRAM|POIN:MODE|MEAS\?/.test(c)), '0.21.7 never gets 0.21.9 commands, FFT on');
+  checks++;
+});
+
+// --- decoder: off sends nothing (above); on, the result is checked at most every 500 ms in the held-frame
+// window and its CSV downloaded once per new revision; a failed download keeps the table and retries ----
+const dec_ = () => useDev.getState().decoder;
+await withScope({ fft: false, decode: true }, async (s) => {
+  const count = (q: string) => s.dev.written.filter((c) => c === q).length;
+  await until(() => dec_()?.table?.events[0]?.ascii === 'H', 'decoded events reach the store');
+  assert.deepEqual(dec_()?.res, { status: 'done', protocol: 'UART', events: 1, lost: 0, dropped: 0, revision: 5 });
+  await sleep(1600);
+  assert.equal(count('DEC:DATA?'), 1, 'an unchanged result is downloaded once');
+  assert.ok(count('DEC:RES?') >= 3 && count('DEC:RES?') <= 5, `${count('DEC:RES?')} checks in ~2 s, 500 ms apart`);
+  const lead = s.dev.written.indexOf('DEC:STAT?');
+  assert.deepEqual(s.dev.written.slice(lead, lead + 3), ['DEC:STAT?', 'DEC:RES?', '*CLS'], 'one batch; *CLS clears a -230');
+  checks += 3;
+
+  s.decoder.rev = 6;
+  await until(() => count('DEC:DATA?') === 2 && dec_()?.table?.revision === 6, 'a new revision is downloaded', 1500);
+
+  s.decoder.fail = true;
+  s.decoder.rev = 7;
+  await until(() => count('DEC:DATA?') >= 3, 'revision 7 is tried', 1500);
+  await sleep(100);
+  assert.equal(dec_()?.table?.revision, 6, 'a failed download keeps the last table');
+  s.decoder.fail = false;
+  await until(() => dec_()?.table?.revision === 7, 'and is retried at the next check', 1500);
+
+  s.decoder.stat = '0';
+  const before = count('DEC:DATA?');
+  await until(() => dec_()?.on === false, 'decoder off at the meter is seen', 1500);
+  assert.equal(dec_()?.table, null, 'no events with the meter decoder off');
+  await sleep(700);
+  assert.equal(count('DEC:DATA?'), before, 'nothing downloaded with the meter decoder off');
+  checks += 2;
+
+  useDev.setState({ decode: false });
+  await until(() => dec_() === null, 'Decode off forgets the decoder state', 1500);
+  const sent = s.dev.written.length;
+  await sleep(1200);
+  assert.ok(!s.dev.written.slice(sent).some((c) => c.startsWith('DEC:')), 'Decode turned off: no DEC: command after');
   checks++;
 });
 

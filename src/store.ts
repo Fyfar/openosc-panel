@@ -13,6 +13,13 @@ export const THEMES = [
 export type Theme = (typeof THEMES)[number]['id'];
 export const initialTheme = (saved: string | null): Theme => THEMES.find((t) => t.id === saved)?.id ?? 'dark';
 
+// The meter's decoder (io/scope.ts readDecode): `on` its DEC:STAT?, `res` its DEC:RES? (null: no result),
+// `table` the events of the last revision downloaded. Replaced at most twice a second, never per frame.
+export type DecRes = { status: string; protocol: string; events: number; lost: number; dropped: number; revision: number };
+export type DecEvent = { start: number; kind: string; hex: string; ascii: string; flags: string };
+export type DecTable = { revision: number; events: DecEvent[] };
+export type Decoder = { on: boolean; res: DecRes | null; table: DecTable | null };
+
 export type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching';
 
 export type Channel = { on: boolean; coup: 'DC' | 'AC'; probe: number; vdivMv: number; offsetDiv: number };
@@ -56,6 +63,8 @@ export type State = {
   fftSrc: 0 | 1;
   fftSpan: FftSpan;
   fftMarkers: boolean;
+  decode: boolean; // read the meter's decoder (DEC:*); never remembered, so off on every load
+  decoder: Decoder | null; // null: not read (or Decode off)
   bodeCursors: boolean;
   logging: boolean;
   armed: boolean; // waiting for `trig.start`; never while logging
@@ -130,6 +139,8 @@ export const useDev = create<State>((set) => ({
   fftSrc: 0,
   fftSpan: 'AUTO',
   fftMarkers: false,
+  decode: false,
+  decoder: null,
   bodeCursors: false,
   logging: false,
   armed: false,
