@@ -2,7 +2,7 @@ import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import uPlot from 'uplot';
-import { DMM_FUNCS, dmmBase, dmmLabel, dmmScale, fmtCharge, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
+import { DMM_FUNCS, dmmBase, dmmLabel, dmmLimits, dmmScale, fmtCharge, fmtStable, hazard, HOLD_MODES, MODELS, scaleFor, type DmmFunc } from '../device';
 import { TC_TYPES, type TcType } from '../thermocouple';
 import { heldIdx, histogram, stdDev, windowExtent, yFloor } from '../dsp';
 import * as io from '../io';
@@ -151,30 +151,38 @@ function ThermocouplePanel() {
   );
 }
 
-// The firmware's junction range and step, −50.0 … 100.0 °C in 0.1 °C (else -222); the app's junction
-// keeps the same. Empty or junk input keeps the value; the field then shows what is used.
+// The firmware's junction range and step, −50.0 … 100.0 °C in 0.1 °C (TemperatureSettings, else -222);
+// the app's junction keeps the same. Empty input keeps the value; junk or a value out of range keeps it
+// and says so. The field then shows what is used.
 function JunctionField({ label, value, onCommit }: { label: string; value: number | null; onCommit: (v: number) => void }) {
+  const [note, setNote] = useState<string | null>(null);
   return (
-    <label className="flex items-center justify-between text-xs">
-      <span className="text-muted">{label}</span>
-      <input
-        key={value ?? 'unset'}
-        type="number"
-        step="0.1"
-        min={-50}
-        max={100}
-        placeholder="—"
-        defaultValue={value ?? ''}
-        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-        onBlur={(e) => {
-          const v = e.target.value.trim() === '' ? NaN : +e.target.value;
-          const next = Number.isFinite(v) ? Math.min(100, Math.max(-50, Math.round(v * 10) / 10)) : value;
-          if (next !== null && next !== value) onCommit(next);
-          e.target.value = next === null ? '' : String(next);
-        }}
-        className="w-20 rounded border border-border bg-canvas px-2 py-1 text-right font-mono"
-      />
-    </label>
+    <div className="space-y-1">
+      <label className="flex items-center justify-between text-xs">
+        <span className="text-muted">{label}</span>
+        <input
+          key={value ?? 'unset'}
+          type="number"
+          step="0.1"
+          min={-50}
+          max={100}
+          placeholder="—"
+          defaultValue={value ?? ''}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+          onBlur={(e) => {
+            const v = e.target.value.trim() === '' ? NaN : +e.target.value;
+            const inRange = v >= -50 && v <= 100; // false for NaN
+            const next = inRange ? Math.round(v * 10) / 10 : value;
+            setNote(e.target.validity.badInput ? 'Not a number: the junction is unchanged.'
+              : Number.isFinite(v) && !inRange ? `${v} °C is outside the junction range −50 … 100 °C: unchanged.` : null);
+            if (next !== null && next !== value) onCommit(next);
+            e.target.value = next === null ? '' : String(next);
+          }}
+          className="w-20 rounded border border-border bg-canvas px-2 py-1 text-right font-mono"
+        />
+      </label>
+      {note && <p role="alert" className="text-[11px] text-danger">{note}</p>}
+    </div>
   );
 }
 
@@ -281,7 +289,14 @@ function Trend({ sc }: { sc: Scale }) {
     [kind, bins, trace, end],
   );
 
-  const setY = (lo: number, hi: number) => { if (lo < hi) setManual({ lo, hi }); };
+  // `x` is the value typed, `lo`/`hi` the range it makes.
+  const setY = (x: number, lo: number, hi: number) => {
+    const why = unreadable(x, chartFunc(useDev.getState()));
+    if (why) return why;
+    if (lo >= hi) return 'Min must be below Max';
+    setManual({ lo, hi });
+    return null;
+  };
   return (
     <Panel
       title={kind === 'line' ? 'Trend' : 'Distribution'}
@@ -301,8 +316,8 @@ function Trend({ sc }: { sc: Scale }) {
       {kind === 'line' ? (
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
           <div className="w-36"><Toggle label="Auto Y" on={!manual} onChange={(auto) => setManual(auto ? null : range(yAuto(...windowExtent(trace.t, trace.v, x0, x1), sc.lsd)))} /></div>
-          {manual && <YInput label="Min" v={manual.lo} sc={sc} onCommit={(lo) => setY(lo, manual.hi)} />}
-          {manual && <YInput label="Max" v={manual.hi} sc={sc} onCommit={(hi) => setY(manual.lo, hi)} />}
+          {manual && <YInput label="Min" v={manual.lo} sc={sc} onCommit={(lo) => setY(lo, lo, manual.hi)} />}
+          {manual && <YInput label="Max" v={manual.hi} sc={sc} onCommit={(hi) => setY(hi, manual.lo, hi)} />}
         </div>
       ) : (
         <p className="mt-3 text-[11px] text-muted">{dstats.n.toLocaleString('en')} readings recorded, one bar per display count{bins.some((b) => b.kind !== 'in') ? ' · amber: beyond ±100 counts' : ''}.</p>
@@ -375,6 +390,21 @@ function EmptyNote({ sc }: { sc: Scale }) {
   );
 }
 
+// Null when the meter can read `x` in that function, else why not (dmmLimits). The top range is known
+// only for the live function; a chart of another one is checked without it.
+function unreadable(x: number, { func, tc }: { func: DmmFunc; tc: TcType | null }): string | null {
+  const s = useDev.getState(), live = io.shownFunc(s);
+  const top = live.func === func && live.tc === tc && s.ranges.length ? Math.max(...s.ranges) : null;
+  const [lo, hi] = dmmLimits(func, top, MODELS[s.model].counts, tc, s.fahrenheit, s.dmm.rel);
+  if (x >= lo && x <= hi) return null;
+  const unit = dmmBase(func, s.fahrenheit);
+  const f = (v: number) => (unit.startsWith('°') ? `${Math.round(v)} ${unit}` : fmtStable(v, unit, 4).text);
+  return `${dmmLabel(func, tc)} reads ${f(lo)} … ${f(hi)}${s.dmm.rel ? ' (REL)' : ''}`;
+}
+
+// The function the chart shows: the recording's, else the live one.
+const chartFunc = (s: State) => (s.recorded ? { func: s.recorded.func, tc: s.recorded.tc ?? null } : io.shownFunc(s));
+
 // The manual Y range is in one unit: a chart of another function or unit drops back to auto.
 function useManualY() {
   const key = useDev((s) => {
@@ -428,10 +458,11 @@ function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: { lo: number; hi: n
 
 const range = ([lo, hi]: [number, number]) => ({ lo, hi });
 
-// Typed in the display unit; an unparseable or crossing value snaps back to the current one. The
-// field shows rounded text, so left untouched it commits nothing.
-function YInput({ label, v, sc, onCommit, disabled }: { label: string; v: number; sc: Scale; onCommit: (x: number) => void; disabled?: boolean }) {
+// Typed in the display unit; an unparseable value, or one onCommit refuses (returning why), snaps back
+// to the current one with a note. The field shows rounded text, so left untouched it commits nothing.
+function YInput({ label, v, sc, onCommit, disabled }: { label: string; v: number; sc: Scale; onCommit: (x: number) => string | null; disabled?: boolean }) {
   const shown = (v / sc.div).toFixed(sc.dp);
+  const [note, setNote] = useState<string | null>(null);
   return (
     <label className="flex items-center gap-2 text-xs">
       <span className="text-muted">{label}</span>
@@ -444,12 +475,15 @@ function YInput({ label, v, sc, onCommit, disabled }: { label: string; v: number
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
         onBlur={(e) => {
           const x = e.target.value.trim() === '' ? NaN : +e.target.value * sc.div;
-          if (e.target.value !== shown && Number.isFinite(x)) onCommit(x);
+          if (e.target.validity.badInput) setNote('Not a number');
+          else if (e.target.value !== shown && Number.isFinite(x)) setNote(onCommit(x));
+          else setNote(null);
           e.target.value = shown;
         }}
         className="w-24 rounded border border-border bg-canvas px-2 py-1 text-right font-mono disabled:opacity-40"
       />
       <span className="text-muted">{sc.unit}</span>
+      {note && <span role="alert" className="text-[11px] text-danger">{note}</span>}
     </label>
   );
 }
@@ -615,7 +649,11 @@ function CondRow({ label, c, sc, disabled, onChange }: { label: string; c: Cond 
       {c && (
         <div className="flex items-center justify-between gap-2">
           <Seg size="xs" value={c.above ? 'above' : 'below'} options={DIRS.map((d) => ({ ...d, disabled }))} onChange={(d) => onChange({ ...c, above: d === 'above' })} />
-          <YInput label="" v={c.v} sc={sc} disabled={disabled} onCommit={(v) => onChange({ ...c, v })} />
+          <YInput label="" v={c.v} sc={sc} disabled={disabled} onCommit={(v) => {
+            const why = unreadable(v, io.shownFunc(useDev.getState()));
+            if (!why) onChange({ ...c, v });
+            return why;
+          }} />
         </div>
       )}
     </div>
