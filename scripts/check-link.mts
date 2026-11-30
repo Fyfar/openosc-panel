@@ -6,7 +6,7 @@ import { link } from '../src/io/core.ts';
 import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setMode } from '../src/io/index.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
-import { type Answer, check, enc, fakePort, fakeSerial, fileDevice, IDN, passed, tableDevice } from './fake-device.mts';
+import { type Answer, check, enc, fakePort, fakeSerial, fileDevice, IDN, passed, tableDevice, until } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 
 // --- framing: a binary block is cut by its length, not by the 0x0a bytes inside it --------
@@ -215,17 +215,62 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   // Stop only asks: the sweep owns the device (panel and mode tabs locked) until it has restored it.
   const t0 = performance.now();
   let heldAfterStop: boolean | undefined;
-  setTimeout(() => { bodeStop(); heldAfterStop = useDev.getState().bode.running; }, 300);
+  const mode = useDev.getState().mode;
+  let during: { lease: string | null; mode: string } | undefined;
+  setTimeout(() => {
+    void openFiles();
+    void setMode(mode === 'scope' ? 'dmm' : 'scope');
+    during = { lease: useDev.getState().lease, mode: useDev.getState().mode };
+    bodeStop();
+    heldAfterStop = useDev.getState().bode.running;
+  }, 300);
   const r = await runBode((st) => (st.stuckAt = 2));
   assert.ok(performance.now() - t0 < 1500, `stop took ${Math.round(performance.now() - t0)} ms`);
   assert.equal(heldAfterStop, true, 'still running right after Stop');
+  assert.deepEqual(during, { lease: 'bode', mode }, 'a sweep refuses Files and a mode switch');
   assert.equal(useDev.getState().bode.running, false, 'released once the sweep ended');
+  assert.equal(useDev.getState().lease, null, 'and its lease');
   assert.equal(r.error, null, 'a stopped point is not reported as skipped');
   assert.ok(r.sent.includes('ACQ:MDEP 262144'), 'restore sent after stop');
   assert.equal(r.ats.at(-1), null, 'stop: no point being measured');
   const again = await runBode(() => {});
   assert.equal(again.points.length, 3, `a stop does not carry into the next sweep: ${again.points.length} points`);
-  check(7);
+  check(9);
+}
+{
+  // The link drops while a point settles (10 Hz: 0.5 s with no link call) and a device is back before it
+  // ends: the lease goes with the connection, so the reconnect's loop may start, and the old sweep sends
+  // the new session nothing (no point, no restore).
+  const old = fakeBode();
+  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.14' }, model: 'ZT703S', profile: 'DS1052', error: null });
+  useDev.getState().patch('bode', { start: 10, stop: 100, ppd: 2 });
+  await link.open(old.dev.port);
+  useDev.setState({ link: 'connected' });
+  const sweep = bodeSweep();
+  await until(() => old.st.freqSets >= 2, 'the first point is set');
+  await sleep(100); // its ctl has finished: inside the 500 ms settle sleep
+  useDev.setState({ link: 'reconnecting' });
+  const released = useDev.getState().lease;
+  await link.close();
+  const back = fakeBode();
+  await link.open(back.dev.port);
+  await sweep;
+  assert.equal(released, null, 'losing the link releases the Bode lease');
+  assert.deepEqual(back.dev.written, [], 'the old sweep sends the new session nothing');
+  assert.equal(useDev.getState().bode.running, false, 'and ends');
+  await link.close();
+  useDev.setState({ link: 'disconnected', lease: null });
+  check(3);
+}
+{
+  // The reverse: with Files open a sweep never starts (the dialog covers Run; this is the io guard).
+  useDev.setState({ link: 'connected', lease: 'files', error: null });
+  await bodeSweep();
+  assert.equal(useDev.getState().bode.running, false, 'no sweep while Files holds the link');
+  assert.match(useDev.getState().error ?? '', /Files/);
+  assert.equal(useDev.getState().lease, 'files', 'the Files lease is left alone');
+  useDev.setState({ lease: null, link: 'disconnected' });
+  check(3);
 }
 
 // --- firmware below FW.min or unreadable: nothing after identification until the user answers -----
@@ -468,8 +513,35 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
     assert.ok(meterDev.written.length > opened, 'polling resumes on close');
     await openFiles();
     await disconnect();
-    assert.equal(useDev.getState().files, false, 'leaving the session closes the dialog, so the next loop can start');
+    assert.equal(useDev.getState().lease, null, 'leaving the session closes the dialog, so the next loop can start');
     check(4);
+  }
+
+  // Close while a listing still pages, then a mode click: no loop until the read ends, then exactly one.
+  {
+    const pages: Record<string, string> = { '"LOGS",0': '2,1,"A.CSV",1', '"LOGS",1': '2,1,"B.CSV",1' };
+    const slow = fakePort((c) => {
+      if (c === '*IDN?') return 'OpenOSC,XDM1041,TEST0001,0.21.19';
+      if (c.startsWith('MMEM:CAT? ')) return { after: 200, reply: pages[c.slice(10)] };
+      return c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+    });
+    fakeSerial(slow.port);
+    useDev.setState({ link: 'disconnected', mode: 'dmm', error: null });
+    await connect();
+    await openFiles();
+    const from = slow.written.length;
+    const read = listFolder('LOGS');
+    await sleep(20);
+    const closed = closeFiles();
+    const clicked = setMode('dmm');
+    await Promise.all([read, closed, clicked]);
+    await sleep(300);
+    const w = slow.written.slice(from);
+    const cats = w.flatMap((c, i) => (c.startsWith('MMEM:CAT?') ? [i] : []));
+    assert.deepEqual(w.slice(cats[0], cats[1]).filter((c) => !c.startsWith('MMEM')), [], `no meter poll between the pages (${w.join('; ')})`);
+    assert.equal(w.filter((c) => c === 'FUNC2 FREQ').length, 1, 'one loop starts afterwards, not one per caller');
+    await disconnect();
+    check(2);
   }
 
   // Disconnect is the user's: no reconnect.
@@ -488,8 +560,8 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   const t0 = performance.now();
   await session('gen', undefined, 0, [device('DS1052', 'OTHER001').port]);
   await waitFor(() => useDev.getState().link === 'reconnecting', 'reconnecting');
-  useDev.setState({ files: true });
-  assert.equal(useDev.getState().files, false, 'Files is only for a connected device');
+  useDev.setState({ lease: 'files' });
+  assert.equal(useDev.getState().lease, null, 'Files is only for a connected device');
   await waitFor(() => useDev.getState().link === 'disconnected', 'gives up', 7000);
   const waited = performance.now() - t0;
   assert.ok(waited > 4500 && waited < 6500, `gave up after ${Math.round(waited)} ms`);

@@ -45,7 +45,7 @@ export const FFT_SCALES = ['DBV', 'DBFS', 'LIN'] as const;
 export type FftScale = (typeof FFT_SCALES)[number];
 export type SaveOff = 'unavailable' | 'full' | 'other-tab' | 'failed'; // why the DMM recording isn't saved
 export type Cond = { above: boolean; v: number }; // a logging trigger condition, `v` in the base unit
-// The logging trigger (io/dmm.ts). `key`: the function and unit the conditions were entered in.
+// The logging trigger (dmmlog.ts). `key`: the function and unit the conditions were entered in.
 export type Trig = { key: string; start: Cond | null; stop: Cond | null; repeat: boolean };
 export const NO_TRIG: Trig = { key: '', start: null, stop: null, repeat: false };
 
@@ -64,7 +64,9 @@ export type State = {
   console: boolean;
   consoleLog: string[];
   shot: boolean;
-  files: boolean; // the Files dialog: the live loop is stopped while it is open
+  // Who holds the link across UI events: the Files dialog or a Bode sweep (up to the end of its restore).
+  // While set, no live loop runs and a mode switch or the other holder is refused.
+  lease: null | 'files' | 'bode';
   stats: string;
   theme: Theme; // set through theme.ts, which also applies and saves it
   themeChoice: ThemeChoice; // what the picker shows; `theme` is what it resolves to
@@ -99,7 +101,7 @@ export type State = {
   tcCj: number;
   // `func`/`tc`: what the meter measured it as (`RES?` field 0, the app type), which lags a click by the CONF.
   reading: { v: number | null; over: boolean; blank: boolean; sec: number | null; seq: number; func?: DmmFunc; tc?: TcType | null } | null;
-  recRev: number; // moves on every change of the recording (io/dmm.ts `dmmRec`, kept out of the store)
+  recRev: number; // moves on every change of the recording (dmmlog.ts `dmmRec`, kept out of the store)
   dstats: DmmStats; // of every recorded reading; `n` is the recording's count
   recorded: { func: DmmFunc; fahrenheit: boolean; rangeMax?: number; tc?: TcType } | null; // what the recording holds (no `tc`: type K)
   // A recording found in storage at page load, not restored or discarded yet (io/saved.ts).
@@ -148,7 +150,7 @@ export const useDev = create<State>((set) => ({
   console: false,
   consoleLog: [],
   shot: false,
-  files: false,
+  lease: null,
   update: false,
   stats: '',
   theme: 'dark',

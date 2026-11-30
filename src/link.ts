@@ -49,6 +49,7 @@ export type Run = (lines: string[], timeout?: number) => Promise<Reply[]>;
 export class Link {
   port: SerialPort | null = null;
   closed = true;
+  opens = 0; // one per open: a long operation tells its own connection from a later one
   private buf = new Uint8Array(1 << 20);
   private head = 0;
   private tail = 0;
@@ -66,6 +67,7 @@ export class Link {
     this.writer = port.writable!.getWriter();
     this.head = this.tail = 0;
     this.closed = false;
+    this.opens++;
     this.pumpDone = this.pump();
   }
 
