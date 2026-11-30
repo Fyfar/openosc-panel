@@ -6,7 +6,7 @@ import { link } from '../src/io/core.ts';
 import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setMode } from '../src/io/index.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
-import { type Answer, check, enc, fakePort, fakeSerial, fileDevice, IDN, passed, tableDevice } from './fake-device.mts';
+import { type Answer, check, enc, fakePort, fakeSerial, fileDevice, IDN, passed, tableDevice, until } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 
 // --- framing: a binary block is cut by its length, not by the 0x0a bytes inside it --------
@@ -236,6 +236,31 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   const again = await runBode(() => {});
   assert.equal(again.points.length, 3, `a stop does not carry into the next sweep: ${again.points.length} points`);
   check(9);
+}
+{
+  // The link drops while a point settles (10 Hz: 0.5 s with no link call) and a device is back before it
+  // ends: the lease goes with the connection, so the reconnect's loop may start, and the old sweep sends
+  // the new session nothing (no point, no restore).
+  const old = fakeBode();
+  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.14' }, model: 'ZT703S', profile: 'DS1052', error: null });
+  useDev.getState().patch('bode', { start: 10, stop: 100, ppd: 2 });
+  await link.open(old.dev.port);
+  useDev.setState({ link: 'connected' });
+  const sweep = bodeSweep();
+  await until(() => old.st.freqSets >= 2, 'the first point is set');
+  await sleep(100); // its ctl has finished: inside the 500 ms settle sleep
+  useDev.setState({ link: 'reconnecting' });
+  const released = useDev.getState().lease;
+  await link.close();
+  const back = fakeBode();
+  await link.open(back.dev.port);
+  await sweep;
+  assert.equal(released, null, 'losing the link releases the Bode lease');
+  assert.deepEqual(back.dev.written, [], 'the old sweep sends the new session nothing');
+  assert.equal(useDev.getState().bode.running, false, 'and ends');
+  await link.close();
+  useDev.setState({ link: 'disconnected', lease: null });
+  check(3);
 }
 {
   // The reverse: with Files open a sweep never starts (the dialog covers Run; this is the io guard).

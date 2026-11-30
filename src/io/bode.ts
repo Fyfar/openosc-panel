@@ -91,6 +91,11 @@ const notYet = (e: unknown) => /preamble "NAN/.test(errText(e));
 // False once Stop was clicked: the sweep winds down while `bode.running` stays true.
 const sweeping = () => !get().bode.stopping;
 
+// The connection the sweep started on. A Disconnect + Connect (or a reconnect) inside a point's settle
+// sleep would otherwise carry on, and restore, on the next session's device.
+let opened = 0;
+const ours = () => link.opens === opened && !link.closed;
+
 // Retries `read` while the device has no newer record yet; null once `until` (ms) has passed or the
 // user stopped the sweep (a 1 Hz point can otherwise wait minutes).
 async function untilRecord<T>(until: number, read: (timeout: number) => Promise<T>): Promise<T | null> {
@@ -159,6 +164,7 @@ async function sweepPoint(f: number, vdiv: number[], probe: number[], prevF?: nu
   const err = await ctl(pointCmds(f, tb, prevF && bodeTimebase(prevF)));
   if (err) throw new Error(`refused at ${Math.round(f)} Hz: ${err}`);
   await sleep(Math.max(80, 5000 / f)); // settle: ≥ 5 periods
+  if (!ours()) throw new Error('disconnected');
   const p = await measurePoint(f, tb, vdiv, probe);
   // ponytail: from the firmware source (output.cpp halt() clears what OUTP? reports); no underrun was seen
   // on 0.21.14 to confirm it on hardware.
@@ -180,7 +186,8 @@ async function readSaved(qual: boolean): Promise<Saved> {
 function startError(max: number): string | null {
   const { profile, lease, bode: b } = get();
   if (profile !== 'DS1052') return 'Bode needs the scope profile.';
-  if (lease) return lease === 'files' ? 'Bode: close the Files dialog first.' : 'Bode: a sweep is already running.';
+  if (b.running) return 'Bode: a sweep is already running.'; // also after a lost link, until it has wound down
+  if (lease) return 'Bode: close the Files dialog first.';
   const bad = bodeRangeError(b.start, Math.min(b.stop, max));
   return bad && `Bode: ${bad}`;
 }
@@ -192,6 +199,7 @@ export async function bodeSweep() {
   if (refused) return fail(refused);
   const freqs = bodeSweepPlan(b, max);
   set({ lease: 'bode' });
+  opened = link.opens;
   get().patch('bode', { running: true, progress: 0, at: null, points: [] });
   let restore: string[] = [];
   let skipped = 0;
@@ -215,16 +223,23 @@ export async function bodeSweep() {
       get().patch('bode', { progress: (k + 1) / freqs.length });
     }
   } catch (e) {
-    if (!link.closed) fail(`Bode sweep stopped: ${errText(e)}`);
+    if (ours()) fail(`Bode sweep stopped: ${errText(e)}`);
   } finally {
-    get().patch('bode', { at: null });
+    await endSweep(g0, model, restore);
+  }
+  if (skipped && ours()) fail(`Bode: ${skipped} point(s) skipped: no clean CH1/CH2 frame pair, or the range never settled.`);
+}
+
+// Puts the device back (only on the sweep's own connection), then lets go of the panel and the lease.
+async function endSweep(g0: State['gen'], model: Model, restore: string[]) {
+  get().patch('bode', { at: null });
+  if (ours()) {
     await link.run(['WAV:SNAP']).catch(() => {});
     await ctl([...genRestore(g0, model), ...restore]);
     await readGen(true);
-    get().patch('bode', { running: false, stopping: false });
-    set({ lease: null });
   }
-  if (skipped) fail(`Bode: ${skipped} point(s) skipped: no clean CH1/CH2 frame pair, or the range never settled.`);
+  get().patch('bode', { running: false, stopping: false });
+  if (get().lease === 'bode') set({ lease: null }); // already gone with a lost connection
 }
 
 // Only asks: `running` keeps the Bode panel locked, and the lease the mode tabs and Files, until the device is restored.

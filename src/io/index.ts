@@ -56,11 +56,14 @@ async function flush<K extends Key>(k: K) {
 }
 
 // Nothing reads the meter once the link leaves 'connected' (profile switch, disconnect, lost cable):
-// a log stops there and keeps its data. The Files lease exists only while connected: left set, it would
-// keep the next session's loop from starting (startLoop).
+// a log stops there and keeps its data. A lease belongs to its connection: left set, it would keep the
+// next session's loop from starting (startLoop); a Bode sweep then leaves the new session alone.
 useDev.subscribe((s, prev) => {
   if (s.lease === 'files' && s.link !== 'connected') set({ lease: null });
-  if (prev.link === 'connected' && s.link !== 'connected') stopDmmLog();
+  if (prev.link === 'connected' && s.link !== 'connected') {
+    stopDmmLog();
+    if (s.lease) set({ lease: null });
+  }
 });
 
 // ---------------------------------------------------------------- connection + profile switch
