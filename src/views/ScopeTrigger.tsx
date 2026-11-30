@@ -99,9 +99,15 @@ function TimeCondition({ t, setT, say }: { t: ScopeTrig; setT: (p: Partial<Scope
   const whens = (Object.keys(WHEN_LABEL) as TrigWhen[]).filter((w) => w !== 'ANY' || t.type === 'RUNT' || t.when === 'ANY');
   const lower = t.when === 'GRE' || t.when === 'INS' || t.when === 'OUTS';
   const upper = t.when === 'LESS' || t.when === 'INS' || t.when === 'OUTS';
+  // The firmware takes 1 ns … 1 s, but counts whole samples and needs the pulse inside the record
+  // (docs/SCOPE_TRIGGERS.md): at the current rate, under one sample or over the record never qualifies.
   const commit = (key: 'tLow' | 'tUpp') => (text: string) => {
     const v = parseSI(text, 's');
+    const { srate } = useDev.getState().scopeStatus, record = useDev.getState().scope.mdepth / srate;
+    const known = Number.isFinite(srate) && srate > 0;
     if (v === null || v < TRIG_TIME.min || v > TRIG_TIME.max) say(`"${text.trim()}" is not a time from 1 ns to 1 s: try 50us, 1.2 ms or 2e-6.`);
+    else if (known && v < 1 / srate) say(`${fmtTime(v)} is under one sample (${fmtTime(1 / srate)}) at this rate: pick a shorter Time/div first.`);
+    else if (known && v > record) say(`${fmtTime(v)} is longer than the record (${fmtTime(record)}): pick a longer Time/div first.`);
     else setT({ [key]: v });
   };
   return (

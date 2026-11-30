@@ -1,7 +1,7 @@
 // Device facts for ZT703S / ZT706S on OpenOSC 0.21.x, from the SCPI reference + measurements on a
 // real ZT703S. Pickers use these lists
 // because the firmware rejects off-step V/div (-222) — never offer free entry for them.
-import type { TcType } from './thermocouple';
+import { tcRange, type TcType } from './thermocouple';
 
 export type Mode = 'dmm' | 'scope' | 'gen' | 'bode';
 export type Profile = 'DS1052' | 'XDM1041';
@@ -309,6 +309,25 @@ const ONE_DECIMAL = [750, 250e6];
 
 // A function as recordings, the CSV and messages name it; an app thermocouple type in brackets.
 export const dmmLabel = (func: DmmFunc, tc?: TcType | null) => DMM_FUNCS.find((x) => x.id === func)!.label + (tc ? ` (type ${tc})` : '');
+
+// What the meter can read in a function, base unit (°F when set), for a typed trigger or chart value.
+// Ranged functions: their top range (SYST:DMM:RANG:LIST?; null = not known, no limit), DC both signs.
+// Diode 0…3.3 V (firmware DiodeScale), type K −270…1372 °C (TypeK), an app type its NIST span,
+// continuity the display's counts at its two decimals. REL shows a difference: ± the whole span.
+export function dmmLimits(func: DmmFunc, top: number | null, counts: number, tc: TcType | null, fahrenheit: boolean, rel: boolean): [number, number] {
+  const [lo, hi] = dmmSpan(func, top ?? Infinity, counts, tc, fahrenheit);
+  return rel ? [lo - hi, hi - lo] : [lo, hi];
+}
+
+function dmmSpan(func: DmmFunc, top: number, counts: number, tc: TcType | null, fahrenheit: boolean): [number, number] {
+  if (func === 'TEMP') {
+    const c = tc ? tcRange(tc) : [-270, 1372];
+    return fahrenheit ? [c[0] * 1.8 + 32, c[1] * 1.8 + 32] : [c[0], c[1]];
+  }
+  if (func === 'DIOD') return [0, 3.3];
+  if (func === 'CONT') return [0, counts / 100];
+  return [func.endsWith('DC') ? -top : 0, top];
+}
 
 // A function's base unit; temperature follows the meter's °C/°F setting.
 export const dmmBase = (func: DmmFunc, fahrenheit: boolean) => (fahrenheit && func === 'TEMP' ? '°F' : DMM_FUNCS.find((x) => x.id === func)!.base);

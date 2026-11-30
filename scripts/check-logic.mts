@@ -2,7 +2,7 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmScale, fmtCharge, fmtStable, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, parseHz, parseSI, scaleFor, startsFreqEntry, VDIV_MV, type TrigType } from '../src/device.ts';
+import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmLimits, dmmScale, fmtCharge, fmtStable, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, parseHz, parseSI, scaleFor, startsFreqEntry, VDIV_MV, type TrigType } from '../src/device.ts';
 import { addStat, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame } from '../src/dsp.ts';
 import { parseDecCsv, parseDecRes, parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
@@ -785,6 +785,30 @@ for (const [s, want, what] of [
   };
   const fast = median(() => decimate(r, 0, x1, cols)), raw = median(rawScan);
   assert.ok(raw / fast >= 2, `decimate ${fast.toFixed(2)} ms vs raw scan ${raw.toFixed(2)} ms`);
+  checks++;
+}
+
+// --- dmmLimits: what the meter can read, so a typed trigger or chart value it never shows is refused.
+// Sources: firmware TypeK, DiodeScale, the display counts; the top range from the meter ---
+for (const [args, want] of [
+  [['VDC', 1000, 25000, null, false, false], [-1000, 1000]],
+  [['VAC', 750, 25000, null, false, false], [0, 750]],
+  [['MADC', 0.25, 25000, null, false, false], [-0.25, 0.25]],
+  [['RES', 250e6, 25000, null, false, false], [0, 250e6]],
+  [['RES', null, 25000, null, false, false], [0, Infinity]], // a recorded function: top range not known
+  [['CONT', null, 25000, null, false, false], [0, 250]],
+  [['CONT', null, 66000, null, false, false], [0, 660]],
+  [['DIOD', null, 25000, null, false, false], [0, 3.3]],
+  [['TEMP', null, 25000, null, false, false], [-270, 1372]],
+  [['TEMP', null, 25000, null, true, false], [-454, 2501.6]],
+  [['TEMP', null, 25000, 'J', false, false], [-210, 1200]],
+  [['TEMP', null, 25000, 'B', false, false], [250, 1820]],
+  [['VAC', 750, 25000, null, false, true], [-750, 750]], // REL: a difference either way
+  [['TEMP', null, 25000, null, false, true], [-1642, 1642]],
+] as const) {
+  const got = dmmLimits(...(args as unknown as Parameters<typeof dmmLimits>));
+  assert.ok(Math.abs(got[0] - want[0]) < 1e-9 || got[0] === want[0], `dmmLimits(${args}) lo ${got[0]}`);
+  assert.ok(Math.abs(got[1] - want[1]) < 1e-9 || got[1] === want[1], `dmmLimits(${args}) hi ${got[1]}`);
   checks++;
 }
 
