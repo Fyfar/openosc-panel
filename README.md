@@ -69,8 +69,12 @@ Then click **Connect device** and choose the meter's serial port.
 
 ### Bode plot
 
-- **One click sweeps the generator** and re-ranges each channel as the gain changes, then reads off
-  the −3 dB corner and roll-off.
+- **One click sweeps the generator** and re-ranges each channel as the gain changes, so small signals
+  in a filter's stopband are still measured properly.
+- **The same results as the device's own Bode:** peak or notch, both −3 dB corners and the
+  bandwidth, gain and phase margin, and the roll-off in dB per decade.
+- **A and B cursors** that snap to measured points and read frequency, gain and phase at each, plus
+  the difference between them. Hover for any point, drag to zoom, export every point as CSV.
 - Sets the scope up for the sweep itself, whatever you left it at, and puts your scope and
   generator settings back when it's done, trigger included.
 
@@ -88,10 +92,17 @@ Then click **Connect device** and choose the meter's serial port.
 - Lock the device's buttons while you work from the computer, and save a picture of the device's
   own screen.
 - The panel switches the device between its scope and multimeter modes for you, in about a
-  second.
+  second. Switched with the MODE key on the device instead? The panel reconnects by itself and
+  opens the matching view. After you click Disconnect it stays disconnected.
+- **Your saved files, on your computer:** list the device's screenshots, logs, captures, decoder
+  and FRA files and download them, compressed captures unpacked (OpenOSC 0.21.9 or newer).
+  Read-only by design: nothing is deleted or overwritten.
 - For advanced users: a console to send the firmware's text commands (SCPI) directly.
-- **Four colour themes**, two dark and two light, for the whole app. Pick one with the palette
-  button; it is remembered.
+- **Your firmware stays untouched.** The panel never uploads firmware or restarts the device into
+  Recovery, and refuses those commands in any spelling, from the console or from a script or AI
+  agent driving the panel, so nobody can brick a device by accident.
+- **Four colour themes** for the whole app, charts included: Dark and Carbon, Datasheet and
+  Front Panel. Pick one with the palette button; it is remembered.
 - Install it as an app from the browser's address bar: no installer, and it works offline once
   you've opened it online.
 
