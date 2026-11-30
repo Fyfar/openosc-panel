@@ -39,7 +39,7 @@
     "zones": [
       { "name": "io", "patterns": ["src/io/**", "src/link.ts"] },
       { "name": "core", "patterns": ["src/device.ts", "src/store.ts", "src/dsp.ts", "src/thermocouple.ts", "src/dmmlog.ts", "src/recording.ts"] },
-      { "name": "ui", "patterns": ["src/**/*.tsx"] }
+      { "name": "ui", "patterns": ["src/**/*.tsx", "src/views/**"] }
     ],
     "rules": [
       { "from": "ui", "allow": ["ui", "io", "core"] },
