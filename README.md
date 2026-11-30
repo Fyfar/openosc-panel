@@ -67,10 +67,8 @@ Then click **Connect device** and choose the meter's serial port.
   hex, ASCII and error flags. Off by default; while off the panel doesn't ask the meter for anything extra.
 - Export the full capture record as CSV, not just what's on screen.
 - **XY mode:** plot CH2 against CH1 for Lissajous figures, component curves or vector art. Anything with
-  two analog outputs can draw on it: the clock below is an ESP32 driving its two DACs into CH1 and CH2.
+  two analog outputs can draw on it, like a clock face from an ESP32 driving its two DACs into CH1 and CH2.
   Dots or lines; needs both channels on and OpenOSC 0.21.9 or newer.
-
-<img src="./images/xy-clock.png" alt="XY mode: a clock face with hour and minute hands, drawn by an ESP32's two DAC outputs on CH1 and CH2" width="560">
 
 ### Bode plot
 
