@@ -11,7 +11,11 @@ export const THEMES = [
   { id: 'frontpanel', label: 'Front Panel', kind: 'light' },
 ] as const;
 export type Theme = (typeof THEMES)[number]['id'];
-export const initialTheme = (saved: string | null): Theme => THEMES.find((t) => t.id === saved)?.id ?? 'dark';
+// 'system' (the default) follows the OS dark/light setting with Dark or Datasheet.
+export type ThemeChoice = Theme | 'system';
+export const initialTheme = (saved: string | null): ThemeChoice => THEMES.find((t) => t.id === saved)?.id ?? 'system';
+export const resolveTheme = (choice: ThemeChoice, osDark: boolean): Theme =>
+  choice !== 'system' ? choice : osDark ? 'dark' : 'datasheet';
 
 // The meter's decoder (io/scope.ts readDecode): `on` its DEC:STAT?, `res` its DEC:RES? (null: no result),
 // `table` the events of the last revision downloaded. Replaced at most twice a second, never per frame.
@@ -30,9 +34,15 @@ export type ScopeTrig = {
   type: TrigType; src: 1 | 2; slope: 'POS' | 'NEG'; level: number; nrej: boolean; pos: number;
   when: TrigWhen; tLow: number; tUpp: number; lvLow: number; lvHigh: number;
 };
-export type CursorMode = 'OFF' | 'T' | 'V' | 'TV'; // the device's Off / Time / Level / Time+Level
+export const CURSOR_MODES = ['OFF', 'T', 'V', 'TV'] as const; // the device's Off / Time / Level / Time+Level
+export type CursorMode = (typeof CURSOR_MODES)[number];
+export const SCOPE_FOLDS = ['ch0', 'ch1', 'hor', 'trig', 'acq'] as const; // the Scope sidebar sections
+export type ScopeFold = (typeof SCOPE_FOLDS)[number];
+export const TREND_WINDOWS = [10, 60, 600, 3600, 0] as const; // DMM trend, seconds (0: all)
+type TrendY = { key: string; lo: number; hi: number }; // `key`: the function and unit it was set in
 export type XyStyle = 'dots' | 'lines';
-export type FftScale = 'DBV' | 'DBFS' | 'LIN';
+export const FFT_SCALES = ['DBV', 'DBFS', 'LIN'] as const;
+export type FftScale = (typeof FFT_SCALES)[number];
 export type SaveOff = 'unavailable' | 'full' | 'other-tab' | 'failed'; // why the DMM recording isn't saved
 export type Cond = { above: boolean; v: number }; // a logging trigger condition, `v` in the base unit
 // The logging trigger (io/dmm.ts). `key`: the function and unit the conditions were entered in.
@@ -57,8 +67,13 @@ export type State = {
   files: boolean; // the Files dialog: the live loop is stopped while it is open
   stats: string;
   theme: Theme; // set through theme.ts, which also applies and saves it
-  // View-only flags: kept out of the dmm/scope slices so toggling them sends no SCPI.
+  themeChoice: ThemeChoice; // what the picker shows; `theme` is what it resolves to
+  // View-only flags: kept out of the dmm/scope slices so toggling them sends no SCPI. Some survive a
+  // reload (prefs.ts).
   cursors: CursorMode;
+  scopeFolds: ScopeFold[];
+  trendWin: number;
+  trendY: TrendY | null;
   fft: boolean;
   fftWin: FftWindow;
   fftScale: FftScale;
@@ -137,7 +152,11 @@ export const useDev = create<State>((set) => ({
   update: false,
   stats: '',
   theme: 'dark',
+  themeChoice: 'system',
   cursors: 'OFF',
+  scopeFolds: ['ch0', 'hor', 'trig'],
+  trendWin: 60,
+  trendY: null,
   fft: false,
   fftWin: 'HANN',
   fftScale: 'DBV',

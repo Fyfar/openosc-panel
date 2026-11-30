@@ -161,6 +161,9 @@ export const bodeSlow = (f: number) => +f.toPrecision(6) <= 10;
 // point). Stop at least 1 % over Start: narrow enough to zoom on a resonance (a 40 kHz transducer),
 // wide enough that the points aren't one frequency. Null when valid.
 const BODE_MIN_HZ = 1;
+export const BODE_STARTS = [1, 10, 100, 1000]; // preset Start (Hz)
+export const BODE_PPD = [5, 10, 20, 50]; // preset points per decade
+export const BODE_COUNTS = [25, 50, 100, 200]; // Custom: points in the range
 const BODE_MIN_SPAN = 1.01;
 export function bodeRangeError(start: number, stop: number): string | null {
   if (start < BODE_MIN_HZ) return `Start can't go below ${fmtHz(BODE_MIN_HZ)}.`;
