@@ -155,6 +155,16 @@ export const bodeEta = (plan: number[], model: Model) => plan.reduce((s, f) => {
 // SOUR:FREQ that pointCmds sends: bodePlan's 10 Hz point is 10.000000000000002.
 export const bodeSlow = (f: number) => +f.toPrecision(6) <= 10;
 
+// A sweep's range, stop already capped at the sine ceiling. 1 Hz is the lowest preset (~20 s a
+// point); an octave is the narrowest span the passband test (0.3 decade) can read. Null when valid.
+const BODE_MIN_HZ = 1;
+export function bodeRangeError(start: number, stop: number): string | null {
+  if (start < BODE_MIN_HZ) return `Start can't go below ${fmtHz(BODE_MIN_HZ)}.`;
+  if (start >= stop) return `Start (${fmtHz(start)}) must be below Stop (${fmtHz(stop)}).`;
+  if (stop < 2 * start) return `Stop must be at least 2 × Start: ${fmtHz(2 * start)} or more.`;
+  return null;
+}
+
 // Log-spaced sweep frequencies, both ends included. Shared by the Bode preview and the sweep.
 export function bodePlan(start: number, stop: number, ppd: number): number[] {
   const n = Math.max(2, Math.round(Math.log10(stop / start) * ppd) + 1);
