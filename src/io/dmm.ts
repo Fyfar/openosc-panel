@@ -1,9 +1,9 @@
-// Multimeter: config read/write, reading poll loop, history and CSV log.
-import { dmmBase, dmmLabel, dmmScale, HOLD_MODES, type DmmFunc } from '../device';
-import { addStat, emptyStats } from '../dsp';
+// Multimeter: config read/write, reading poll loop and parsing. The logging rules are in ../dmmlog.
+import { HOLD_MODES, type DmmFunc } from '../device';
+import { dmmCsvParts, dmmRec, logReading, measuredAs, recChanged, shownFunc } from '../dmmlog';
+import { emptyStats } from '../dsp';
 import { sleep } from '../link';
-import { Recording, REC_MAX } from '../recording';
-import { NO_TRIG, type Cond, type State, type Trig } from '../store';
+import type { State } from '../store';
 import { tcCelsius, type TcType } from '../thermocouple';
 import { alive, ctl, download, get, lastSent, link, now, num, on, remote, set } from './core';
 
@@ -37,10 +37,6 @@ let confBusy = false; // our CONF is out: the meter answers the old function unt
 let lastFunc = '';
 // Outlives the loop: a view change restarts it, and the reading it finds must not be recorded again.
 let lastSeq = NaN;
-// The recording: chart, statistics and CSV all read it. The store only sees `recRev` move.
-export const dmmRec = new Recording();
-// Spread into the `set()` of every change to `dmmRec`, or the chart keeps drawing the old one.
-export const recChanged = () => ({ recRev: get().recRev + 1 });
 const UNIT_Q = 'SYST:DMM:TEMP:UNIT?';
 
 export async function flushDmm(a: Dmm, b: Dmm) {
@@ -189,161 +185,21 @@ function tcReading(tc: TcType, raw: number, over: boolean, blank: boolean, f: st
   return { v: shown, over: over || (!blank && !rel && c === null), blank: blank || rel, sec: over || blank ? null : raw, seq: +f[9] };
 }
 
-// What a reading of this function id is with the app's type: DC mV becomes that type's temperature.
-const measuredAs = (func: DmmFunc, tc: TcType | null) => (tc && func === 'MVDC' ? { func: 'TEMP' as const, tc } : { func, tc: null });
-
-// The function the panel shows: the store's, with the app's type (before the meter confirms it too).
-export const shownFunc = (s: State) => measuredAs(s.dmm.func, s.tc);
-
-// The reading if it is of the function the panel shows: after a click, the old function's last reading
-// would show under the new label (and could raise the voltage warning) until the CONF settles.
-export const liveReading = (s: State) => {
-  const r = s.reading, shown = shownFunc(s);
-  return r && r.func === shown.func && (r.tc ?? null) === shown.tc ? r : null;
-};
-
 function pushReading(f: string[]) {
   const reading = readingOf(f, get());
   set({ reading });
-  if (!BY_ID[+f[0]]) return;
-  const { func, tc } = measuredAs(BY_ID[+f[0]], get().tc);
-  if (!trigFits(get().trig, func, get().fahrenheit, tc)) set({ trig: NO_TRIG, armed: false });
-  const { armed, trig } = get();
-  if (armed) watchStart(trig.start, reading.v);
-  if (!get().logging) return;
   // REL and HOLD readings are not the current: the charge skips them, as the meter's does.
-  record({ func, tc }, reading.v, +f[5], f[7] !== '1' && f[8] !== '1');
-  if (get().logging && meets(trig.stop, reading.v)) autoStop();
-}
-
-// Whether a reading of this function, temperature unit and thermocouple type belongs with the recorded data.
-export const logMatches = (r: State['recorded'], func: DmmFunc, fahrenheit: boolean, tc: TcType | null = null) =>
-  !r || (r.func === func && (func !== 'TEMP' || (r.fahrenheit === fahrenheit && (r.tc ?? null) === tc)));
-
-// A recording holds one function and unit: a reading of any other ends it. `v` null = OL or blank.
-function record({ func, tc }: { func: DmmFunc; tc: TcType | null }, v: number | null, range: number, joins: boolean) {
-  const { recorded, fahrenheit, ranges, dmm, dstats } = get();
-  if (!logMatches(recorded, func, fahrenheit, tc)) return stopDmmLog();
-  // This reading's own range (the store's is from the previous poll): one stale coarse LSD would
-  // coarsen the histogram for the whole recording.
-  const rangeMax = ranges[range > 0 ? range - 1 : dmm.range];
-  const these: NonNullable<State['recorded']> = { func, fahrenheit, rangeMax, ...(tc ? { tc } : {}) };
-  if (v === null) {
-    set({ recorded: recorded ?? these });
-    return breakLine();
-  }
-  dmmRec.push(Date.now() / 1000, v, joins);
-  set({ ...recChanged(), recorded: these, dstats: addStat(dstats, v, dmmScale(func, rangeMax).lsd) });
-  if (atLimit(get())) stopDmmLog();
-}
-
-// One gap per run of OL, blank or paused (the chart draws the held step to it).
-function breakLine() {
-  if (dmmRec.gap(Date.now() / 1000)) set(recChanged());
+  if (BY_ID[+f[0]]) logReading(BY_ID[+f[0]], reading.v, +f[5], f[7] !== '1' && f[8] !== '1');
 }
 
 function clearReading() {
   set({ reading: null, junctionNeeded: false });
 }
 
-export const atLimit = (s: State) => s.dstats.n >= REC_MAX;
-
-let persistAsked = false;
-
-// Refused at the limit, and while a saved recording is offered: a new one would overwrite it.
-const canStart = () => !atLimit(get()) && !get().savedOffer;
-
-// With a start condition this arms; otherwise it starts logging.
-export function startDmmLog() {
-  if (!canStart()) return;
-  // Asked on a click: Firefox shows a prompt for it. A refusal changes nothing else.
-  if (!persistAsked) { persistAsked = true; navigator.storage?.persist?.().catch(() => {}); }
-  if (liveTrig(get()).start) arm(true);
-  else beginLog();
-}
-
-function beginLog() {
-  if (canStart()) set({ logging: true, armed: false, ...(get().dstats.n ? {} : { recorded: null }) });
-}
-
-// Also the disarm: every path that ends logging (button, function change, limit, lost link) comes here.
-export function stopDmmLog() {
-  if (get().armed) set({ armed: false });
-  if (!get().logging) return;
-  breakLine();
-  set({ logging: false });
-}
-
-// ---------------------------------------------------------------- logging trigger
-
-const trigKey = (func: DmmFunc, fahrenheit: boolean, tc: TcType | null) => `${func}${tc ? ` ${tc}` : ''} ${dmmBase(func, fahrenheit)}`;
-
-// Conditions entered in another function, unit or type don't apply (and are cleared by its first reading).
-const trigFits = (t: Trig, func: DmmFunc, fahrenheit: boolean, tc: TcType | null) => (!t.start && !t.stop) || t.key === trigKey(func, fahrenheit, tc);
-
-// The trigger as the panel shows it: none while the meter measures something else.
-export const liveTrig = (s: State) => {
-  const { func, tc } = shownFunc(s);
-  return trigFits(s.trig, func, s.fahrenheit, tc) ? s.trig : NO_TRIG;
-};
-
-// The start condition is locked while armed or logging; the stop condition and Repeat never are.
-export function setTrig(p: Partial<Omit<Trig, 'key'>>) {
-  const s = get();
-  if ('start' in p && (s.armed || s.logging)) return;
-  const { func, tc } = shownFunc(s);
-  set({ trig: { ...liveTrig(s), ...p, key: trigKey(func, s.fahrenheit, tc) } });
-}
-
-const meets = (c: Cond | null, v: number | null) => c !== null && v !== null && (c.above ? v > c.v : v < c.v);
-
-// False after a Repeat re-arm: the value may still be past the start value, and must leave it first.
-let outside = true;
-
-function arm(fresh: boolean) {
-  outside = fresh;
-  set({ armed: true });
-}
-
-// OL and blank (`v` null) meet nothing and leave `outside` as it is.
-function watchStart(start: Cond | null, v: number | null) {
-  if (v === null || !start) return;
-  if (!meets(start, v)) outside = true;
-  else if (outside) beginLog();
-}
-
-function autoStop() {
-  stopDmmLog();
-  const { trig } = get();
-  if (trig.repeat && trig.start) arm(false);
-}
-
 export async function clearDmmData() {
   dmmRec.clear();
   set({ ...recChanged(), recorded: null, dstats: emptyStats() });
   await ctl(['SYST:DMM:STAT:RES']);
-}
-
-// A recording holds one function and unit (`record`), so every row carries the same two.
-export function dmmCsvParts(): string[] {
-  const r = get().recorded;
-  if (!r) return []; // nothing recorded (the CSV button is disabled then)
-  return dmmRec.csvParts(dmmLabel(r.func, r.tc), dmmBase(r.func, r.fahrenheit));
-}
-
-// A function click: the panel's function buttons, also the way out of an app thermocouple type.
-export function setDmmFunc(func: DmmFunc) {
-  set({ tc: null });
-  get().patch('dmm', { func, range: 0, auto: true, rel: false, hold: false });
-}
-
-// Type K is the meter's own conversion; the others are DC mV converted here.
-export function setThermocouple(t: 'K' | TcType) {
-  const { func, tc } = shownFunc(get());
-  if (func === 'TEMP' && t === (tc ?? 'K')) return; // the picked type again: a function click would reset range, REL, HOLD
-  if (t === 'K') return setDmmFunc('TEMP');
-  setDmmFunc('MVDC');
-  set({ tc: t });
 }
 
 export function exportDmmLog() {

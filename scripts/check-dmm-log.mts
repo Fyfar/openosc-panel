@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { sleep } from '../src/link.ts';
 import { link, runLoop, stopLoop } from '../src/io/core.ts';
 import { setMode } from '../src/io/index.ts'; // also: the store → SCPI subscription
-import { clearDmmData, dmmLoop, dmmRec, logMatches, setTrig, startDmmLog, stopDmmLog } from '../src/io/dmm.ts';
+import { dmmRec, logMatches, setTrig, startDmmLog, stopDmmLog } from '../src/dmmlog.ts';
+import { clearDmmData, dmmLoop } from '../src/io/dmm.ts';
 import { REC_MAX } from '../src/recording.ts';
 import { emptyStats } from '../src/dsp.ts';
 import { NO_TRIG, useDev } from '../src/store.ts';

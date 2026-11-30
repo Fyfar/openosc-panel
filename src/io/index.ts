@@ -3,16 +3,18 @@
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
 import { fwHas, PROFILE_OF, RECONNECT_MS, type Mode, type Profile } from '../device';
+import { stopDmmLog } from '../dmmlog';
 import { matches, sleep, VID } from '../link';
 import { useDev, type State } from '../store';
 import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, now, on, runLoop, set, stopLoop } from './core';
-import { dmmLoop, flushDmm, stopDmmLog } from './dmm';
+import { dmmLoop, flushDmm } from './dmm';
 import { filesIdle } from './files';
 import { flushGen, readGen } from './gen';
 import { flushScope, forgetWav, scopeLoop } from './scope';
 
 export { download } from './core';
-export { atLimit, clearDmmData, dmmRec, exportDmmLog, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from './dmm';
+export { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
+export { clearDmmData, exportDmmLog } from './dmm';
 export { discardSaved, restoreSaved } from './saved';
 export { exportScopeCsv, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
 export { bodeStop, bodeSweep } from './bode';

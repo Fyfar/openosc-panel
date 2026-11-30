@@ -99,7 +99,7 @@ export type State = {
   tcCj: number;
   // `func`/`tc`: what the meter measured it as (`RES?` field 0, the app type), which lags a click by the CONF.
   reading: { v: number | null; over: boolean; blank: boolean; sec: number | null; seq: number; func?: DmmFunc; tc?: TcType | null } | null;
-  recRev: number; // moves on every change of the recording (io/dmm.ts `dmmRec`, kept out of the store)
+  recRev: number; // moves on every change of the recording (dmmlog.ts `dmmRec`, kept out of the store)
   dstats: DmmStats; // of every recorded reading; `n` is the recording's count
   recorded: { func: DmmFunc; fahrenheit: boolean; rangeMax?: number; tc?: TcType } | null; // what the recording holds (no `tc`: type K)
   // A recording found in storage at page load, not restored or discarded yet (io/saved.ts).

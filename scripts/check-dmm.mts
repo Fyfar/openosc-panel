@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { sleep } from '../src/link.ts';
 import { link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
-import { dmmLoop, dmmRec, flushDmm, liveReading, logMatches, setDmmFunc, setThermocouple, startDmmLog } from '../src/io/dmm.ts';
+import { dmmRec, liveReading, logMatches, setDmmFunc, setThermocouple, startDmmLog } from '../src/dmmlog.ts';
+import { dmmLoop, flushDmm } from '../src/io/dmm.ts';
 import { useDev } from '../src/store.ts';
 import { check, dmmCsv, fakePort, freshDmm, IDN, passed, recValues, until } from './fake-device.mts';
 
