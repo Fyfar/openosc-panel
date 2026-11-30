@@ -263,6 +263,7 @@ export async function setMode(m: Mode) {
   if (get().link === 'switching' || get().link === 'reconnecting' || get().bode.running) return;
   set({ mode: m });
   const id = await stopLoop(); // the scope loop releases its held frame on exit
+  await filesIdle(); // right after Files was closed, a listing may still page
   if (get().link !== 'connected' || !current(id)) return;
   const want = PROFILE_OF[m];
   if (want && want !== get().profile) await switchProfile(want);
@@ -291,10 +292,12 @@ export async function openFiles() {
 }
 
 // A listing pages on after Close: the loop waits for every file read before it uses the link again.
+// A mode click meanwhile (setMode also waits for them) starts the loop instead: then this one doesn't.
 export async function closeFiles() {
   set({ files: false });
+  const id = await stopLoop();
   await filesIdle();
-  if (get().link === 'connected' && !get().files) startLoop();
+  if (current(id) && get().link === 'connected' && !get().files) startLoop();
 }
 
 export async function setRemote(v: boolean) {

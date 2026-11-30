@@ -472,6 +472,33 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
     check(4);
   }
 
+  // Close while a listing still pages, then a mode click: no loop until the read ends, then exactly one.
+  {
+    const pages: Record<string, string> = { '"LOGS",0': '2,1,"A.CSV",1', '"LOGS",1': '2,1,"B.CSV",1' };
+    const slow = fakePort((c) => {
+      if (c === '*IDN?') return 'OpenOSC,XDM1041,TEST0001,0.21.19';
+      if (c.startsWith('MMEM:CAT? ')) return { after: 200, reply: pages[c.slice(10)] };
+      return c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+    });
+    fakeSerial(slow.port);
+    useDev.setState({ link: 'disconnected', mode: 'dmm', error: null });
+    await connect();
+    await openFiles();
+    const from = slow.written.length;
+    const read = listFolder('LOGS');
+    await sleep(20);
+    const closed = closeFiles();
+    const clicked = setMode('dmm');
+    await Promise.all([read, closed, clicked]);
+    await sleep(300);
+    const w = slow.written.slice(from);
+    const cats = w.flatMap((c, i) => (c.startsWith('MMEM:CAT?') ? [i] : []));
+    assert.deepEqual(w.slice(cats[0], cats[1]).filter((c) => !c.startsWith('MMEM')), [], `no meter poll between the pages (${w.join('; ')})`);
+    assert.equal(w.filter((c) => c === 'FUNC2 FREQ').length, 1, 'one loop starts afterwards, not one per caller');
+    await disconnect();
+    check(2);
+  }
+
   // Disconnect is the user's: no reconnect.
   const ports = fakeSerial(device('DS1052').port);
   useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
