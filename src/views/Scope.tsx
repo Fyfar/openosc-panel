@@ -1,7 +1,8 @@
 import { clsx } from 'clsx';
 import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Keyboard, Play, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { fmtStable, fmtTime, fmtVolt, genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, PROBES, TIMEBASES, vdiv, VDIV_MV, XY_TB_MAX } from '../device';
+import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, PROBES, TIMEBASES, vdiv, VDIV_MV, XY_TB_MAX } from '../device';
+import { fmtStable, fmtTime, fmtVolt } from '../format';
 import { measure, type Frame, type Meas } from '../dsp';
 import * as io from '../io';
 import { useDev, type Channel, type CursorMode, type ScopeFold, type State } from '../store';

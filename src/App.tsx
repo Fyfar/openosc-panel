@@ -5,7 +5,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { fmtHz, FW, fwHas, RECONNECT_MS, SHAPES, SWITCH_MS, type Mode } from './device';
+import { FW, fwHas, RECONNECT_MS, SHAPES, SWITCH_MS, type Mode } from './device';
+import { fmtHz } from './format';
 import * as io from './io';
 import { THEMES, unsavedData, useDev } from './store';
 import { setTheme } from './theme';

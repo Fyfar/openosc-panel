@@ -1,7 +1,8 @@
 import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ampLimit, fmtHz, fmtStable, genHalvesScope, genMaxHz, HALVED_NOTE, MODELS, parseHz, SHAPES, startsFreqEntry, type Model, type Shape } from '../device';
+import { ampLimit, genHalvesScope, genMaxHz, HALVED_NOTE, MODELS, SHAPES, type Model, type Shape } from '../device';
+import { fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { useDev, type State } from '../store';
 import { Panel, Row, Seg, SiField, Toggle } from '../ui';
 

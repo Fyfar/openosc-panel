@@ -1,7 +1,8 @@
 // The scope's spectrum panel (controls, limits, canvas, markers, help), its row in the
 // measurements panel and its part of the PNG export. All of them show the same `model()`.
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { fmtHz, fmtStable, fmtVolt, vdiv } from '../device';
+import { vdiv } from '../device';
+import { fmtHz, fmtStable, fmtVolt } from '../format';
 import {
   extent, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, MIN_FFT_SAMPLES, peakNear, spectrumOf,
   type FftNote, type FftWindow, type Frame, type Spectrum,
