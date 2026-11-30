@@ -155,10 +155,32 @@ export const bodeEta = (plan: number[], model: Model) => plan.reduce((s, f) => {
 // SOUR:FREQ that pointCmds sends: bodePlan's 10 Hz point is 10.000000000000002.
 export const bodeSlow = (f: number) => +f.toPrecision(6) <= 10;
 
-// Log-spaced sweep frequencies, both ends included. Shared by the Bode preview and the sweep.
-export function bodePlan(start: number, stop: number, ppd: number): number[] {
-  const n = Math.max(2, Math.round(Math.log10(stop / start) * ppd) + 1);
-  return Array.from({ length: n }, (_, i) => start * (stop / start) ** (i / (n - 1)));
+// A sweep's range, stop already capped at the sine ceiling. 1 Hz is the lowest preset (~20 s a
+// point). Stop at least 1 % over Start: narrow enough to zoom on a resonance (a 40 kHz transducer),
+// wide enough that the points aren't one frequency. Null when valid.
+const BODE_MIN_HZ = 1;
+const BODE_MIN_SPAN = 1.01;
+export function bodeRangeError(start: number, stop: number): string | null {
+  if (start < BODE_MIN_HZ) return `Start can't go below ${fmtHz(BODE_MIN_HZ)}.`;
+  if (start >= stop) return `Start (${fmtHz(start)}) must be below Stop (${fmtHz(stop)}).`;
+  if (stop < BODE_MIN_SPAN * start) return `Stop must be at least 1 % above Start: ${fmtHz(BODE_MIN_SPAN * start)} or more.`;
+  return null;
+}
+
+// Log-spaced frequencies, n ≥ 2, both ends included.
+const logSpace = (start: number, stop: number, n: number) =>
+  Array.from({ length: n }, (_, i) => start * (stop / start) ** (i / (n - 1)));
+
+// Sweep frequencies at `ppd` points a decade (the presets).
+export const bodePlan = (start: number, stop: number, ppd: number) =>
+  logSpace(start, stop, Math.max(2, Math.round(Math.log10(stop / start) * ppd) + 1));
+
+// The sweep a setting runs, shared by the Bode preview and the sweep; Stop capped at the sine ceiling.
+// Custom spreads a total count over its range, as network analysers do: points a decade would leave
+// a narrow span nearly empty (38–76 kHz at 50 a decade is 16 points).
+export function bodeSweepPlan(b: { start: number; stop: number; custom: boolean; ppd: number; count: number }, max: number) {
+  const stop = Math.min(b.stop, max);
+  return b.custom ? logSpace(b.start, stop, b.count) : bodePlan(b.start, stop, b.ppd);
 }
 
 export type DmmFunc =
