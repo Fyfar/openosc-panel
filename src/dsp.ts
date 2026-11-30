@@ -458,3 +458,15 @@ export function heldIdx(t: ArrayLike<number>, near: number, x: number): number |
   while (t[i + 1] <= x) i++;
   return i < 0 ? null : i;
 }
+
+// X-Y (the meter's ui/scope/xy.cpp): CH1 on x over 10 divisions, CH2 on y over 8, each 0 V offsetDiv from the
+// centre. Position along `px` pixels = at + volts · perV (y counts up from the bottom).
+export const xyAxis = (vdiv: number, offsetDiv: number, px: number, divs: number) =>
+  ({ at: px / 2 + (offsetDiv * px) / divs, perV: px / divs / vdiv });
+
+// CH1 and CH2 of one acquisition, sample for sample. Frames of two records never pair, nor PEAK frames (a
+// bucket's midpoint is no sample: the frame read before X-Y was switched on).
+export function xyPair(frames: Frame[]): [Frame, Frame] | null {
+  const x = frames.find((f) => f.ch === 0), y = frames.find((f) => f.ch === 1);
+  return x && y && !x.lo && !y.lo && x.seq === y.seq && x.volts.length === y.volts.length ? [x, y] : null;
+}

@@ -31,6 +31,7 @@ export type ScopeTrig = {
   when: TrigWhen; tLow: number; tUpp: number; lvLow: number; lvHigh: number;
 };
 export type CursorMode = 'OFF' | 'T' | 'V' | 'TV'; // the device's Off / Time / Level / Time+Level
+export type XyStyle = 'dots' | 'lines';
 export type FftScale = 'DBV' | 'DBFS' | 'LIN';
 export type SaveOff = 'unavailable' | 'full' | 'other-tab' | 'failed'; // why the DMM recording isn't saved
 export type Cond = { above: boolean; v: number }; // a logging trigger condition, `v` in the base unit
@@ -66,6 +67,8 @@ export type State = {
   fftMarkers: boolean;
   decode: boolean; // read the meter's decoder (DEC:*); never remembered, so off on every load
   decoder: Decoder | null; // null: not read (or Decode off)
+  xy: boolean; // the scope plots CH2 against CH1 (the meter itself stays Y-T); off on every load
+  xyStyle: XyStyle;
   bodeCursors: boolean;
   logging: boolean;
   armed: boolean; // waiting for `trig.start`; never while logging
@@ -143,6 +146,8 @@ export const useDev = create<State>((set) => ({
   fftMarkers: false,
   decode: false,
   decoder: null,
+  xy: false,
+  xyStyle: 'dots',
   bodeCursors: false,
   logging: false,
   armed: false,

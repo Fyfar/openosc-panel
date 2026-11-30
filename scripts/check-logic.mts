@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmScale, fmtCharge, fmtStable, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, parseHz, parseSI, scaleFor, startsFreqEntry, VDIV_MV, type TrigType } from '../src/device.ts';
-import { addStat, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, type FftWindow, type Frame } from '../src/dsp.ts';
+import { addStat, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame } from '../src/dsp.ts';
 import { parseDecCsv, parseDecRes, parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
@@ -927,6 +927,30 @@ for (const [type, volts, junction, what] of [
 ] as const) {
   assert.equal(tcCelsius(type, volts, junction), null, what);
   checks++;
+}
+
+// --- X-Y: CH1 → x over 10 divisions, CH2 → y over 8 (the meter's ui/scope/xy.cpp); 0 V at its offset ----
+{
+  const W = 1000, H = 800;
+  const px = (a: ReturnType<typeof xyAxis>, v: number) => a.at + v * a.perV;
+  near(px(xyAxis(1, 0, W, 10), 0), 500, 1e-9, 'xy: 0 V, no offset → centre');
+  near(px(xyAxis(1, 0, W, 10), 2), 700, 1e-9, 'xy: CH1 +2 V at 1 V/div → two divisions right');
+  near(H - px(xyAxis(1, 0, H, 8), 1), 300, 1e-9, 'xy: CH2 +1 V at 1 V/div → one division up');
+  near(px(xyAxis(10, 0, W, 10), 20), 700, 1e-9, 'xy: probe ×10 (10 V/div) scales');
+  near(px(xyAxis(1, 1, W, 10), 0), 600, 1e-9, 'xy: +1 div offset puts 0 V one division right');
+  const ax = xyAxis(0.5, 0, W, 10), ay = xyAxis(0.5, 0, H, 8);
+  const slopes = [-1.3, -0.4, 0.2, 0.9, 1.7].map((v) => (H - px(ay, v) - H / 2) / (px(ax, v) - W / 2));
+  assert.ok(slopes.every((k) => Math.abs(k - slopes[0]) < 1e-9) && slopes[0] < 0, 'xy: one sine on both → a line through the centre, rising right (y down on canvas)');
+  checks++;
+
+  const f = (ch: 0 | 1, seq: number, n = 4): Frame => ({ ch, seq, xinc: 1, xorig: 0, volts: new Float32Array(n) });
+  const a = f(0, 7), b = f(1, 7);
+  assert.deepEqual(xyPair([b, a]), [a, b], 'xyPair: same acquisition → [CH1, CH2]');
+  assert.equal(xyPair([a, f(1, 8)]), null, 'xyPair: two acquisitions → none');
+  assert.equal(xyPair([a]), null, 'xyPair: one channel → none');
+  assert.equal(xyPair([a, f(1, 7, 5)]), null, 'xyPair: different lengths → none');
+  assert.equal(xyPair([{ ...a, lo: a.volts, hi: a.volts }, b]), null, 'xyPair: PEAK buckets → none');
+  checks += 5;
 }
 
 console.log(`check-logic: ${checks} checks passed`);

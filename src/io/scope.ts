@@ -12,6 +12,9 @@ type Status = State['scopeStatus'];
 // fft: every sample of one channel's screen window, for the spectrum; null with FFT off.
 export const scopeData = { frames: [] as Frame[], meas: [null, null] as (Meas | null)[], fft: null as Frame | null, version: 0 };
 const LIVE_PTS = 1024; // ~screen width
+// X-Y needs one sample per point, not columns: 8192 read in 46 ms vs PEAK 1024's 39 ms (ZT703S 0.21.19,
+// 32K window, two-DAC clock bench 2026-11-30); 16384 took 73 ms.
+const XY_PTS = 8192;
 // A full-window read takes 44–115 ms; one per frame cut 26 fps to 8 (ZT703S, 0.21.14).
 const FFT_MS = 500;
 // ponytail: a longer screen window ("Higher sample rate" memory) uses its middle: all of 512K takes ~0.9 s a read.
@@ -379,11 +382,11 @@ function geoKey() {
 const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * TIMEBASES[get().scope.tb]);
 
 // Both channels of one acquisition in one block (firmware ≥ 0.21.9).
-async function fetchFrame(geo: Geo): Promise<Frame[]> {
+async function fetchFrame(geo: Geo, pts: number, peak: boolean): Promise<Frame[]> {
   const w = screenWindow(geo.samples, geo.interval, geo.origin0, get().scope);
-  const pk = strideOf(w.end - w.first, LIVE_PTS) > 1;
+  const pk = peak && strideOf(w.end - w.first, pts) > 1;
   const timeout = 1500 + recordMs(geo); // a fresh record: the firmware waits 1 s + its duration
-  const [r] = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${LIVE_PTS}`, ...modeCmd(pk), 'WAV:FRAM?'], timeout);
+  const [r] = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${pts}`, ...modeCmd(pk), 'WAV:FRAM?'], timeout);
   if (!r.bin) throw new Error(`WAV:FRAM? gave "${r.text}"`);
   const frames = parseFrame(r.bin);
   if (frames.length) geo.origin0 = frames[0].xorig - geo.interval * w.first; // exact preamble: origin0 + interval·first
@@ -493,20 +496,22 @@ async function livePass(st: Live) {
   if (get().scopeStatus.stat === 'STOP') await sleep(250); // nothing new is coming
 }
 
-// PEAK keeps glitches visible in the decimated trace (the FFT reads its own full-rate window).
+// PEAK keeps glitches visible in the decimated trace (the FFT reads its own full-rate window). X-Y pairs
+// samples of both channels, so it asks for samples (STR): a bucket's CH1 and CH2 minima are different instants.
 async function fetchLive(st: Live, chans: (0 | 1)[]): Promise<Frame[]> {
+  const xy = get().xy, pts = xy ? XY_PTS : LIVE_PTS, peak = !xy;
   // A record short of the configured depth isn't this plan's geometry: Roll right after a change grows
   // from ~800 samples (measured 0.21.9), or it is a capture from before the change.
   const g = st.geo, key = geoKey(); // the settings this pass reads under, before any edit lands mid-pass
   if (desktop() && g && g.key === key && g.samples === get().scope.mdepth && recordMs(g) <= FRAME_MAX_MS) {
-    st.how = `FRAM ${LIVE_PTS} peak/ch`;
-    return fetchFrame(g);
+    st.how = `FRAM ${pts} ${peak ? 'peak' : 'pts'}/ch`;
+    return fetchFrame(g, pts, peak);
   }
-  st.how = `${LIVE_PTS} ${desktop() ? 'peak' : 'pts'}/ch`;
+  st.how = `${pts} ${desktop() && peak ? 'peak' : 'pts'}/ch`;
   const got: Frame[] = [];
   for (const i of chans) {
     if (paused) break;
-    got.push(await fetchChannel(i, LIVE_PTS, 1500, false, true));
+    got.push(await fetchChannel(i, pts, 1500, false, peak));
   }
   st.geo = desktop() && lastRecord ? { ...lastRecord, key } : null;
   return got;
@@ -543,8 +548,8 @@ function spectrumDue(st: Live, live: Frame, win: RecordWindow) {
 // from that frame, never from another WAV:PRE? (it would release the record). WAV:POIN 0 sends raw
 // samples whatever the points mode. A reply from another record or of another length is dropped.
 async function readSpectrum(st: Live, got: Frame[]) {
-  const { fft, fftSrc } = get();
-  if (!fft) { scopeData.fft = null; return; }
+  const { fft, fftSrc, xy } = get();
+  if (!fft || xy) { scopeData.fft = null; return; }
   const live = got.find((f) => f.ch === fftSrc) ?? got[0];
   if (paused || !live?.win || !live.scale) return;
   const win = fftWindow(live.win);
@@ -566,7 +571,7 @@ async function readSpectrum(st: Live, got: Frame[]) {
 // read (held window: ~1 ms a query) at most every DEC_MS; the CSV only for a new revision. A failed
 // download (-200 busy, -230 gone: NAN) keeps the table and the next check retries it.
 async function readDecode(st: Live, got: Frame[]) {
-  if (!get().decode) { if (get().decoder) set({ decoder: null }); return; }
+  if (!get().decode || get().xy) { if (get().decoder) set({ decoder: null }); return; }
   if (paused || !got.length || now() < st.decDue) return;
   st.decDue = now() + DEC_MS;
   const [stat, text] = await link.texts(['DEC:STAT?', 'DEC:RES?', '*CLS']); // *CLS: RES? queues -230 with no result

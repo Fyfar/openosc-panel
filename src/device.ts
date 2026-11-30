@@ -23,6 +23,8 @@ export const TIMEBASES = [
   1e-3, 2e-3, 5e-3, 10e-3, 20e-3, 50e-3, 100e-3, 200e-3, 500e-3,
   1, 2, 5, 10, 20,
 ];
+// The meter's X-Y caps the timebase at 100 ms/div (firmware trace_move.hpp MaximumTimebaseNs: Roll starts above).
+export const XY_TB_MAX = TIMEBASES.indexOf(100e-3);
 
 // mV/div at the input, before probe ratio.
 export const VDIV_MV = [20, 40, 50, 100, 200, 500, 1000, 2000, 2500, 5000, 10000];
