@@ -4,6 +4,7 @@ import { bodeTone, extent, type Frame } from '../dsp';
 import { sleep } from '../link';
 import type { State } from '../store';
 import { ctl, errText, fail, get, link, nearest, num, on, set } from './core';
+import { filesIdle } from './files';
 import { readGen, SHAPE_CMD } from './gen';
 import { byKey, fetchChannel, forgetWav, QUAL_Q, SETTINGS_Q, STATUS_Q, wavRun } from './scope';
 
@@ -179,7 +180,7 @@ async function readSaved(qual: boolean): Promise<Saved> {
 function startError(max: number): string | null {
   const { profile, lease, bode: b } = get();
   if (profile !== 'DS1052') return 'Bode needs the scope profile.';
-  if (lease) return 'Bode: close the Files dialog first.';
+  if (lease) return lease === 'files' ? 'Bode: close the Files dialog first.' : 'Bode: a sweep is already running.';
   const bad = bodeRangeError(b.start, Math.min(b.stop, max));
   return bad && `Bode: ${bad}`;
 }
@@ -195,6 +196,7 @@ export async function bodeSweep() {
   let restore: string[] = [];
   let skipped = 0;
   try {
+    await filesIdle(); // Files just closed: a listing may still page
     const qual = fwHas(get().idn?.fw, 'qualTrig');
     const saved = await readSaved(qual);
     restore = scopeRestore(saved);
