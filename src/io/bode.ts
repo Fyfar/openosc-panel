@@ -5,7 +5,7 @@ import { sleep } from '../link';
 import type { State } from '../store';
 import { ctl, errText, fail, get, link, nearest, num, on } from './core';
 import { readGen, SHAPE_CMD } from './gen';
-import { fetchChannel, forgetWav, wavRun } from './scope';
+import { byKey, fetchChannel, forgetWav, QUAL_Q, SETTINGS_Q, STATUS_Q, wavRun } from './scope';
 
 // The sweep's scope setup, whatever the scope was left at, and what each point sends. Everything these
 // touch (plus the CHANn:SCAL re-ranging) must be put back by scopeRestore: scripts/check-logic.mts checks it.
@@ -26,12 +26,9 @@ export const sweepScope = (qual: boolean) => [
 // outside the held-frame window; a fresh record is waited for anyway (freshPair).
 export const pointCmds = (f: number, tb: number, lastTb?: number) => [`SOUR:FREQ ${+f.toPrecision(6)}`, ...(tb === lastTb ? [] : [`TIM:SCAL ${tb}`])];
 
-const SAVE_Q = {
-  tb: 'TIM:SCAL?', hoff: 'TIM:OFFS?', swe: 'TRIG:SWE?', stat: 'TRIG:STAT?', src: 'TRIG:EDGE:SOUR?',
-  slope: 'TRIG:EDGE:SLOP?', nrej: 'TRIG:EDGE:NREJ?', lev: 'TRIG:EDGE:LEV?',
-  d1: 'CHAN1:DISP?', d2: 'CHAN2:DISP?', s1: 'CHAN1:SCAL?', s2: 'CHAN2:SCAL?', o1: 'CHAN1:OFFS?', o2: 'CHAN2:OFFS?',
-  p1: 'CHAN1:PROB?', p2: 'CHAN2:PROB?', c1: 'CHAN1:COUP?', c2: 'CHAN2:COUP?', roll: 'ACQ:ROLL?', mdep: 'ACQ:MDEP?',
-};
+// The scope's own readback list plus run state: a new scope setting is read here too, but still needs
+// its own line in scopeRestore.
+const SAVE_Q = { ...SETTINGS_Q, swe: STATUS_Q.swe, stat: STATUS_Q.stat };
 // mode: TRIG:MODE?, read on FW.qualTrig only ('' before).
 type Saved = Record<keyof typeof SAVE_Q, string> & { mode: string };
 const TRIG_TYPE_IDS: string[] = TRIG_TYPES.map((t) => t.id);
@@ -173,9 +170,9 @@ async function sweepPoint(f: number, vdiv: number[], probe: number[], prevF?: nu
 // WAV:SEQ? first holds a record, so the reads run in the held-frame window (~1 ms each, ~42 ms without);
 // the setup commands after them release it. With no newer record it waits ≤ 1 s (-230: ctl's *CLS).
 async function readSaved(qual: boolean): Promise<Saved> {
-  const keys = Object.keys(SAVE_Q) as (keyof typeof SAVE_Q)[];
-  const vals = (await link.texts(['WAV:SEQ?', ...Object.values(SAVE_Q), ...(qual ? ['TRIG:MODE?'] : [])])).slice(1);
-  return { ...Object.fromEntries(keys.map((k, i) => [k, vals[i]])), mode: qual ? vals[keys.length] : '' } as Saved;
+  const save = Object.values(SAVE_Q);
+  const vals = (await link.texts(['WAV:SEQ?', ...save, ...(qual ? [QUAL_Q.type] : [])])).slice(1);
+  return { ...byKey(SAVE_Q, vals), mode: qual ? vals[save.length] : '' };
 }
 
 export async function bodeSweep() {

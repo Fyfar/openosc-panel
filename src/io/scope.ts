@@ -137,11 +137,11 @@ export async function flushScope(a: Scope, b: Scope) {
   if (c.length) { await ctl(c); readSoon(); }
 }
 
-const STATUS_Q = {
+export const STATUS_Q = {
   stat: 'TRIG:STAT?', swe: 'TRIG:SWE?', srate: 'ACQ:SRAT?', ist: 'ACQ:INT:STAT?', prog: 'ACQ:PROG?',
   fc1: 'CHAN1:FCNT?', fc2: 'CHAN2:FCNT?', qual: 'MEAS:FCNT:QUAL?', rem: 'SYST:REM?',
 };
-const SETTINGS_Q = {
+export const SETTINGS_Q = {
   tb: 'TIM:SCAL?', hoff: 'TIM:OFFS?', src: 'TRIG:EDGE:SOUR?', slope: 'TRIG:EDGE:SLOP?', lev: 'TRIG:EDGE:LEV?',
   nrej: 'TRIG:EDGE:NREJ?', pos: 'TRIG:POS?', mdep: 'ACQ:MDEP?', roll: 'ACQ:ROLL?', int: 'ACQ:INT?',
   d1: 'CHAN1:DISP?', c1: 'CHAN1:COUP?', p1: 'CHAN1:PROB?', s1: 'CHAN1:SCAL?', o1: 'CHAN1:OFFS?',
@@ -149,7 +149,7 @@ const SETTINGS_Q = {
 };
 // Qualified trigger settings (FW.qualTrig): never sent to older firmware, which answers -113. No TRIG:POL?:
 // it is TRIG:EDGE:SLOP? (one field). LEV:LOW/HIGH answer in every type (measured 0.21.19).
-const QUAL_Q = {
+export const QUAL_Q = {
   type: 'TRIG:MODE?', when: 'TRIG:WHEN?', tLow: 'TRIG:TIME:LOW?', tUpp: 'TRIG:TIME:UPP?', lvLow: 'TRIG:LEV:LOW?', lvHigh: 'TRIG:LEV:HIGH?',
 };
 type Settings = Record<keyof typeof SETTINGS_Q, string>;
@@ -157,7 +157,7 @@ type QualReply = Record<keyof typeof QUAL_Q, string>;
 type StatusReply = Record<keyof typeof STATUS_Q, string>;
 const qualTrig = () => fwHas(get().idn?.fw, 'qualTrig');
 
-const byKey = <K extends string>(q: Record<K, string>, vals: string[]) =>
+export const byKey = <K extends string>(q: Record<K, string>, vals: string[]) =>
   Object.fromEntries(Object.keys(q).map((k, i) => [k, vals[i]])) as Record<K, string>;
 
 // ACQ:INT? answers 1, 0 or AUTO. The wiki says AUTO is ZT706S-only; the firmware offers it on both
