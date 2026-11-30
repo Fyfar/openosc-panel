@@ -1,12 +1,13 @@
 // Self-check for src/link.ts (framing, pipelining, late replies, identify), the Bode sweep and the
 // firmware dialog, against a fake one-command-at-a-time device. Run: `npm run check`.
 import assert from 'node:assert/strict';
-import { Link, sleep } from '../src/link.ts';
+import { blockedHeader, Link, sleep } from '../src/link.ts';
 import { link } from '../src/io/core.ts';
-import { answerFw, connect, disconnect } from '../src/io/index.ts'; // also: the store → SCPI subscription
+import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setMode } from '../src/io/index.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
-import { type Answer, check, enc, fakePort, IDN, passed, tableDevice } from './fake-device.mts';
+import { type Answer, check, enc, fakePort, fakeSerial, fileDevice, IDN, passed, tableDevice } from './fake-device.mts';
+import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 
 // --- framing: a binary block is cut by its length, not by the 0x0a bytes inside it --------
 {
@@ -70,6 +71,26 @@ import { type Answer, check, enc, fakePort, IDN, passed, tableDevice } from './f
   await l.open(dev.port);
   assert.equal(await l.identify(), IDN);
   check();
+  await l.close();
+}
+
+// --- firmware guard: no spelling the firmware parser accepts reaches MMEM:UPLoad or SYSTem:RECovery ---
+{
+  const blocked = ['SYST:REC', ':syst:recovery', 'SYST:RECO', 'SYST:REC:INST "FW.OSC"', 'SYST:REC:INST?', 'MMEM:UPL:END?',
+    'mmemory:upload:data "FW.OSC",0,#11A', 'SYST:MODE?;REC', 'MMEM:CAT? "LOGS";UPL:END?', '*IDN?;:SYST:REC', '  SYST:REC', 'SYST:REC\r', 'SYST:\rREC', 'SY\rST:REC:INST?'];
+  const allowed = ['SYST:REM?', 'SYST:RECX', 'MMEM:CAT? "REC"', 'SYST:MODE?;:REC', '*IDN?', 'WAV:FRAM?', 'SYST:ERR?', 'MMEM:DATA? "LOGS/A.CSV"'];
+  for (const l of blocked) assert.equal(blockedHeader(l), true, `not blocked: ${l}`);
+  for (const l of allowed) assert.equal(blockedHeader(l), false, `blocked: ${l}`);
+  check(blocked.length + allowed.length);
+
+  const dev = fakePort((c) => (c.includes('?') ? '0' : null));
+  const l = new Link();
+  await l.open(dev.port);
+  await assert.rejects(l.run(['*CLS', 'SYST:REC', 'SYST:ERR?']), /blocked/);
+  await sleep(20);
+  assert.deepEqual(dev.written, [], 'a refused batch writes nothing, not even a resync');
+  assert.equal(await l.q('SYST:ERR?'), '0', 'the link still works after a refusal');
+  check(3);
   await l.close();
 }
 
@@ -261,8 +282,220 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   await fine.done;
   assert.equal(useDev.getState().fwWarn, null, 'supported firmware: no dialog');
   assert.equal(useDev.getState().link, 'connected');
+  check(2);
+
+  // Typed in the console: logged with the reason, nothing written, still connected.
+  await consoleSend('SYST:MODE?;REC');
+  assert.deepEqual(useDev.getState().consoleLog.slice(-2), ['> SYST:MODE?;REC', '<blocked: firmware commands are disabled in this panel>']);
+  assert.ok(!fine.dev.written.some((c) => c.includes('REC')), 'the blocked line never reached the device');
+  assert.equal(useDev.getState().link, 'connected');
+  await disconnect();
+  check(3);
+}
+
+// --- device files: every page of a listing, exact bytes, .gz unpacked, the device's reason on a refusal ---
+{
+  const bytes = (s: string) => enc.encode(s);
+  const gz = new Uint8Array(await new Response(new Blob([bytes('t,v\n0,1.5\n')]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  const logs = Array.from({ length: 7 }, (_, i) => ({ name: `L${i}.CSV`, data: bytes(`#1\n${i}\n`) })); // '#' and LF inside: framed by length
+  const dev = fileDevice({
+    LOGS: logs,
+    SCREENSHOTS: [{ name: 'A.PNG', data: bytes('a') }, { name: `${'X'.repeat(70)}.PNG`, data: bytes('x') }, { name: 'B.PNG', data: bytes('b') }],
+    CAPTURES: [{ name: 'CAP00012.CSV.GZ', data: gz }],
+    DECODE: [{ name: 'DEC.CSV', data: bytes('d') }],
+    FRA: [],
+  }, 3, new Set(['DEC.CSV']));
+  await link.open(dev.port);
+
+  const all = await listFolder('LOGS');
+  assert.deepEqual(all.files.map((f) => f.name), logs.map((f) => f.name), '7 files at 3 a page, each once');
+  assert.equal(all.skipped, 0);
+  const shots = await listFolder('SCREENSHOTS');
+  assert.deepEqual(shots.files.map((f) => f.name), ['A.PNG', 'B.PNG'], 'the too-long name is skipped');
+  assert.equal(shots.skipped, 1);
+  assert.equal(await link.q('SYST:ERR?'), '0,"No error"', 'its -223 was drained');
+  assert.deepEqual(await listFolder('FRA'), { files: [], skipped: 0 }, 'empty folder');
+  let listed = false;
+  void listFolder('LOGS').then(() => { listed = true; });
+  await filesIdle();
+  assert.ok(listed, 'filesIdle waits for a listing still paging');
+  check(7);
+
+  const log = await readFile('LOGS', all.files[3]);
+  assert.equal(log.name, 'L3.CSV');
+  assert.deepEqual(new Uint8Array(await log.blob.arrayBuffer()), logs[3].data, 'exact bytes');
+  const cap = await readFile('CAPTURES', (await listFolder('CAPTURES')).files[0]);
+  assert.equal(cap.name, 'CAP00012.CSV', 'saved without .gz');
+  assert.equal(await cap.blob.text(), 't,v\n0,1.5\n', 'and unpacked');
+  await assert.rejects(readFile('DECODE', { name: 'DEC.CSV', bytes: 1 }), /in use/, '-221 names the reason');
+  assert.equal(await link.q('SYST:ERR?'), '0,"No error"', 'the refusal was read, not left queued');
+  check(6);
+  await link.close();
+}
+
+// --- reconnect: the device closes the port on its own (mode switch on its keys) and comes back -------
+{
+  // profile: the instrument *IDN? names; serial/fw: what the new port reports.
+  const device = (profile: 'DS1052' | 'XDM1041', serial = 'TEST0001', fw = '0.21.19') =>
+    fakePort((c) => (c === '*IDN?' ? `OpenOSC,${profile},${serial},${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null));
+  const links: string[] = [];
+  useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
+  const waitFor = async (f: () => boolean, what: string, ms = 3000) => {
+    for (const end = performance.now() + ms; !f() && performance.now() < end;) await sleep(5);
+    assert.ok(f(), what);
+  };
+  // Connects to a first device in `mode`, then drops it; `next` (if any) appears `after` ms later.
+  // `others`: more granted meters, there from the start.
+  const session = async (mode: 'gen' | 'bode', next?: ReturnType<typeof device>, after = 600, others: SerialPort[] = []) => {
+    const first = device('DS1052');
+    const ports = fakeSerial(first.port, ...others);
+    useDev.setState({ link: 'disconnected', mode, fwWarn: null, error: null });
+    await connect();
+    assert.equal(useDev.getState().link, 'connected');
+    links.length = 0;
+    first.drop();
+    if (next) setTimeout(() => ports.push(next.port), after);
+    return first;
+  };
+
+  // Scope-profile view, device returns as the meter: no picker, no toast, the meter view.
+  const meter = device('XDM1041');
+  let sentAtConnect: string[] = [];
+  const unsub = useDev.subscribe((s, p) => { if (s.link === 'connected' && p.link !== 'connected') sentAtConnect = [...meter.written]; });
+  await session('bode', meter);
+  await waitFor(() => useDev.getState().link === 'connected', 'reconnected');
+  unsub();
+  assert.deepEqual(links, ['reconnecting', 'connected']);
+  assert.equal(useDev.getState().error, null, 'no disconnect toast');
+  assert.equal(useDev.getState().mode, 'dmm', 'the view follows the meter profile');
+  assert.deepEqual(sentAtConnect, ['*IDN?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?', 'SYST:REM?'], 'only identification while reconnecting');
+  await disconnect();
+  check(5);
+
+  // The Generator view works in both profiles: it stays.
+  await session('gen', device('XDM1041'));
+  await waitFor(() => useDev.getState().link === 'connected', 'reconnected from gen');
+  assert.equal(useDev.getState().mode, 'gen');
   await disconnect();
   check(2);
+
+  // The same meter back on unsupported firmware (reflashed, rebooted): the firmware dialog asks first.
+  await session('gen', device('DS1052', 'TEST0001', '0.20.9'));
+  await waitFor(() => useDev.getState().fwWarn === '0.20.9', 'old firmware after a reboot asks first');
+  answerFw(false);
+  await waitFor(() => useDev.getState().link === 'disconnected', 'Disconnect at the dialog');
+  check(2);
+
+  // Another granted meter is never taken over: the session waits for its own serial.
+  const other = device('DS1052', 'OTHER001');
+  await session('gen', device('DS1052'), 600, [other.port]);
+  await waitFor(() => useDev.getState().link === 'connected', 'reconnected to its own meter');
+  assert.equal(useDev.getState().idn?.serial, 'TEST0001', 'not the other meter');
+  await disconnect();
+  check(2);
+
+  // Disconnect while reconnecting: the device coming back afterwards is left alone, and the next
+  // unexpected close still reconnects (Disconnect left no expectClose behind).
+  const late = device('DS1052');
+  await session('gen', late, 600);
+  await waitFor(() => useDev.getState().link === 'reconnecting', 'reconnecting');
+  await disconnect();
+  await sleep(1200);
+  assert.equal(useDev.getState().link, 'disconnected', 'Disconnect ends the reconnect');
+  assert.ok(!links.includes('connected'), 'and nothing reconnects later');
+  assert.equal(useDev.getState().error, null, 'no toast for the user\'s own Disconnect');
+  await session('gen', device('DS1052'));
+  await waitFor(() => useDev.getState().link === 'connected', 'the next close reconnects again');
+  assert.deepEqual(links, ['reconnecting', 'connected']);
+  await disconnect();
+  check(5);
+
+  // The panel's own profile switch (SYST:MODE) shares the wait for the new port, without "reconnecting".
+  {
+    const scope = device('DS1052');
+    let ports: SerialPort[] = [];
+    const meterDev = fakePort((c) => {
+      if (c === 'SYST:MODE SCOPe') setTimeout(() => { meterDev.drop(); setTimeout(() => ports.push(scope.port), 300); }, 100);
+      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+    });
+    ports = fakeSerial(meterDev.port);
+    useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
+    await connect();
+    links.length = 0;
+    await setMode('bode');
+    assert.deepEqual(links, ['switching', 'connected']);
+    assert.equal(useDev.getState().profile, 'DS1052');
+    assert.equal(useDev.getState().error, null);
+    await disconnect();
+    check(3);
+
+    // Disconnect during the switch: the scope coming back is left alone, no toast.
+    const scope2 = device('DS1052');
+    const meter2 = fakePort((c) => {
+      if (c === 'SYST:MODE SCOPe') setTimeout(() => { meter2.drop(); setTimeout(() => ports.push(scope2.port), 300); }, 100);
+      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+    });
+    ports = fakeSerial(meter2.port);
+    useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
+    await connect();
+    links.length = 0;
+    const switched = setMode('bode');
+    await waitFor(() => useDev.getState().link === 'switching', 'switching');
+    await disconnect();
+    await switched;
+    await sleep(600);
+    assert.equal(useDev.getState().link, 'disconnected', 'Disconnect ends the switch');
+    assert.ok(!links.includes('connected'), 'and nothing reconnects later');
+    assert.equal(useDev.getState().error, null, 'no "Mode switch failed" toast');
+    check(3);
+  }
+
+  // The Files dialog stops the live loop while open and restarts it on close.
+  {
+    const meterDev = device('XDM1041');
+    fakeSerial(meterDev.port);
+    useDev.setState({ link: 'disconnected', mode: 'dmm', error: null });
+    await connect();
+    await sleep(300);
+    const polled = meterDev.written.length;
+    assert.ok(polled > 5, 'the meter loop polls');
+    await openFiles();
+    const opened = meterDev.written.length;
+    await sleep(500);
+    assert.equal(meterDev.written.length, opened, 'nothing polled while the dialog is open');
+    await closeFiles();
+    await sleep(300);
+    assert.ok(meterDev.written.length > opened, 'polling resumes on close');
+    await openFiles();
+    await disconnect();
+    assert.equal(useDev.getState().files, false, 'leaving the session closes the dialog, so the next loop can start');
+    check(4);
+  }
+
+  // Disconnect is the user's: no reconnect.
+  const ports = fakeSerial(device('DS1052').port);
+  useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
+  await connect();
+  links.length = 0;
+  ports.push(device('DS1052').port);
+  await disconnect();
+  await sleep(800);
+  assert.deepEqual(links, ['disconnected'], 'Disconnect never reconnects');
+  check();
+
+  // Cable pulled: nothing of its own comes back within 5 s (another granted meter doesn't count), today's
+  // toast. Files can't be opened meanwhile, so it can't pop up on the next connect.
+  const t0 = performance.now();
+  await session('gen', undefined, 0, [device('DS1052', 'OTHER001').port]);
+  await waitFor(() => useDev.getState().link === 'reconnecting', 'reconnecting');
+  useDev.setState({ files: true });
+  assert.equal(useDev.getState().files, false, 'Files is only for a connected device');
+  await waitFor(() => useDev.getState().link === 'disconnected', 'gives up', 7000);
+  const waited = performance.now() - t0;
+  assert.ok(waited > 4500 && waited < 6500, `gave up after ${Math.round(waited)} ms`);
+  assert.deepEqual(links, ['reconnecting', 'disconnected']);
+  assert.match(useDev.getState().error ?? '', /Device disconnected/);
+  check(5);
 }
 
 passed('check-link');

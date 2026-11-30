@@ -1,15 +1,16 @@
 import { clsx } from 'clsx';
 import {
   Activity, AudioWaveform, Camera, ChartSpline, Check, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, X,
+  FolderOpen, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { fmtHz, FW, SHAPES, SWITCH_MS, type Mode } from './device';
+import { fmtHz, FW, fwHas, RECONNECT_MS, SHAPES, SWITCH_MS, type Mode } from './device';
 import * as io from './io';
 import { THEMES, unsavedData, useDev } from './store';
 import { setTheme } from './theme';
 import { Btn } from './ui';
+import { FilesDialog } from './views/Files';
 import version from '../VERSION?raw';
 import { Dmm } from './views/Dmm';
 import { Scope } from './views/Scope';
@@ -27,6 +28,7 @@ export function App() {
   const link = useDev((s) => s.link);
   const mode = useDev((s) => s.mode);
   const shot = useDev((s) => s.shot);
+  const files = useDev((s) => s.files);
   const consoleOpen = useDev((s) => s.console);
 
   if (link === 'disconnected' || link === 'connecting') return <><ConnectScreen /><FwDialog /><ErrorToast /><UpdateToast /></>;
@@ -40,12 +42,13 @@ export function App() {
           {mode === 'scope' && <Scope />}
           {mode === 'gen' && <Generator />}
           {mode === 'bode' && <Bode />}
-          {link === 'switching' && <SwitchingOverlay />}
+          {(link === 'switching' || link === 'reconnecting') && <SwitchingOverlay reconnecting={link === 'reconnecting'} />}
         </main>
         {consoleOpen && <Console />}
       </div>
       <StatusBar />
       {shot && <ScreenshotDialog />}
+      {files && <FilesDialog />}
       <ErrorToast />
       <UpdateToast />
     </div>
@@ -114,7 +117,9 @@ function Header() {
           {menu && (
             <div className="absolute right-0 top-full z-20 mt-1 w-60 rounded-md border border-border bg-panel p-1 text-sm shadow-xl" onMouseLeave={() => setMenu(false)}>
               <MenuItem icon={<Info size={14} />} label="Device info & diagnostics" onClick={item(() => void io.deviceInfo())} />
-              <MenuItem icon={<RotateCcw size={14} />} label="Reboot to Recovery (files)" onClick={item(() => void io.rebootToRecovery())} />
+              {fwHas(idn?.fw, 'desktop')
+                ? <MenuItem icon={<FolderOpen size={14} />} label="Files (screenshots, logs…)" onClick={item(() => set({ files: true }))} />
+                : <MenuItem icon={<FolderOpen size={14} />} label={`Files: needs firmware ${FW.desktop}`} disabled />}
               <MenuItem icon={<LogOut size={14} />} label="Disconnect" danger onClick={item(() => void io.disconnect())} />
             </div>
           )}
@@ -162,23 +167,28 @@ function RecButton() {
   );
 }
 
-function MenuItem({ icon, label, danger, onClick }: { icon: React.ReactNode; label: string; danger?: boolean; onClick?: () => void }) {
+function MenuItem({ icon, label, danger, disabled, onClick }: { icon: React.ReactNode; label: string; danger?: boolean; disabled?: boolean; onClick?: () => void }) {
   return (
-    <button onClick={onClick} className={clsx('flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface', danger ? 'text-danger' : 'text-fg')}>
+    <button onClick={onClick} disabled={disabled} className={clsx('flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent', danger ? 'text-danger' : 'text-fg')}>
       {icon} {label}
     </button>
   );
 }
 
-function SwitchingOverlay() {
+// reconnecting: the device closed the port itself (a mode switch on its keys); the target isn't known.
+function SwitchingOverlay({ reconnecting }: { reconnecting: boolean }) {
   const profile = useDev((s) => s.profile);
   return (
     <div className="absolute inset-0 z-10 flex items-center justify-center bg-canvas/70 backdrop-blur-sm">
       <div className="flex items-center gap-3 rounded-lg border border-border bg-panel px-5 py-4 text-sm">
         <Loader2 size={18} className="animate-spin text-accent" />
         <div>
-          <div className="font-semibold">Switching instrument profile…</div>
-          <div className="text-xs text-muted">{profile} → {profile === 'DS1052' ? 'XDM1041' : 'DS1052'} · USB re-enumerates, ~{(SWITCH_MS / 1000).toFixed(1)} s</div>
+          <div className="font-semibold">{reconnecting ? 'Device re-enumerated, reconnecting…' : 'Switching instrument profile…'}</div>
+          <div className="text-xs text-muted">
+            {reconnecting
+              ? `Mode changed on the device or it restarted · waiting up to ${RECONNECT_MS / 1000} s`
+              : `${profile} → ${profile === 'DS1052' ? 'XDM1041' : 'DS1052'} · USB re-enumerates, ~${(SWITCH_MS / 1000).toFixed(1)} s`}
+          </div>
         </div>
       </div>
     </div>

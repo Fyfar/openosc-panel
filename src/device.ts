@@ -15,6 +15,7 @@ export const PROFILE_OF: Record<Mode, Profile | null> = {
 };
 
 export const SWITCH_MS = 760; // measured scope⇄DMM SYST:MODE → *IDN? answered
+export const RECONNECT_MS = 5000; // how long a reconnect waits for the device; it returns in ~SWITCH_MS
 
 export const TIMEBASES = [
   10e-9, 25e-9, 50e-9, 100e-9, 250e-9, 500e-9,

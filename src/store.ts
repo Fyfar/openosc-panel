@@ -20,7 +20,7 @@ export type DecEvent = { start: number; kind: string; hex: string; ascii: string
 export type DecTable = { revision: number; events: DecEvent[] };
 export type Decoder = { on: boolean; res: DecRes | null; table: DecTable | null };
 
-type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching';
+type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching' | 'reconnecting';
 
 export type Channel = { on: boolean; coup: 'DC' | 'AC'; probe: number; vdivMv: number; offsetDiv: number };
 type Sweep = 'AUTO' | 'NORM' | 'SING';
@@ -53,6 +53,7 @@ export type State = {
   console: boolean;
   consoleLog: string[];
   shot: boolean;
+  files: boolean; // the Files dialog: the live loop is stopped while it is open
   stats: string;
   theme: Theme; // set through theme.ts, which also applies and saves it
   // View-only flags: kept out of the dmm/scope slices so toggling them sends no SCPI.
@@ -129,6 +130,7 @@ export const useDev = create<State>((set) => ({
   console: false,
   consoleLog: [],
   shot: false,
+  files: false,
   update: false,
   stats: '',
   theme: 'dark',
