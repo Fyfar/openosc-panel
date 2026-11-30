@@ -619,9 +619,9 @@ export function scopeAuto(): Promise<string> {
   return withReadsPaused(async () => {
     const key = () => { const s = get().scope; return JSON.stringify([s.tb, s.ch[0].vdivMv, s.ch[1].vdivMv, s.trig.level]); };
     const before = key();
-    const ok = await ctl(['AUToscale', '*OPC?'], 60000);
+    const err = await ctl(['AUToscale', '*OPC?'], 60000);
     await readScope(true, true, true).catch(() => {});
-    if (!ok) return 'Auto setup failed';
+    if (err) return 'Auto setup failed';
     return key() === before ? 'Auto found no new settings — check the device screen' : 'Auto setup applied';
   });
 }

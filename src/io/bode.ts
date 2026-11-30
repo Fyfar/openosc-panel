@@ -148,7 +148,7 @@ async function measurePoint(f: number, tb: number, vdiv: number[], probe: number
     const next = rerange(pair, vdiv, probe);
     const fix = next.flatMap((v, i) => (v !== vdiv[i] ? [`CHAN${i + 1}:SCAL ${v}`] : []));
     if (!fix.length) return bodeTone(pair[0], pair[1], f);
-    if (!(await ctl(fix))) return null;
+    if (await ctl(fix)) return null;
     next.forEach((v, i) => (vdiv[i] = v));
   }
   return null;
@@ -158,7 +158,8 @@ async function measurePoint(f: number, tb: number, vdiv: number[], probe: number
 // the firmware halts the output on a DAC underrun (-240) and the pin then carries something else.
 async function sweepPoint(f: number, vdiv: number[], probe: number[], prevF?: number) {
   const tb = bodeTimebase(f);
-  if (!(await ctl(pointCmds(f, tb, prevF && bodeTimebase(prevF))))) throw new Error(get().error ?? 'the device refused the point');
+  const err = await ctl(pointCmds(f, tb, prevF && bodeTimebase(prevF)));
+  if (err) throw new Error(`refused at ${Math.round(f)} Hz: ${err}`);
   await sleep(Math.max(80, 5000 / f)); // settle: ≥ 5 periods
   const p = await measurePoint(f, tb, vdiv, probe);
   // ponytail: from the firmware source (output.cpp halt() clears what OUTP? reports); no underrun was seen
@@ -197,7 +198,7 @@ export async function bodeSweep() {
     const probe = [num(saved.p1) || 1, num(saved.p2) || 1];
     const vdiv = probe.map((p) => nearest(VDIV_MV.map((m) => (m * p) / 1000), p));
     forgetWav();
-    if (!(await ctl([`SOUR:FREQ ${freqs[0]}`, 'SOUR:FUNC SINusoid', 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`]))) return;
+    if (await ctl([`SOUR:FREQ ${freqs[0]}`, 'SOUR:FUNC SINusoid', 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`])) return;
     for (let k = 0; k < freqs.length && sweeping(); k++) {
       get().patch('bode', { at: freqs[k] });
       const p = await sweepPoint(freqs[k], vdiv, probe, freqs[k - 1]);

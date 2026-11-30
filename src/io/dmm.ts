@@ -48,14 +48,14 @@ export async function flushDmm(a: Dmm, b: Dmm) {
   if (!c.length) return;
   const conf = c[0].startsWith('CONF');
   confBusy = conf;
-  const ok = await ctl(c, conf ? 12000 : 3000).finally(() => { confBusy = false; }); // CONF waits for the meter chip, up to 8 s
+  const err = await ctl(c, conf ? 12000 : 3000).finally(() => { confBusy = false; }); // CONF waits for the meter chip, up to 8 s
   if (!conf) return;
   // Only an accepted CONF changes the function: a refused one leaves the old readings valid. Set after
   // the reply, so a RES? already in flight can't consume discardNext (Link answers batches in order).
-  if (ok) { discardNext = true; clearReading(); }
+  if (!err) { discardNext = true; clearReading(); }
   // Type K is refused (-221) while no cold junction is configured (DataAccess::selectDmmFunction). With a
-  // manual junction stored, -221 means something else (busy).
-  set({ junctionNeeded: b.func === 'TEMP' && !ok && b.cj === null });
+  // manual junction stored, -221 means something else (busy); a timeout is never about the junction.
+  set({ junctionNeeded: b.func === 'TEMP' && b.cj === null && !!err?.startsWith('-221') });
   await readDmmCfg(true).catch(() => {}); // the loop's FUNC? poll catches up
 }
 

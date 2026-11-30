@@ -296,7 +296,7 @@ export async function closeFiles() {
 }
 
 export async function setRemote(v: boolean) {
-  if (!(await ctl([`SYST:REM ${v ? 'ON' : 'OFF'}`]))) return;
+  if (await ctl([`SYST:REM ${v ? 'ON' : 'OFF'}`])) return;
   const r = await link.q('SYST:REM?').catch(() => null);
   if (r !== null) set({ remote: on(r) });
 }
