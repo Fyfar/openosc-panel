@@ -1,15 +1,16 @@
 import { clsx } from 'clsx';
 import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Play, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { decidesHigh, fmtStable, fmtTime, fmtVolt, genHalvesScope, HALVED_NOTE, interleaveBlockers, isBand, MEM_DEPTHS, PROBES, TIMEBASES, vdiv, VDIV_MV } from '../device';
+import { decidesHigh, fmtStable, fmtTime, fmtVolt, genHalvesScope, HALVED_NOTE, interleaveBlockers, isBand, MEM_DEPTHS, PROBES, TIMEBASES, vdiv, VDIV_MV, XY_TB_MAX } from '../device';
 import { measure, type Frame, type Meas } from '../dsp';
 import * as io from '../io';
-import { useDev, type Channel, type CursorMode, type State } from '../store';
+import { useDev, type Channel, type CursorMode, type State, type XyStyle } from '../store';
 import { colors } from '../theme';
 import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, strokeGrid, Toggle } from '../ui';
 import { DecodePanel } from './ScopeDecode';
 import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
 import { TriggerBody, trigText } from './ScopeTrigger';
+import { drawXy, useShown, useXyGuard, XyControls } from './ScopeXy';
 
 // Roll runs with Auto sweep from 200 ms/div (wiki: Oscilloscope → Roll mode), Edge trigger only
 // (firmware request.hpp rolling(): a qualified type takes finite records).
@@ -37,10 +38,7 @@ export function Scope() {
   const srate = useDev((st) => st.scopeStatus.srate);
   const halved = genHalvesScope(useDev((st) => st.model), useDev((st) => st.gen));
   const patch = useDev((st) => st.patch);
-  const cursors = useDev((st) => st.cursors);
-  const fft = useDev((st) => st.fft);
-  const decode = useDev((st) => st.decode);
-  const setView = useDev((st) => st.set);
+  const { xy, cursors: shownCursors, fft: showFft, decode: showDecode } = useShown();
   const [toast, setToast] = useState<string | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const cur = useRef<Cur>({ a: 0.3, b: 0.7, ya: 0.3, yb: 0.55, drag: null });
@@ -59,16 +57,15 @@ export function Scope() {
   const csv = async () => { setToast('Fetching full record…'); await io.exportScopeCsv(); setToast(null); };
 
   useDrawLoop(canvas, cur);
-
-  const tb = TIMEBASES[s.tb];
+  useXyGuard();
 
   const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (cursors === 'OFF') return;
+    if (shownCursors === 'OFF') return;
     const r = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
     const c = cur.current;
     if (e.type === 'pointerdown') {
-      c.drag = nearestLine(c, cursors, x, y, r.width, r.height);
+      c.drag = nearestLine(c, shownCursors, x, y, r.width, r.height);
       e.currentTarget.setPointerCapture(e.pointerId);
     }
     if (e.type === 'pointerup') c.drag = null;
@@ -88,43 +85,25 @@ export function Scope() {
           <Btn onClick={() => void io.scopeSingle()} active={s.sweep === 'SING'}><StepForward size={13} /> Single</Btn>
           <Btn onClick={() => void io.scopeForce()} disabled={stat !== 'WAIT'} title="TFORce"><Zap size={13} /> Force</Btn>
           <Btn onClick={() => void auto()}><Sparkles size={13} /> Auto</Btn>
-          <span className={clsx('rounded border px-2 py-0.5 font-mono text-xs font-semibold', {
-            TD: 'border-success/40 text-success', RUN: 'border-success/40 text-success', AUTO: 'border-amber/40 text-amber', WAIT: 'border-amber/40 text-amber', STOP: 'border-danger/40 text-danger',
-          }[stat] ?? 'border-border text-muted')}>{stat}</span>
+          <span className={clsx('rounded border px-2 py-0.5 font-mono text-xs font-semibold', statClass(stat))}>{stat}</span>
           {toast && <span className="text-xs text-muted">{toast}</span>}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_MODES} onChange={(c) => setView({ cursors: c })} /></span>
-            <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
-            <Btn active={decode} title="Show the meter's protocol decoder result" onClick={() => setView({ decode: !decode })}><Binary size={13} /> Decode</Btn>
-            <Btn title="Fetch the full record and save CSV" onClick={() => void csv()}><Download size={13} /> CSV</Btn>
-            <Btn title="Save plot as PNG" onClick={() => savePng(canvas.current!, fftCanvas.current)}><ImageDown size={13} /></Btn>
-          </div>
+          <PlotTools onCsv={() => void csv()} onPng={() => savePng(canvas.current!, showFft ? fftCanvas.current : null)} />
         </div>
 
         <div className="relative overflow-hidden rounded-lg border border-border bg-plot">
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-3 py-1.5 font-mono text-[11px] text-muted">
-            <span>
-              {fmtTime(tb)}/div · {fmtSps(srate)}{halved && <span className="text-amber" title={HALVED_NOTE}> (GEN: max /2)</span>} · {(s.mdepth / 1024).toFixed(0)}K pts
-              {!isRolling(s) && s.mdepth / srate > 1 && <CaptureAge />}
-            </span>
-            <span>T {trigText(s.trig)}</span>
-          </div>
+          <PlotHeader s={s} srate={srate} halved={halved} />
           <canvas
             ref={canvas}
             onPointerDown={onPointer}
             onPointerMove={onPointer}
             onPointerUp={onPointer}
-            className={clsx('block w-full', fft ? 'h-[clamp(240px,40vh,460px)]' : 'h-[clamp(320px,58vh,680px)]', CURSOR_CLASS[cursors])}
+            className={canvasClass(showFft, shownCursors, xy)}
           />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
-            {s.ch.map((c, i) => c.on && (
-              <span key={i} style={{ color: CH_COLOR[i] }}>CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}</span>
-            ))}
-          </div>
+          <ChannelLabels s={s} xy={xy} />
         </div>
 
-        {fft && <SpectrumPanel canvas={fftCanvas} />}
-        {decode && <DecodePanel />}
+        {showFft && <SpectrumPanel canvas={fftCanvas} />}
+        {showDecode && <DecodePanel />}
 
         <Measurements cur={cur} onDrag={onDrag} />
       </div>
@@ -136,6 +115,60 @@ export function Scope() {
 
 
 // A slow record's progress; re-renders with each status poll, which is what moves the seconds.
+const STAT_CLASS: Record<string, string> = {
+  TD: 'border-success/40 text-success', RUN: 'border-success/40 text-success', AUTO: 'border-amber/40 text-amber', WAIT: 'border-amber/40 text-amber', STOP: 'border-danger/40 text-danger',
+};
+const statClass = (stat: string) => STAT_CLASS[stat] ?? 'border-border text-muted';
+
+function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; halved: boolean }) {
+  const tb = TIMEBASES[s.tb];
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-3 py-1.5 font-mono text-[11px] text-muted">
+      <span>
+        {fmtTime(tb)}/div · {fmtSps(srate)}{halved && <span className="text-amber" title={HALVED_NOTE}> (GEN: max /2)</span>} · {(s.mdepth / 1024).toFixed(0)}K pts
+        {!isRolling(s) && s.mdepth / srate > 1 && <CaptureAge />}
+      </span>
+      <span>T {trigText(s.trig)}</span>
+    </div>
+  );
+}
+
+const canvasClass = (short: boolean, cursors: CursorMode, xy: boolean) => clsx(
+  'block', short ? 'h-[clamp(240px,40vh,460px)]' : 'h-[clamp(320px,58vh,680px)]', CURSOR_CLASS[cursors],
+  xy ? 'mx-auto aspect-[5/4] max-w-full' : 'w-full', // X-Y: square divisions, so a circle stays round
+);
+
+function ChannelLabels({ s, xy }: { s: State['scope']; xy: boolean }) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
+      {s.ch.map((c, i) => c.on && (
+        <span key={i} style={{ color: CH_COLOR[i] }}>{xy && (i ? 'Y ' : 'X ')}CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}</span>
+      ))}
+    </div>
+  );
+}
+
+// The view tools: Y-T/XY first; cursors, FFT and Decode only in Y-T.
+function PlotTools({ onCsv, onPng }: { onCsv: () => void; onPng: () => void }) {
+  const cursors = useDev((st) => st.cursors);
+  const fft = useDev((st) => st.fft);
+  const decode = useDev((st) => st.decode);
+  const xy = useDev((st) => st.xy);
+  const setView = useDev((st) => st.set);
+  return (
+    <div className="ml-auto flex flex-wrap items-center gap-2">
+      <XyControls />
+      {!xy && <>
+        <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_MODES} onChange={(c) => setView({ cursors: c })} /></span>
+        <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
+        <Btn active={decode} title="Show the meter's protocol decoder result" onClick={() => setView({ decode: !decode })}><Binary size={13} /> Decode</Btn>
+      </>}
+      <Btn title="Fetch the full record and save CSV" onClick={onCsv}><Download size={13} /> CSV</Btn>
+      <Btn title="Save plot as PNG" onClick={onPng}><ImageDown size={13} /></Btn>
+    </div>
+  );
+}
+
 function CaptureAge() {
   const capture = useDev((st) => st.scopeStatus.capture);
   const waiting = useDev((st) => st.scopeStatus.stat === 'WAIT');
@@ -196,6 +229,7 @@ function Sidebar({ s, set, setCh, say }: {
     onToggle: () => setOpen((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; }),
   });
   const srate = useDev((st) => st.scopeStatus.srate);
+  const xy = useDev((st) => st.xy);
   const tb = TIMEBASES[s.tb];
   return (
     <aside className="space-y-2">
@@ -226,7 +260,7 @@ function Sidebar({ s, set, setCh, say }: {
       })}
       <Fold title="Horizontal" summary={`${fmtTime(tb)}/div · ${fmtTime(s.hoff)}`} {...fold('hor')}>
         <div className="space-y-3">
-          <Stepper label="Time/div" value={s.tb} count={TIMEBASES.length} display={fmtTime(tb)} onChange={(tb) => set({ tb })} />
+          <Stepper label="Time/div" value={s.tb} count={xy ? XY_TB_MAX + 1 : TIMEBASES.length} display={fmtTime(tb)} onChange={(tb) => set({ tb })} />
           <Slider label="Offset" value={s.hoff / tb} min={-5} max={5} step={0.1} show={fmtTime(s.hoff)} onChange={(d) => set({ hoff: d * tb })} />
         </div>
       </Fold>
@@ -286,8 +320,7 @@ function readouts(f: Frame): Meas {
 // A cursor drag re-renders only this panel, not the whole Scope view.
 function Measurements({ cur, onDrag }: { cur: React.RefObject<Cur>; onDrag: React.RefObject<() => void> }) {
   const s = useDev((st) => st.scope);
-  const cursors = useDev((st) => st.cursors);
-  const fft = useDev((st) => st.fft);
+  const { cursors, fft } = useShown();
   const st = useDev((x) => x.scopeStatus);
   const [rows, setRows] = useState<{ ch: 0 | 1; m: Meas }[]>([]);
   const [, setDragTick] = useState(0);
@@ -363,38 +396,44 @@ function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const st = useDev.getState(), c = ref.current!, k = cur.current;
-      const now = [io.scopeData.frames, st.scope, st.cursors, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
+      const now = [io.scopeData.frames, st.scope, st.cursors, st.xy, st.xyStyle, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
       if (now.every((v, i) => v === last[i])) return;
       last = now;
-      draw(c, st.scope, io.scopeData.frames, k, st.cursors);
+      draw(c, st.scope, io.scopeData.frames, k, st.cursors, st.xy ? st.xyStyle : null);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [ref, cur]);
 }
 
-function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], cur: Cur, cursors: CursorMode) {
+// xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors).
+function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null) {
   const dpr = devicePixelRatio || 1;
   const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
   if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
   const g = c.getContext('2d')!;
   g.clearRect(0, 0, W, H);
   drawGrid(g, W, H, dpr);
+  if (xyStyle) {
+    if (!drawXy(g, W, H, s, frames, xyStyle, dpr)) waiting(g, W, H, dpr);
+    return;
+  }
 
   // io.fetchChannel returns the 10-div screen window (or the whole record when it's shorter).
   // ponytail: no zoom into the full record yet.
   const f0 = frames[0], { t0, span } = timeWindow(s, f0);
   for (const f of frames) drawTrace(g, W, H, f, s.ch[f.ch], t0, span, dpr);
   drawMarkers(g, W, H, s, dpr);
-
-  if (!frames.length) {
-    g.fillStyle = colors().muted;
-    g.font = `${13 * dpr}px "Geist Variable", sans-serif`;
-    g.textAlign = 'center';
-    g.fillText('Waiting for a frame…', W / 2, H / 2 - 12 * dpr);
-    g.textAlign = 'start';
-  }
+  if (!frames.length) waiting(g, W, H, dpr);
   if (cursors !== 'OFF') drawCursors(g, W, H, cur, cursors, dpr);
+}
+
+function waiting(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {
+  g.fillStyle = colors().muted;
+  g.font = `${13 * dpr}px "Geist Variable", sans-serif`;
+  g.textAlign = 'center';
+  g.fillText('Waiting for a frame…', W / 2, H / 2 - 12 * dpr);
+  g.textAlign = 'start';
 }
 
 // The time span across the plot: the frame's own window. Roll (Auto, ≥ 200 ms/div) fills from the
@@ -534,7 +573,7 @@ function savePng(trace: HTMLCanvasElement, spectrum: HTMLCanvasElement | null) {
 }
 
 function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) {
-  const { scope: s, scopeStatus } = useDev.getState();
+  const { scope: s, scopeStatus, xy } = useDev.getState();
   const lines: { text: string; color: string }[] = [], notes: string[] = [];
   const add = (parts: string[], sep: string, color: string) => { for (const text of wrap(g, parts, sep, width)) lines.push({ text, color }); };
   add([
@@ -544,7 +583,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
   s.ch.forEach((c, i) => {
     if (!c.on) return;
     const f = io.scopeData.frames.find((fr) => fr.ch === i), m = f && readouts(f);
-    const parts = [`CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`];
+    const parts = [`${xy ? (i ? 'Y ' : 'X ') : ''}CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`];
     if (m) {
       parts.push(`Freq ${m.src === 'SPEC' ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}`, `Vpp ${fmtStable(m.vpp, 'V', 4).text}`);
       if (m.clipped) notes.push(`CH${i + 1} clipped: Vpp reads low. Raise volts/div or move the trace.`);

@@ -156,11 +156,11 @@ async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string
 
 // --- FFT data: every sample of the screen window, a second read at most every 500 ms ---------
 type Fake = ReturnType<typeof fakeScope>;
-type Setup = { fft: boolean; decode?: boolean; fw?: string; samples?: number; cfg?: Record<string, string> };
-async function withScope({ fft, decode = false, fw = '0.21.9', samples, cfg }: Setup, body: (s: Fake) => Promise<void>) {
+type Setup = { fft: boolean; decode?: boolean; xy?: boolean; fw?: string; samples?: number; cfg?: Record<string, string> };
+async function withScope({ fft, decode = false, xy = false, fw = '0.21.9', samples, cfg }: Setup, body: (s: Fake) => Promise<void>) {
   const s = fakeScope(samples);
   Object.assign(s.cfg, cfg);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft, fftSrc: 0, decode });
+  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft, fftSrc: 0, decode, xy });
   await link.open(s.dev.port);
   runLoop('scope', scopeLoop);
   try {
@@ -181,6 +181,19 @@ await withScope({ fft: false }, async (s) => {
   assert.ok(!s.dev.written.some((c) => c.startsWith('DEC:')), 'Decode off: no DEC: command');
   check(2);
 });
+
+// --- X-Y: evenly spaced samples (STR) at XY_PTS, never PEAK pairs; FFT and decoder stay silent ----------
+await withScope({ fft: true, decode: true, xy: true }, async (s) => {
+  await until(() => s.dev.written.includes('WAV:FRAM?'), 'XY frame read');
+  await sleep(1600);
+  const sent = s.dev.written;
+  assert.ok(sent.includes('WAV:POIN:MODE STR') && sent.includes('WAV:POIN 8192'), 'XY asks for 8192 samples per channel (STR)');
+  assert.ok(!sent.includes('WAV:POIN:MODE PEAK') && !scopeData.frames[0].lo, 'XY never pairs min/max buckets');
+  assert.deepEqual([s.reads.length, scopeData.fft], [0, null], 'XY with FFT on: no full-window read');
+  assert.ok(!sent.some((c) => c.startsWith('DEC:')), 'XY with Decode on: no DEC: command');
+  check(4);
+});
+useDev.setState({ xy: false });
 
 scopeData.fft = { ch: 0, seq: 1, xinc: 1, xorig: 0, volts: new Float32Array(1) };
 await withScope({ fft: true }, async (s) => {
