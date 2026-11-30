@@ -56,10 +56,10 @@ async function flush<K extends Key>(k: K) {
 }
 
 // Nothing reads the meter once the link leaves 'connected' (profile switch, disconnect, lost cable):
-// a log stops there and keeps its data. The Files dialog exists only while connected: left set, it would
+// a log stops there and keeps its data. The Files lease exists only while connected: left set, it would
 // keep the next session's loop from starting (startLoop).
 useDev.subscribe((s, prev) => {
-  if (s.files && s.link !== 'connected') set({ files: false });
+  if (s.lease === 'files' && s.link !== 'connected') set({ lease: null });
   if (prev.link === 'connected' && s.link !== 'connected') stopDmmLog();
 });
 
@@ -260,7 +260,7 @@ async function switchProfile(want: Profile) {
 }
 
 export async function setMode(m: Mode) {
-  if (get().link === 'switching' || get().link === 'reconnecting' || get().bode.running) return;
+  if (get().link === 'switching' || get().link === 'reconnecting' || get().lease) return;
   set({ mode: m });
   const id = await stopLoop(); // the scope loop releases its held frame on exit
   await filesIdle(); // right after Files was closed, a listing may still page
@@ -276,8 +276,8 @@ export async function setMode(m: Mode) {
 // One loop at a time, chosen by mode + profile; the generator view runs one only for a DMM log or an
 // armed trigger (it keeps the meter profile if opened from it), the Bode view none.
 function startLoop() {
-  const { mode, profile, logging, armed, files } = get();
-  if (files) return; // the Files dialog owns the link until closeFiles()
+  const { mode, profile, logging, armed, lease } = get();
+  if (lease) return; // Files (until closeFiles) or a Bode sweep holds the link
   if ((mode === 'dmm' || (mode === 'gen' && (logging || armed))) && profile === 'XDM1041') runLoop('dmm', dmmLoop);
   else if (mode === 'scope' && profile === 'DS1052') runLoop('scope', scopeLoop);
   else set({ stats: `CDC · ${profile} profile · idle` });
@@ -286,18 +286,24 @@ function startLoop() {
 // ---------------------------------------------------------------- system
 // The Files dialog: no live updates while it is open (owner's choice), so file reads never meet a
 // frame stream holding the transfer stage (MMEM:DATA? -200).
+let filesOpen: Promise<unknown> = Promise.resolve();
 export async function openFiles() {
-  set({ files: true });
-  await stopLoop(); // the scope loop releases its held frame on exit
+  if (get().lease) return; // a Bode sweep owns the device until its restore
+  filesOpen = stopLoop(); // the scope loop releases its held frame on exit
+  set({ lease: 'files' }); // mounts the dialog, which waits for filesReady()
+  await filesOpen;
 }
+// The dialog lists only once the live loop has let go of the link.
+export const filesReady = () => filesOpen;
 
 // A listing pages on after Close: the loop waits for every file read before it uses the link again.
 // A mode click meanwhile (setMode also waits for them) starts the loop instead: then this one doesn't.
 export async function closeFiles() {
-  set({ files: false });
+  if (get().lease !== 'files') return;
+  set({ lease: null });
   const id = await stopLoop();
   await filesIdle();
-  if (current(id) && get().link === 'connected' && !get().files) startLoop();
+  if (current(id) && get().link === 'connected' && !get().lease) startLoop();
 }
 
 export async function setRemote(v: boolean) {

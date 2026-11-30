@@ -29,7 +29,7 @@ export function App() {
   const link = useDev((s) => s.link);
   const mode = useDev((s) => s.mode);
   const shot = useDev((s) => s.shot);
-  const files = useDev((s) => s.files);
+  const lease = useDev((s) => s.lease);
   const consoleOpen = useDev((s) => s.console);
 
   if (link === 'disconnected' || link === 'connecting') return <><ConnectScreen /><FwDialog /><ErrorToast /><UpdateToast /></>;
@@ -49,7 +49,7 @@ export function App() {
       </div>
       <StatusBar />
       {shot && <ScreenshotDialog />}
-      {files && <FilesDialog />}
+      {lease === 'files' && <FilesDialog />}
       <ErrorToast />
       <UpdateToast />
     </div>
@@ -57,8 +57,8 @@ export function App() {
 }
 
 function Header() {
-  const { mode, remote, set, link, profile, idn, model, console: con } = useDev(useShallow((s) => ({
-    mode: s.mode, remote: s.remote, set: s.set, link: s.link, profile: s.profile, idn: s.idn, model: s.model, console: s.console,
+  const { mode, remote, set, link, profile, idn, model, console: con, lease } = useDev(useShallow((s) => ({
+    mode: s.mode, remote: s.remote, set: s.set, link: s.link, profile: s.profile, idn: s.idn, model: s.model, console: s.console, lease: s.lease,
   })));
   const gen = useDev((s) => s.gen);
   const [menu, setMenu] = useState(false);
@@ -76,10 +76,11 @@ function Header() {
           <button
             key={t.id}
             onClick={() => void io.setMode(t.id)}
+            disabled={lease !== null}
             aria-current={mode === t.id}
             aria-label={t.label}
             className={clsx(
-              'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
+              'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
               mode === t.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg',
             )}
           >
@@ -119,7 +120,7 @@ function Header() {
             <div className="absolute right-0 top-full z-20 mt-1 w-60 rounded-md border border-border bg-panel p-1 text-sm shadow-xl" onMouseLeave={() => setMenu(false)}>
               <MenuItem icon={<Info size={14} />} label="Device info & diagnostics" onClick={item(() => void io.deviceInfo())} />
               {fwHas(idn?.fw, 'desktop')
-                ? <MenuItem icon={<FolderOpen size={14} />} label="Files (screenshots, logs…)" onClick={item(() => set({ files: true }))} />
+                ? <MenuItem icon={<FolderOpen size={14} />} label="Files (screenshots, logs…)" disabled={lease !== null} onClick={item(() => void io.openFiles())} />
                 : <MenuItem icon={<FolderOpen size={14} />} label={`Files: needs firmware ${FW.desktop}`} disabled />}
               <MenuItem icon={<LogOut size={14} />} label="Disconnect" danger onClick={item(() => void io.disconnect())} />
             </div>

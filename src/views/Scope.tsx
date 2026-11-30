@@ -122,7 +122,7 @@ function useScopeKeys(say: (m: string) => void) {
       const st = useDev.getState();
       const field = (e.target as Element).matches('input:not([type="range"]), textarea, select');
       const slider = (e.target as Element).matches('input[type="range"]'); // its own arrow keys
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || field || st.shot || st.files || st.link !== 'connected') return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || field || st.shot || st.lease || st.link !== 'connected') return;
       const s = st.scope, i = sel.current, arrow = e.key.startsWith('Arrow');
       if (arrow && slider) return;
       const step = (k: number, n: number, d: number) => Math.min(n - 1, Math.max(0, k + d));

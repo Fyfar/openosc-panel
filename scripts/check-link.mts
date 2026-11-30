@@ -215,17 +215,37 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   // Stop only asks: the sweep owns the device (panel and mode tabs locked) until it has restored it.
   const t0 = performance.now();
   let heldAfterStop: boolean | undefined;
-  setTimeout(() => { bodeStop(); heldAfterStop = useDev.getState().bode.running; }, 300);
+  const mode = useDev.getState().mode;
+  let during: { lease: string | null; mode: string } | undefined;
+  setTimeout(() => {
+    void openFiles();
+    void setMode(mode === 'scope' ? 'dmm' : 'scope');
+    during = { lease: useDev.getState().lease, mode: useDev.getState().mode };
+    bodeStop();
+    heldAfterStop = useDev.getState().bode.running;
+  }, 300);
   const r = await runBode((st) => (st.stuckAt = 2));
   assert.ok(performance.now() - t0 < 1500, `stop took ${Math.round(performance.now() - t0)} ms`);
   assert.equal(heldAfterStop, true, 'still running right after Stop');
+  assert.deepEqual(during, { lease: 'bode', mode }, 'a sweep refuses Files and a mode switch');
   assert.equal(useDev.getState().bode.running, false, 'released once the sweep ended');
+  assert.equal(useDev.getState().lease, null, 'and its lease');
   assert.equal(r.error, null, 'a stopped point is not reported as skipped');
   assert.ok(r.sent.includes('ACQ:MDEP 262144'), 'restore sent after stop');
   assert.equal(r.ats.at(-1), null, 'stop: no point being measured');
   const again = await runBode(() => {});
   assert.equal(again.points.length, 3, `a stop does not carry into the next sweep: ${again.points.length} points`);
-  check(7);
+  check(9);
+}
+{
+  // The reverse: with Files open a sweep never starts (the dialog covers Run; this is the io guard).
+  useDev.setState({ link: 'connected', lease: 'files', error: null });
+  await bodeSweep();
+  assert.equal(useDev.getState().bode.running, false, 'no sweep while Files holds the link');
+  assert.match(useDev.getState().error ?? '', /Files/);
+  assert.equal(useDev.getState().lease, 'files', 'the Files lease is left alone');
+  useDev.setState({ lease: null, link: 'disconnected' });
+  check(3);
 }
 
 // --- firmware below FW.min or unreadable: nothing after identification until the user answers -----
@@ -468,7 +488,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
     assert.ok(meterDev.written.length > opened, 'polling resumes on close');
     await openFiles();
     await disconnect();
-    assert.equal(useDev.getState().files, false, 'leaving the session closes the dialog, so the next loop can start');
+    assert.equal(useDev.getState().lease, null, 'leaving the session closes the dialog, so the next loop can start');
     check(4);
   }
 
@@ -515,8 +535,8 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   const t0 = performance.now();
   await session('gen', undefined, 0, [device('DS1052', 'OTHER001').port]);
   await waitFor(() => useDev.getState().link === 'reconnecting', 'reconnecting');
-  useDev.setState({ files: true });
-  assert.equal(useDev.getState().files, false, 'Files is only for a connected device');
+  useDev.setState({ lease: 'files' });
+  assert.equal(useDev.getState().lease, null, 'Files is only for a connected device');
   await waitFor(() => useDev.getState().link === 'disconnected', 'gives up', 7000);
   const waited = performance.now() - t0;
   assert.ok(waited > 4500 && waited < 6500, `gave up after ${Math.round(waited)} ms`);

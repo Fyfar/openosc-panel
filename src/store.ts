@@ -64,7 +64,9 @@ export type State = {
   console: boolean;
   consoleLog: string[];
   shot: boolean;
-  files: boolean; // the Files dialog: the live loop is stopped while it is open
+  // Who holds the link across UI events: the Files dialog or a Bode sweep (up to the end of its restore).
+  // While set, no live loop runs and a mode switch or the other holder is refused.
+  lease: null | 'files' | 'bode';
   stats: string;
   theme: Theme; // set through theme.ts, which also applies and saves it
   themeChoice: ThemeChoice; // what the picker shows; `theme` is what it resolves to
@@ -148,7 +150,7 @@ export const useDev = create<State>((set) => ({
   console: false,
   consoleLog: [],
   shot: false,
-  files: false,
+  lease: null,
   update: false,
   stats: '',
   theme: 'dark',

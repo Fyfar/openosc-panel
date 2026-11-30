@@ -3,7 +3,7 @@ import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, fwHas, genMaxHz
 import { bodeTone, extent, type Frame } from '../dsp';
 import { sleep } from '../link';
 import type { State } from '../store';
-import { ctl, errText, fail, get, link, nearest, num, on } from './core';
+import { ctl, errText, fail, get, link, nearest, num, on, set } from './core';
 import { readGen, SHAPE_CMD } from './gen';
 import { byKey, fetchChannel, forgetWav, QUAL_Q, SETTINGS_Q, STATUS_Q, wavRun } from './scope';
 
@@ -175,13 +175,22 @@ async function readSaved(qual: boolean): Promise<Saved> {
   return { ...byKey(SAVE_Q, vals), mode: qual ? vals[save.length] : '' };
 }
 
+// Why a sweep can't start now, or null.
+function startError(max: number): string | null {
+  const { profile, lease, bode: b } = get();
+  if (profile !== 'DS1052') return 'Bode needs the scope profile.';
+  if (lease) return 'Bode: close the Files dialog first.';
+  const bad = bodeRangeError(b.start, Math.min(b.stop, max));
+  return bad && `Bode: ${bad}`;
+}
+
 export async function bodeSweep() {
-  if (get().profile !== 'DS1052') return fail('Bode needs the scope profile.');
   const { model, gen: g0, bode: b } = get();
   const max = bodeMaxHz(model, g0.amp, get().idn?.fw);
-  const bad = bodeRangeError(b.start, Math.min(b.stop, max));
-  if (bad) return fail(`Bode: ${bad}`);
+  const refused = startError(max);
+  if (refused) return fail(refused);
   const freqs = bodeSweepPlan(b, max);
+  set({ lease: 'bode' });
   get().patch('bode', { running: true, progress: 0, at: null, points: [] });
   let restore: string[] = [];
   let skipped = 0;
@@ -211,9 +220,10 @@ export async function bodeSweep() {
     await ctl([...genRestore(g0, model), ...restore]);
     await readGen(true);
     get().patch('bode', { running: false, stopping: false });
+    set({ lease: null });
   }
   if (skipped) fail(`Bode: ${skipped} point(s) skipped: no clean CH1/CH2 frame pair, or the range never settled.`);
 }
 
-// Only asks: `running` keeps the Bode panel and the mode tabs locked until the device is restored.
+// Only asks: `running` keeps the Bode panel locked, and the lease the mode tabs and Files, until the device is restored.
 export const bodeStop = () => get().patch('bode', { stopping: true });
