@@ -254,7 +254,7 @@ function Trend({ sc }: { sc: Scale }) {
   const dstats = useDev((s) => s.dstats);
   const center = useDev((s) => s.reading?.v ?? 0);
   const [kind, setKind] = useState<'line' | 'hist'>('line');
-  const [win, setWin] = useState(60);
+  const win = useDev((s) => s.trendWin);
   const [manual, setManual] = useManualY();
   const legend = useRef<HTMLDivElement>(null);
   const theme = useDev((s) => s.theme);
@@ -290,7 +290,7 @@ function Trend({ sc }: { sc: Scale }) {
           {/* One trace: clicking the legend must not hide it. */}
           <div ref={legend} className="head-legend dmm-legend pointer-events-none font-mono text-xs" />
           <Seg size="xs" value={kind} options={KINDS} onChange={setKind} />
-          {kind === 'line' && <Seg size="xs" value={win} options={WINDOWS} onChange={setWin} />}
+          {kind === 'line' && <Seg size="xs" value={win} options={WINDOWS} onChange={(trendWin) => useDev.getState().set({ trendWin })} />}
         </div>
       }
     >
@@ -381,8 +381,8 @@ function useManualY() {
     const { func, fahrenheit } = s.recorded ?? { func: s.dmm.func, fahrenheit: s.fahrenheit };
     return `${func} ${dmmBase(func, fahrenheit)}`;
   });
-  const [y, setY] = useState<{ key: string; lo: number; hi: number } | null>(null);
-  return [y?.key === key ? y : null, (r: { lo: number; hi: number } | null) => setY(r && { key, ...r })] as const;
+  const y = useDev((s) => s.trendY);
+  return [y?.key === key ? y : null, (r: { lo: number; hi: number } | null) => useDev.getState().set({ trendY: r && { key, ...r } })] as const;
 }
 
 const yAuto = (mn: number, mx: number, lsd: number) => uPlot.rangeNum(...yFloor(mn, mx, lsd), 0.1, true) as [number, number];

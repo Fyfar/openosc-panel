@@ -8,7 +8,8 @@ import { parseDecCsv, parseDecRes, parseFrame, parseMeas, screenWindow, trigDiff
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
 import { genDiff } from '../src/io/gen.ts';
-import { initialTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
+import { initialTheme, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
+import { parsePrefs } from '../src/prefs.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
 import { tcCelsius, tcEmf } from '../src/thermocouple.ts';
 
@@ -787,14 +788,55 @@ for (const [s, want, what] of [
   checks++;
 }
 
+// --- prefs: what a reload restores. A value this build doesn't offer (an old build's, a hand edit)
+// is dropped, never handed to a view that would draw or sweep with it ---
+{
+  const good = {
+    cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], trendWin: 600,
+    trendY: { key: 'VDC V', lo: -1, hi: 2.5 }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
+  };
+  assert.deepEqual(parsePrefs(JSON.stringify(good)), { ...good, scopeFolds: ['ch1', 'acq'] }, 'prefs round trip');
+  checks++;
+  for (const raw of [null, '', 'not json', '42', 'null', '[]']) {
+    assert.deepEqual(parsePrefs(raw), {}, `parsePrefs(${raw})`);
+    checks++;
+  }
+  const bad = {
+    cursors: 'X', fftWin: 'KAISER', fftScale: 'dB', fftSpan: 'HALF', scopeFolds: ['math'], trendWin: 30,
+    trendY: { key: 'VDC V', lo: 2, hi: 1 },
+  };
+  assert.deepEqual(parsePrefs(JSON.stringify(bad)), { scopeFolds: [] }, 'values this build does not offer are dropped');
+  checks++;
+  assert.deepEqual(parsePrefs('{"trendY":null}'), { trendY: null }, 'a cleared manual Y stays cleared');
+  checks++;
+  for (const bode of [
+    { ...good.bode, start: 0.5 }, // below 1 Hz
+    { ...good.bode, stop: 25 }, // Start ≥ Stop
+    { ...good.bode, custom: false }, // 25 Hz is no preset Start
+    { ...good.bode, ppd: 7 },
+    { ...good.bode, count: 1000 },
+    { ...good.bode, stop: '40000' },
+  ]) {
+    assert.equal(parsePrefs(JSON.stringify({ bode })).bode, undefined, `bode ${JSON.stringify(bode)}`);
+    checks++;
+  }
+}
+
 // --- themes: a saved choice is trusted only if it names a theme. A token a theme forgets silently
 // shows the default dark colour there, and a literal colour in a component ignores every theme ---
 {
   for (const [saved, id] of [
     ['dark', 'dark'], ['carbon', 'carbon'], ['datasheet', 'datasheet'], ['frontpanel', 'frontpanel'],
-    [null, 'dark'], ['', 'dark'], ['solarized', 'dark'], ['constructor', 'dark'],
+    ['system', 'system'], [null, 'system'], ['', 'system'], ['solarized', 'system'], ['constructor', 'system'],
   ] as const) {
     assert.equal(initialTheme(saved), id, `initialTheme(${saved})`);
+    checks++;
+  }
+  // System follows the OS; an explicit pick ignores it.
+  for (const [choice, osDark, id] of [
+    ['system', true, 'dark'], ['system', false, 'datasheet'], ['carbon', false, 'carbon'], ['datasheet', true, 'datasheet'],
+  ] as const) {
+    assert.equal(resolveTheme(choice, osDark), id, `resolveTheme(${choice}, ${osDark})`);
     checks++;
   }
   const src = new URL('../src/', import.meta.url);

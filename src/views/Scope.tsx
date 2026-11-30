@@ -1,10 +1,10 @@
 import { clsx } from 'clsx';
-import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Play, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
+import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Keyboard, Play, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { decidesHigh, fmtStable, fmtTime, fmtVolt, genHalvesScope, HALVED_NOTE, interleaveBlockers, isBand, MEM_DEPTHS, PROBES, TIMEBASES, vdiv, VDIV_MV, XY_TB_MAX } from '../device';
 import { measure, type Frame, type Meas } from '../dsp';
 import * as io from '../io';
-import { useDev, type Channel, type CursorMode, type State, type XyStyle } from '../store';
+import { useDev, type Channel, type CursorMode, type ScopeFold, type State, type XyStyle } from '../store';
 import { colors } from '../theme';
 import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, strokeGrid, Toggle } from '../ui';
 import { DecodePanel } from './ScopeDecode';
@@ -21,7 +21,7 @@ type CurLine = 'a' | 'b' | 'ya' | 'yb';
 type Cur = Record<CurLine, number> & { drag: CurLine | null };
 const hasT = (m: CursorMode) => m === 'T' || m === 'TV';
 const hasV = (m: CursorMode) => m === 'V' || m === 'TV';
-const CURSOR_MODES: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: 'Off' }, { id: 'T', label: 'Time' }, { id: 'V', label: 'Level' }, { id: 'TV', label: 'Both' }];
+const CURSOR_OPTS: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: 'Off' }, { id: 'T', label: 'Time' }, { id: 'V', label: 'Level' }, { id: 'TV', label: 'Both' }];
 const CURSOR_CLASS: Record<CursorMode, string | false> = { OFF: false, T: 'cursor-ew-resize', V: 'cursor-ns-resize', TV: 'cursor-crosshair' };
 
 function nearestLine(c: Cur, mode: CursorMode, x: number, y: number, w: number, h: number): CurLine {
@@ -58,6 +58,7 @@ export function Scope() {
 
   useDrawLoop(canvas, cur);
   useXyGuard();
+  useScopeKeys(say);
 
   const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (shownCursors === 'OFF') return;
@@ -79,10 +80,10 @@ export function Scope() {
     <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
       <div className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Btn tone={stopped ? 'danger' : 'success'} active className="w-24" onClick={() => void (stopped ? io.scopeRun() : io.scopeStop())}>
+          <Btn tone={stopped ? 'danger' : 'success'} active className="w-24" title="Run / Stop (Space)" onClick={() => void (stopped ? io.scopeRun() : io.scopeStop())}>
             {stopped ? <><Square size={12} /> Stopped</> : <><Play size={12} /> Running</>}
           </Btn>
-          <Btn onClick={() => void io.scopeSingle()} active={s.sweep === 'SING'}><StepForward size={13} /> Single</Btn>
+          <Btn onClick={() => void io.scopeSingle()} active={s.sweep === 'SING'} title="Single (S)"><StepForward size={13} /> Single</Btn>
           <Btn onClick={() => void io.scopeForce()} disabled={stat !== 'WAIT'} title="TFORce"><Zap size={13} /> Force</Btn>
           <Btn onClick={() => void auto()}><Sparkles size={13} /> Auto</Btn>
           <span className={clsx('rounded border px-2 py-0.5 font-mono text-xs font-semibold', statClass(stat))}>{stat}</span>
@@ -113,6 +114,49 @@ export function Scope() {
   );
 }
 
+
+const KEYS_HELP = 'Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1/2 pick the channel for ↑/↓';
+
+// Hands on the probes: the keys step the same lists as the sidebar steppers (← → and ↓ ↑ as its ‹ ›).
+// Same guards as the generator's type-to-focus: no modifier key, not typing in a field, no dialog open.
+function useScopeKeys(say: (m: string) => void) {
+  const sel = useRef<0 | 1>(0);
+  const toast = useRef(say);
+  toast.current = say;
+  useEffect(() => {
+    const say = (m: string) => toast.current(m);
+    const onKey = (e: KeyboardEvent) => {
+      const st = useDev.getState();
+      const field = (e.target as Element).matches('input:not([type="range"]), textarea, select');
+      const slider = (e.target as Element).matches('input[type="range"]'); // its own arrow keys
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || field || st.shot || st.files || st.link !== 'connected') return;
+      const s = st.scope, i = sel.current, arrow = e.key.startsWith('Arrow');
+      if (arrow && slider) return;
+      const step = (k: number, n: number, d: number) => Math.min(n - 1, Math.max(0, k + d));
+      const vdiv = (d: number) => {
+        if (!s.ch[i].on) return say(`CH${i + 1} is off`);
+        const ch = [...s.ch] as [Channel, Channel];
+        ch[i] = { ...ch[i], vdivMv: VDIV_MV[step(VDIV_MV.indexOf(ch[i].vdivMv), VDIV_MV.length, d)] };
+        st.patch('scope', { ch });
+      };
+      const tb = (d: number) => st.patch('scope', { tb: step(s.tb, st.xy ? XY_TB_MAX + 1 : TIMEBASES.length, d) });
+      const once = (f: () => void) => { if (!e.repeat) f(); };
+      const act: Record<string, () => void> = {
+        ' ': () => once(() => void (st.scopeStatus.stat === 'STOP' ? io.scopeRun() : io.scopeStop())),
+        s: () => once(() => void io.scopeSingle()),
+        ArrowLeft: () => tb(-1), ArrowRight: () => tb(1), ArrowDown: () => vdiv(-1), ArrowUp: () => vdiv(1),
+        1: () => { sel.current = 0; say('CH1: ↑/↓ step its Volts/div'); },
+        2: () => { sel.current = 1; say('CH2: ↑/↓ step its Volts/div'); },
+      };
+      const run = act[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+      if (!run) return;
+      e.preventDefault(); // no page scroll, and Space doesn't also click the focused button
+      run();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+}
 
 // A slow record's progress; re-renders with each status poll, which is what moves the seconds.
 const STAT_CLASS: Record<string, string> = {
@@ -159,10 +203,11 @@ function PlotTools({ onCsv, onPng }: { onCsv: () => void; onPng: () => void }) {
     <div className="ml-auto flex flex-wrap items-center gap-2">
       <XyControls />
       {!xy && <>
-        <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_MODES} onChange={(c) => setView({ cursors: c })} /></span>
+        <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
         <Btn active={decode} title="Show the meter's protocol decoder result" onClick={() => setView({ decode: !decode })}><Binary size={13} /> Decode</Btn>
       </>}
+      <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted"><Keyboard size={15} /></span>
       <Btn title="Fetch the full record and save CSV" onClick={onCsv}><Download size={13} /> CSV</Btn>
       <Btn title="Save plot as PNG" onClick={onPng}><ImageDown size={13} /></Btn>
     </div>
@@ -217,16 +262,15 @@ function Fold({ title, summary, open, onToggle, color, lead, tail, children }: {
   );
 }
 
-type FoldId = 'ch0' | 'ch1' | 'hor' | 'trig' | 'acq';
 const SWEEP_LABEL = { AUTO: 'Auto', NORM: 'Normal', SING: 'Single' };
 
 function Sidebar({ s, set, setCh, say }: {
   s: State['scope']; set: (p: Partial<State['scope']>) => void; setCh: (i: 0 | 1, p: Partial<Channel>) => void; say: (m: string) => void;
 }) {
-  const [open, setOpen] = useState<Set<FoldId>>(() => new Set(['ch0', 'hor', 'trig']));
-  const fold = (id: FoldId) => ({
-    open: open.has(id),
-    onToggle: () => setOpen((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; }),
+  const open = useDev((st) => st.scopeFolds);
+  const fold = (id: ScopeFold) => ({
+    open: open.includes(id),
+    onToggle: () => useDev.getState().set({ scopeFolds: open.includes(id) ? open.filter((f) => f !== id) : [...open, id] }),
   });
   const srate = useDev((st) => st.scopeStatus.srate);
   const xy = useDev((st) => st.xy);

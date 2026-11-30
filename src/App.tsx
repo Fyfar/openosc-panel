@@ -131,17 +131,18 @@ function Header() {
 
 // A native popover: closes on Escape or a click outside. It stays open on a pick, to compare themes.
 function ThemePicker() {
-  const theme = useDev((s) => s.theme);
+  const choice = useDev((s) => s.themeChoice);
+  const items = [{ id: 'system', label: 'System', kind: 'auto' } as const, ...THEMES];
   return (
     <>
       <Btn popoverTarget="theme-menu" title="Theme" className="[anchor-name:--theme]"><Palette size={14} /></Btn>
       <div id="theme-menu" popover="auto" className="inset-auto mt-1 mr-0 w-56 rounded-md border border-border bg-panel p-1 text-sm font-normal text-fg shadow-xl [position-anchor:--theme] [position-area:bottom_span-left]">
-        {THEMES.map((t) => (
-          <button key={t.id} onClick={() => setTheme(t.id)} aria-pressed={t.id === theme} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface">
+        {items.map((t) => (
+          <button key={t.id} onClick={() => setTheme(t.id)} aria-pressed={t.id === choice} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface">
             <span data-swatch={t.id} className="h-4 w-4 shrink-0 rounded-full border border-muted" />
             <span className="flex-1">{t.label}</span>
             <span className="text-[11px] text-muted">{t.kind}</span>
-            <Check size={14} className={t.id === theme ? 'text-accent' : 'invisible'} />
+            <Check size={14} className={t.id === choice ? 'text-accent' : 'invisible'} />
           </button>
         ))}
       </div>

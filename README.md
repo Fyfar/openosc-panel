@@ -69,6 +69,8 @@ Then click **Connect device** and choose the meter's serial port.
 - **XY mode:** plot CH2 against CH1 for Lissajous figures, component curves or vector art. Anything with
   two analog outputs can draw on it, like a clock face from an ESP32 driving its two DACs into CH1 and CH2.
   Dots or lines; needs both channels on and OpenOSC 0.21.9 or newer.
+- **Keyboard shortcuts**, so your hands can stay on the probes: Space Run/Stop, S Single, ←/→ time/div,
+  ↑/↓ volts/div, 1/2 pick the channel the arrows change. The keyboard icon on the scope lists them.
 
 ### Bode plot
 
@@ -105,7 +107,8 @@ Then click **Connect device** and choose the meter's serial port.
   Recovery, and refuses those commands in any spelling, from the console or from a script or AI
   agent driving the panel, so nobody can brick a device by accident.
 - **Four colour themes** for the whole app, charts included: Dark and Carbon, Datasheet and
-  Front Panel. Pick one with the palette button; it is remembered.
+  Front Panel. By default the panel follows your system's dark/light setting (Dark or Datasheet)
+  and switches when the system does; pick a theme with the palette button to override it.
 - Install it as an app from the browser's address bar: no installer, and it works offline once
   you've opened it online.
 
@@ -143,8 +146,10 @@ The stock firmware has no remote control, so the panel can't connect to it. Two 
   device. The generator keeps running across the switch.
 - The multimeter recording is kept until you press **Clear data**. At 1.8 million readings
   logging stops: export the CSV, then clear to start a new one.
-- Apart from your colour theme and the multimeter recording, nothing is saved between visits:
-  panel settings, scope captures and Bode results start fresh.
+- The panel remembers its own view settings between visits: colour theme, scope cursors and open
+  sidebar sections, FFT window/scale/span, the Bode range and points, and the multimeter chart's time
+  window and manual Y range. The device's settings stay on the device. The multimeter recording is
+  saved too; scope captures and Bode results start fresh.
 - Each online launch loads the latest version. If a new one comes out while the panel is open,
   it asks first (**Update** / **Later**) and never reloads on its own, so an unsaved log is safe.
 - One device, one tab: the serial port is exclusive.
