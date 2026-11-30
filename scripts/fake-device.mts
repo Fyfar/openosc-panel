@@ -42,10 +42,56 @@ export function fakePort(answer: (cmd: string) => Answer) {
     }),
     open: async () => {},
     close: async () => {},
-    getInfo: () => ({}),
+    getInfo: () => ({ usbVendorId: 0x0483, usbProductId: 0x572a }), // OpenOSC's, so io's `matches` takes it
   };
   // drop: the cable is pulled (the reader errors, as Web Serial's does).
   return { port: port as unknown as SerialPort, written, seen, drop: () => out.error(new Error('device lost')) };
+}
+
+// navigator.serial over ports the check can change: a re-enumeration drops the old port (`drop()`)
+// and pushes a new one onto the returned list, as Web Serial hands out a new SerialPort.
+export function fakeSerial(...ports: SerialPort[]) {
+  const list = [...ports];
+  Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => [...list], requestPort: async () => list[0] } });
+  return list;
+}
+
+// MMEM:CAT? / MMEM:DATA? / SYST:ERR? over `folders` (folder → files) as scpi/system.cpp answers them:
+// `page` entries a listing at most; a name over 60 characters is one too long for a reply, so the page
+// stops before it, and a page that would start with it holds none and queues -223. A file named in
+// `busy` (or a missing one) answers NAN and queues its error.
+type DeviceFiles = Record<string, { name: string; data: Uint8Array }[]>;
+export function fileDevice(folders: DeviceFiles, page = 3, busy = new Set<string>()) {
+  const errors: string[] = [];
+  const failed = (error: string) => { errors.push(error); return 'NAN'; };
+  const block = (b: Uint8Array) => {
+    const n = String(b.length);
+    return Uint8Array.from([...enc.encode(`#${n.length}${n}`), ...b, 10]);
+  };
+  const listing = (folder: string, start: number) => {
+    const files = folders[folder];
+    if (!files) return failed('-257,"File name error"');
+    const shown: typeof files = [];
+    for (const f of files.slice(start, start + page)) {
+      if (f.name.length > 60) break;
+      shown.push(f);
+    }
+    if (!shown.length && start < files.length) errors.push('-223,"Too much data"');
+    return [files.length, shown.length, ...shown.map((f) => `"${f.name}",${f.data.length}`)].join(',');
+  };
+  const reading = (folder: string, name: string) => {
+    if (busy.has(name)) return failed('-221,"Settings conflict"');
+    const f = folders[folder]?.find((x) => x.name === name);
+    return f ? block(f.data) : failed('-256,"File name not found"');
+  };
+  return fakePort((c) => {
+    if (c === 'SYST:ERR?') return errors.shift() ?? '0,"No error"';
+    const list = /^MMEM:CAT\? "([A-Z]+)",(\d+)$/.exec(c);
+    if (list) return listing(list[1], +list[2]);
+    const read = /^MMEM:DATA\? "([A-Z]+)\/(.+)"$/.exec(c);
+    if (read) return reading(read[1], read[2]);
+    return c.includes('?') ? '0' : null;
+  });
 }
 
 // Each check file counts its own asserts and prints them at the end.

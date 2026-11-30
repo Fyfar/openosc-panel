@@ -11,6 +11,38 @@ const IN_FLIGHT = 4; // the firmware parser's queue (scpi/parser.cpp)
 export const VID = 0x0483;
 const PID = 0x572a;
 
+// The panel never touches firmware (owner rule): nothing reaches MMEMory:UPLoad (image upload) or
+// SYSTem:RECovery (restart into Recovery, install). Headers resolve as the firmware parser builds them
+// (scpi/parser.cpp decode): after `;`, a header without a leading ':' continues the previous one's path.
+const BLOCKED = [['MMEMory', 'UPLoad'], ['SYSTem', 'RECovery']];
+
+// One SCPI word (scpi/header.cpp): any length from the short form (the capitals) to the long one, any case.
+function isWord(actual: string, pattern: string) {
+  const short = pattern.replace(/[a-z]+$/, '').length;
+  return actual.length >= short && actual.length <= pattern.length && pattern.toUpperCase().startsWith(actual.toUpperCase());
+}
+
+// ponytail: an unterminated quote splits as if closed, so it can only over-block, never let one through.
+const commandsOf = (line: string) => line.match(/(?:"[^"]*"|'[^']*'|[^;"'])+/g) ?? [];
+
+// The parser drops every \r outside quotes (scpi/parser.cpp feed): `SYST:\rREC` runs SYST:REC.
+export function blockedHeader(line: string): boolean {
+  for (const text of line.replace(/\r/g, '').split('\n')) {
+    let path = '';
+    for (const part of commandsOf(text)) {
+      const command = part.trim();
+      const root = command.startsWith(':');
+      const own = command.slice(root ? 1 : 0).split(/[ \t]/, 1)[0].replace(/\?$/, '');
+      if (own.startsWith('*')) continue; // common commands neither use nor set the path
+      const header = (root ? '' : path) + own;
+      path = header.slice(0, header.lastIndexOf(':') + 1);
+      const [a = '', b = ''] = header.split(':');
+      if (BLOCKED.some(([p, q]) => isWord(a, p) && isWord(b, q))) return true;
+    }
+  }
+  return false;
+}
+
 type Reply = { text?: string; bin?: Uint8Array };
 export type Run = (lines: string[], timeout?: number) => Promise<Reply[]>;
 
@@ -127,6 +159,7 @@ export class Link {
   // IN_FLIGHT lines go out past the last answered query: they all fit its 4-command parser queue, so no
   // line is ever left half-received behind a blocking command (3 s of that resets the parser: -102).
   private async batch(lines: string[], timeout = 3000): Promise<Reply[]> {
+    if (lines.some(blockedHeader)) throw new Error('blocked: firmware commands are disabled in this panel');
     const out: Reply[] = [], queries: number[] = [];
     let answered = -1, chunk: string[] = [];
     const answer = async () => {
