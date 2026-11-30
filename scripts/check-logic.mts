@@ -2,7 +2,7 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { bodeEta, bodePlan, bodeRangeError, bodeSlow, decidesHigh, dmmScale, fmtCharge, fmtStable, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, parseHz, parseSI, scaleFor, startsFreqEntry, VDIV_MV, type TrigType } from '../src/device.ts';
+import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmScale, fmtCharge, fmtStable, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, parseHz, parseSI, scaleFor, startsFreqEntry, VDIV_MV, type TrigType } from '../src/device.ts';
 import { addStat, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, type FftWindow, type Frame } from '../src/dsp.ts';
 import { parseDecCsv, parseDecRes, parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
@@ -154,15 +154,28 @@ checks++;
   near(p[10], 100, 1e-9, 'plan one decade in');
 }
 
-// --- bodeRangeError: from 1 Hz, Start under Stop, at least an octave apart ------------------
+// --- bodeRangeError: from 1 Hz, Start under Stop, Stop at least 1 % above ------------------
 {
   assert.equal(bodeRangeError(25, 150_000), null, 'a typical custom range');
-  assert.equal(bodeRangeError(1, 2), null, 'exactly an octave from the floor');
+  assert.equal(bodeRangeError(39_000, 42_000), null, 'a narrow span around a resonance');
+  assert.equal(bodeRangeError(1, 1.01), null, 'exactly 1 % from the floor');
   assert.match(bodeRangeError(0.5, 1000)!, /below 1/, 'under 1 Hz');
   assert.match(bodeRangeError(5000, 1000)!, /must be below Stop/, 'Start above Stop');
   assert.match(bodeRangeError(1000, 1000)!, /must be below Stop/, 'Start equal to Stop');
-  assert.match(bodeRangeError(1000, 1999)!, /2 × Start: 2\.0000 kHz/, 'under an octave');
-  checks += 6;
+  assert.match(bodeRangeError(40_000, 40_300)!, /1 % above Start: 40\.400 kHz/, 'under 1 %');
+  checks += 7;
+}
+
+// --- bodeSweepPlan: Custom spreads a total, Presets keep points a decade, Stop capped -------
+{
+  const b = { start: 38_000, stop: 76_000, custom: false, ppd: 50, count: 100 };
+  assert.equal(bodeSweepPlan(b, 223_214).length, 16, '38–76 kHz at 50 a decade: the 16 points reported');
+  const c = bodeSweepPlan({ ...b, custom: true }, 223_214);
+  assert.equal(c.length, 100, 'Custom: the total asked for');
+  near(c[0], 38_000, 1e-9, 'custom start');
+  near(c.at(-1)!, 76_000, 1e-6, 'custom stop');
+  near(bodeSweepPlan({ ...b, custom: true }, 50_000).at(-1)!, 50_000, 1e-6, 'Stop capped at the ceiling');
+  checks += 5;
 }
 
 const frame = (ch: 0 | 1, n: number, xinc: number, fn: (t: number) => number): Frame =>

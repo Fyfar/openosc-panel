@@ -1,5 +1,5 @@
 // Bode: host-side sweep. Generator sine → DUT; CH1 = DUT input, CH2 = DUT output.
-import { bodeMaxHz, bodePlan, bodeRangeError, bodeTimebase, fwHas, genMaxHz, MEM_DEPTHS, TRIG_TYPES, VDIV_MV, type Model } from '../device';
+import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, fwHas, genMaxHz, MEM_DEPTHS, TRIG_TYPES, VDIV_MV, type Model } from '../device';
 import { bodeTone, extent, type Frame } from '../dsp';
 import { sleep } from '../link';
 import type { State } from '../store';
@@ -180,10 +180,10 @@ async function readSaved(qual: boolean): Promise<Saved> {
 export async function bodeSweep() {
   if (get().profile !== 'DS1052') return fail('Bode needs the scope profile.');
   const { model, gen: g0, bode: b } = get();
-  const stop = Math.min(b.stop, bodeMaxHz(model, g0.amp, get().idn?.fw));
-  const bad = bodeRangeError(b.start, stop);
+  const max = bodeMaxHz(model, g0.amp, get().idn?.fw);
+  const bad = bodeRangeError(b.start, Math.min(b.stop, max));
   if (bad) return fail(`Bode: ${bad}`);
-  const freqs = bodePlan(b.start, stop, b.ppd);
+  const freqs = bodeSweepPlan(b, max);
   get().patch('bode', { running: true, progress: 0, at: null, points: [] });
   let restore: string[] = [];
   let skipped = 0;

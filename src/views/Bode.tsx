@@ -2,7 +2,7 @@ import { Download, Loader2, Play, Square } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react';
 import uPlot from 'uplot';
-import { bodeEta, bodeMaxHz, bodePlan, bodeRangeError, bodeSlow, fmtHz, parseHz } from '../device';
+import { bodeEta, bodeMaxHz, bodeRangeError, bodeSlow, bodeSweepPlan, fmtHz, parseHz } from '../device';
 import { bodeResults, spanAtLeast, unwrapPhase, wrap180, type BodePt, type BodeResults } from '../dsp';
 import * as io from '../io';
 import { axis, Plot, legendIn, legendValue } from '../Plot';
@@ -18,7 +18,8 @@ export function Bode() {
   const pts = useMemo(() => continuous(b.points), [b.points]);
   const fw = useDev((s) => s.idn?.fw);
   const sineMax = bodeMaxHz(model, amp, fw); // same ceiling as io.bodeSweep
-  const plan = useMemo(() => bodePlan(b.start, Math.min(b.stop, sineMax), b.ppd), [b.start, b.stop, b.ppd, sineMax]);
+  const { start, stop, custom, ppd, count } = b;
+  const plan = useMemo(() => bodeSweepPlan({ start, stop, custom, ppd, count }, sineMax), [start, stop, custom, ppd, count, sineMax]);
 
   const res = useMemo(() => bodeResults(pts), [pts]);
 
@@ -74,7 +75,9 @@ export function Bode() {
                 </>
               )}
               {(note ?? rangeError) && <p role="alert" className="text-xs text-danger">{note ?? rangeError}</p>}
-              <Row label="Points / decade"><Select label="Points per decade" value={b.ppd} options={[5, 10, 20, 50].map((n) => ({ id: n, label: String(n) }))} onChange={(ppd) => set({ ppd })} /></Row>
+              {b.custom
+                ? <Row label="Points"><Select label="Points in the range" value={b.count} options={[25, 50, 100, 200].map((n) => ({ id: n, label: String(n) }))} onChange={(count) => set({ count })} /></Row>
+                : <Row label="Points / decade"><Select label="Points per decade" value={b.ppd} options={[5, 10, 20, 50].map((n) => ({ id: n, label: String(n) }))} onChange={(ppd) => set({ ppd })} /></Row>}
             </fieldset>
             <Row label="Est. time"><span className="font-mono">~{etaText(bodeEta(plan, model))}</span></Row>
             <RunButton running={b.running} stopping={b.stopping} blocked={rangeError !== null} />
@@ -303,9 +306,12 @@ const stopList = (max: number) =>
 const etaText = (s: number) => (s < 90 ? `${Math.ceil(s)} s` : `${Math.ceil(s / 60)} min`);
 
 // Phase continuous across points everywhere it's shown or exported (stored wrapped, as measured).
+// Sorted by measured frequency first: the generator rounds each request to its timer (~0.02 % steps at
+// 40 kHz on a ZT703S), so on a narrow custom span neighbours can swap or coincide, and uPlot needs x in order.
 function continuous(points: Point[]): Point[] {
-  const ph = unwrapPhase(points.map((p) => p.ph));
-  return points.map((p, i) => ({ ...p, ph: ph[i] }));
+  const sorted = points.toSorted((a, b) => a.f - b.f);
+  const ph = unwrapPhase(sorted.map((p) => p.ph));
+  return sorted.map((p, i) => ({ ...p, ph: ph[i] }));
 }
 
 // Measured on a ZT703S (0.21.14) with both probes on the generator and on an RC low-pass.
