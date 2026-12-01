@@ -493,6 +493,36 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
     assert.ok(!links.includes('connected'), 'and nothing reconnects later');
     assert.equal(useDev.getState().error, null, 'no "Mode switch failed" toast');
     check(3);
+
+    // Firefox hands back the same SerialPort after the re-enumeration: open() fails until the device
+    // is back, then gives the port the new profile's streams.
+    const scope3 = device('DS1052');
+    let gone = false, back = false;
+    const meter3 = fakePort((c) => {
+      if (c === 'SYST:MODE SCOPe') gone = true, setTimeout(() => { meter3.drop(); setTimeout(() => { back = true; }, 300); }, 100);
+      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+    });
+    let cur = meter3.port;
+    const same = {
+      get readable() { return cur.readable; },
+      get writable() { return cur.writable; },
+      open: async () => {
+        if (back) cur = scope3.port;
+        else if (gone) throw new Error('NetworkError: device not found');
+      },
+      close: async () => {},
+      getInfo: () => ({ usbVendorId: 0x0483, usbProductId: 0x572a }),
+    } as unknown as SerialPort;
+    ports = fakeSerial(same);
+    useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
+    await connect();
+    links.length = 0;
+    await setMode('bode');
+    assert.deepEqual(links, ['switching', 'connected'], 'the same port object comes back (Firefox)');
+    assert.equal(useDev.getState().profile, 'DS1052');
+    assert.equal(useDev.getState().error, null);
+    await disconnect();
+    check(3);
   }
 
   // The Files dialog stops the live loop while open and restarts it on close.

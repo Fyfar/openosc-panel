@@ -193,16 +193,20 @@ async function reconnect() {
   }
 }
 
-// A profile change re-enumerates USB: the old port goes and the device returns as a new SerialPort.
-// `fits`: the opened port is the device wanted; one that isn't is closed and skipped.
+// A profile change re-enumerates USB: the old port goes and the device returns. Chrome hands out a new
+// SerialPort; Firefox hands back the same object once the device is there again. A new port wins; the
+// old one is tried only while none is listed, one open per pass, so a stale port left in the list never
+// holds up the new one. `fits`: the opened port is the device wanted; one that isn't is closed and skipped.
 async function reopen(old: SerialPort | null, ms: number, probe: boolean, gone: () => boolean, fits = () => true) {
-  const skip = new Set([old]);
+  const skip = new Set<SerialPort>();
   for (const end = now() + ms; now() < end && !gone();) {
-    const p = (await navigator.serial!.getPorts()).find((x) => !skip.has(x) && matches(x));
+    const ports = (await navigator.serial!.getPorts()).filter((x) => matches(x) && !skip.has(x));
+    const p = ports.find((x) => x !== old) ?? ports.find((x) => x === old);
     if (!p) { await sleep(30); continue; }
-    skip.add(p);
-    if (!(await openRetrying(p, probe, ms, gone))) continue;
+    if (p !== old) skip.add(p);
+    if (!(await openRetrying(p, probe, p === old ? 0 : ms, gone))) { await sleep(30); continue; }
     if (fits()) return;
+    skip.add(p);
     await link.close();
   }
   throw new Error(gone() ? 'disconnected' : 'device did not come back');
@@ -246,7 +250,7 @@ async function switchProfile(want: Profile) {
   set({ link: 'switching' });
   const old = link.port;
   try {
-    // The reply is lost: the port drops ~0.12 s later and returns as a new SerialPort ~0.6 s after.
+    // The reply is lost: the port drops ~0.12 s later and the device returns ~0.6 s after.
     await link.run([`SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`]);
     for (const end = now() + 5000; !link.closed && now() < end && !gone();) await sleep(10);
     await link.close();
