@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import {
   Activity, AudioWaveform, Camera, ChartSpline, Check, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  FolderOpen, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, X,
+  FolderOpen, Heart, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -205,7 +205,12 @@ function StatusBar() {
   return (
     <footer className="flex items-center justify-between border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
       <span>{stats || 'CDC'}</span>
-      <span className="max-sm:hidden">{idn ? `${model} ${idn.serial.slice(-8)}` : ''} · panel v{version.trim()}</span>
+      <span className="flex items-center gap-3">
+        <span className="max-sm:hidden">{idn ? `${model} ${idn.serial.slice(-8)}` : ''} · panel v{version.trim()}</span>
+        <a href="https://ko-fi.com/fyfar" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-fg">
+          <Heart size={11} /> Support
+        </a>
+      </span>
     </footer>
   );
 }
@@ -337,7 +342,7 @@ function ScreenshotDialog() {
           <button aria-label="Close" onClick={close} className="text-muted hover:text-fg"><X size={16} /></button>
         </div>
         {/* Black behind the device screen in every theme; while loading, the spinner needs the theme's plot colour. */}
-        <div className={clsx('flex aspect-[4/3] w-[640px] max-w-full items-center justify-center rounded border border-border', url ? 'bg-black' : 'bg-plot')}>
+        <div className={clsx('flex aspect-4/3 w-160 max-w-full items-center justify-center rounded border border-border', url ? 'bg-black' : 'bg-plot')}>
           {url ? <img ref={img} src={url} alt="Device screen" onLoad={(e) => setSize(`· ${e.currentTarget.naturalWidth}×${e.currentTarget.naturalHeight}`)} className="h-full w-full object-contain [image-rendering:pixelated]" /> : <Loader2 className="animate-spin text-muted" />}
         </div>
         <div className="mt-3 flex justify-end gap-2">
