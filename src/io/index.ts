@@ -16,7 +16,7 @@ export { download } from './core';
 export { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 export { clearDmmData, exportDmmLog } from './dmm';
 export { discardSaved, restoreSaved } from './saved';
-export { exportScopeCsv, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
+export { exportScopeCsv, resetMeasStats, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
 export { bodeStop, bodeSweep } from './bode';
 export { downloadFile, FOLDERS, listFolder, type DeviceFile, type Folder } from './files';
 

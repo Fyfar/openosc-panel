@@ -1,9 +1,8 @@
 import { clsx } from 'clsx';
-import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Keyboard, Play, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Keyboard, ListChecks, Play, RotateCcw, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, PROBES, TIMEBASES, vdiv, VDIV_MV, XY_TB_MAX } from '../device';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
-import { measure, type Frame, type Meas } from '../dsp';
 import * as io from '../io';
 import { useDev, type Channel, type CursorMode, type ScopeFold, type State } from '../store';
 import { colors } from '../theme';
@@ -11,6 +10,7 @@ import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, To
 import { DecodePanel } from './ScopeDecode';
 import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
 import { TriggerBody, trigText } from './ScopeTrigger';
+import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
 import { useShown, useXyGuard, XyControls } from './ScopeXy';
 import { draw, hasT, hasV, isRolling, timeWindow, type Cur, type CurLine } from './scopeCanvas';
 
@@ -33,6 +33,7 @@ export function Scope() {
   const patch = useDev((st) => st.patch);
   const { xy, cursors: shownCursors, fft: showFft, decode: showDecode } = useShown();
   const [toast, setToast] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const cur = useRef<Cur>({ a: 0.3, b: 0.7, ya: 0.3, yb: 0.55, drag: null });
   const fftCanvas = useRef<HTMLCanvasElement>(null);
@@ -47,6 +48,7 @@ export function Scope() {
   const stopped = stat === 'STOP';
   const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), ms); };
   const auto = async () => { setToast('Auto setup… (frame reads paused)'); say(await io.scopeAuto(), 4000); };
+  const closePicker = useCallback(() => setPicking(false), []);
   const csv = async () => { setToast('Fetching full record…'); await io.exportScopeCsv(); setToast(null); };
 
   useDrawLoop(canvas, cur);
@@ -94,12 +96,13 @@ export function Scope() {
             className={canvasClass(showFft, shownCursors, xy)}
           />
           <ChannelLabels s={s} xy={xy} />
+          {picking && <MeasPicker onClose={closePicker} />}
         </div>
 
         {showFft && <SpectrumPanel canvas={fftCanvas} />}
         {showDecode && <DecodePanel />}
 
-        <Measurements cur={cur} onDrag={onDrag} />
+        <Measurements cur={cur} onDrag={onDrag} onPick={() => setPicking(true)} />
       </div>
 
       <Sidebar s={s} set={set} setCh={setCh} say={say} />
@@ -122,7 +125,8 @@ function useScopeKeys(say: (m: string) => void) {
       const st = useDev.getState();
       const field = (e.target as Element).matches('input:not([type="range"]), textarea, select');
       const slider = (e.target as Element).matches('input[type="range"]'); // its own arrow keys
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || field || st.shot || st.lease || st.link !== 'connected') return;
+      const dialog = document.querySelector('[role="dialog"]') !== null; // the Measure picker
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || field || dialog || st.shot || st.lease || st.link !== 'connected') return;
       const s = st.scope, i = sel.current, arrow = e.key.startsWith('Arrow');
       if (arrow && slider) return;
       const step = (k: number, n: number, d: number) => Math.min(n - 1, Math.max(0, k + d));
@@ -339,43 +343,17 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
 }
 
 
-const SRC_HINT: Record<string, string> = {
-  EDGE: 'device: from edges in the screen window',
-  SPEC: 'device: estimated from the spectrum (fewer than 8 points per period)',
-  CNT: 'device: hardware counter',
-  NONE: 'device: no frequency found',
-  HOST: 'computed in the browser from the live frame',
-};
-
-// The device's readouts (WAV:MEAS?, firmware ≥ 0.21.9) with the browser's rise time; before
-// 0.21.9 everything is computed here and amplitude/top/base stay empty.
-function readouts(f: Frame): Meas {
-  const host = measure(f), dev = io.scopeData.meas[f.ch];
-  return dev ? { ...dev, rise: host.rise } : host;
-}
-
 // A cursor drag re-renders only this panel, not the whole Scope view.
-function Measurements({ cur, onDrag }: { cur: React.RefObject<Cur>; onDrag: React.RefObject<() => void> }) {
+function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDrag: React.RefObject<() => void>; onPick: () => void }) {
   const s = useDev((st) => st.scope);
   const { cursors, fft } = useShown();
-  const st = useDev((x) => x.scopeStatus);
-  const [rows, setRows] = useState<{ ch: 0 | 1; m: Meas }[]>([]);
+  useFrameTick(); // ΔT follows the frame's span
   const [, setDragTick] = useState(0);
   useEffect(() => { onDrag.current = () => setDragTick((t) => t + 1); }, [onDrag]);
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per readout (fmtStable)
-  useEffect(() => {
-    let ver = -1;
-    const id = setInterval(() => {
-      if (io.scopeData.version === ver) return;
-      ver = io.scopeData.version;
-      setRows(io.scopeData.frames.map((f) => ({ ch: f.ch, m: readouts(f) })));
-    }, 300);
-    return () => clearInterval(id);
-  }, []);
   const f0 = io.scopeData.frames[0];
   const c = cur.current;
   const dt = (c.b - c.a) * timeWindow(s, f0).span;
-  const si = (v: number, f: (x: number) => string) => (Number.isFinite(v) ? f(v) : '—');
   const fmt = (key: string, v: number, unit: string, digits: number) => {
     const r = fmtStable(v, unit, digits, exps.current.get(key));
     exps.current.set(key, r.exp);
@@ -384,35 +362,11 @@ function Measurements({ cur, onDrag }: { cur: React.RefObject<Cur>; onDrag: Reac
   return (
     <Panel>
       <div className="grid gap-y-2.5 font-mono text-xs">
-        {!rows.length && <span className="text-muted">No frame yet</span>}
-        {rows.map(({ ch, m }) => {
-          const fc = st.fcnt[ch];
-          const qual = s.trig.src === ch + 1 && st.qual ? ` · ${st.qual}` : '';
-          const hz = (k: string, v: number) => fmt(k, v, 'Hz', 5);
-          const volt = (k: string, v: number) => fmt(`${ch}${k}`, v, 'V', 4);
-          return (
-            <Columns key={ch} head={<>
-              <span className="font-bold" style={{ color: CH_COLOR[ch] }}>CH{ch + 1}</span>
-              <span className={clsx('font-bold text-danger', !m.clipped && 'invisible')} title="The ADC clipped: Vpp, max/min, top and RMS read low">CLIP</span>
-            </>}>
-              <M l="Freq" v={hz(`${ch}f`, m.freq)} hint={SRC_HINT[m.src] ?? m.src} />
-              <M l="Period" v={fmt(`${ch}T`, m.period, 's', 4)} />
-              <M l="FC" v={hz(`${ch}fc`, fc > 0 ? fc : NaN)} hint={`hardware frequency counter${qual}`} />
-              <M l="Vpp" v={volt('pp', m.vpp)} />
-              <M l="Max" v={volt('max', m.max)} />
-              <M l="Min" v={volt('min', m.min)} />
-              <M l="Amp" v={volt('amp', m.amp)} hint="top − base" />
-              <M l="Top" v={volt('top', m.top)} />
-              <M l="Base" v={volt('base', m.base)} />
-              <M l="Mean" v={volt('mean', m.mean)} />
-              <M l="RMS" v={volt('rms', m.rms)} />
-              <M l="AC RMS" v={volt('ac', m.acRms)} />
-              <M l="Duty" v={si(m.duty, (d) => `${d.toFixed(1)} %`)} />
-              <M l="Edges" v={si(m.edges, String)} hint="rising edges in the window" />
-              <M l="Rise" v={fmt(`${ch}rise`, m.rise, 's', 4)} hint="10–90 %, computed in the browser from the live frame (≤ 1024 points)" />
-            </Columns>
-          );
-        })}
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1"><MeasTable /></div>
+          <Btn onClick={onPick} title="Choose the readouts shown here (all of them, with their current values)"><ListChecks size={13} /> Measure</Btn>
+          <Btn onClick={io.resetMeasStats} title="Restart min, max, mean, σ and n (a setting change does it too)"><RotateCcw size={13} /> Reset</Btn>
+        </div>
         {fft && <SpectrumReadout />}
         {cursors !== 'OFF' && (
           <Columns className="border-t border-border pt-1.5 text-accent" head={<span className="font-bold" title="drag the lines on the plot">CUR</span>}>
@@ -477,7 +431,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
   ], ' · ', colors().muted);
   s.ch.forEach((c, i) => {
     if (!c.on) return;
-    const f = io.scopeData.frames.find((fr) => fr.ch === i), m = f && readouts(f);
+    const m = io.scopeData.meas[i];
     const parts = [`${xy ? (i ? 'Y ' : 'X ') : ''}CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`];
     if (m) {
       parts.push(`Freq ${m.src === 'SPEC' ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}`, `Vpp ${fmtStable(m.vpp, 'V', 4).text}`);
