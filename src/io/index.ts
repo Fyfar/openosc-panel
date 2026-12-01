@@ -198,35 +198,18 @@ async function reconnect() {
 // old one is tried only while none is listed, one open per pass, so a stale port left in the list never
 // holds up the new one. `fits`: the opened port is the device wanted; one that isn't is closed and skipped.
 async function reopen(old: SerialPort | null, ms: number, probe: boolean, gone: () => boolean, fits = () => true) {
-  const skip = new Set([old]);
-  let tryOld = old !== null;
+  const skip = new Set<SerialPort>();
   for (const end = now() + ms; now() < end && !gone();) {
-    const ports = (await navigator.serial!.getPorts()).filter(matches);
-    const p = ports.find((x) => !skip.has(x));
-    if (!p) {
-      if (tryOld && ports.includes(old!) && (await openOnce(old!, probe))) {
-        if (fits()) return;
-        tryOld = false;
-        await link.close();
-      }
-      await sleep(30);
-      continue;
-    }
-    skip.add(p);
-    if (!(await openRetrying(p, probe, ms, gone))) continue;
+    const ports = (await navigator.serial!.getPorts()).filter((x) => matches(x) && !skip.has(x));
+    const p = ports.find((x) => x !== old) ?? ports.find((x) => x === old);
+    if (!p) { await sleep(30); continue; }
+    if (p !== old) skip.add(p);
+    if (!(await openRetrying(p, probe, p === old ? 0 : ms, gone))) { await sleep(30); continue; }
     if (fits()) return;
+    skip.add(p);
     await link.close();
   }
   throw new Error(gone() ? 'disconnected' : 'device did not come back');
-}
-
-async function openOnce(p: SerialPort, probe: boolean) {
-  try {
-    await openPort(p, probe);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // A port that has just appeared can refuse to open for a moment: retry it until `ms` has passed.
