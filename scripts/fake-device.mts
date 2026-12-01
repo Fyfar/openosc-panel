@@ -97,6 +97,17 @@ export function fileDevice(folders: DeviceFiles, page = 3, busy = new Set<string
 
 // The commands a run sent, each once: queries whole, settings by header (their values vary with timing).
 // Frozen per path on 0.21.19, so a change for newer firmware can't alter what older firmware gets.
+// A 0.22 meter (0.22.10+) takes DMM profile commands as DMM:<command>. `meter(c)` strips the prefix for the
+// fake's tables and keeps every DMM profile command that came without it in `bare` (any case, any long form).
+export function dmmPrefix() {
+  const bare: string[] = [];
+  const meter = (c: string) => {
+    if (/^(CONF|AUTO|RANG|FUNC|READ|MEAS)/i.test(c)) bare.push(c);
+    return c.replace(/^DMM:/, '');
+  };
+  return { bare, meter };
+}
+
 export const distinct = (sent: string[]) => [...new Set(sent.map((c) => (c.includes('?') ? c : c.split(' ')[0])))].sort();
 
 // The meter's grouped scope queries (0.22.9): ACQ:STAT? and ACQ:SETT? answer these single queries in this

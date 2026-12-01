@@ -7,7 +7,7 @@ import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
 import { dmmRec, liveReading, logMatches, setDmmFunc, setThermocouple, startDmmLog } from '../src/dmmlog.ts';
 import { dmmLoop, flushDmm } from '../src/io/dmm.ts';
 import { useDev } from '../src/store.ts';
-import { check, distinct, dmmCsv, fakePort, freshDmm, IDN, passed, recValues, until } from './fake-device.mts';
+import { check, distinct, dmmCsv, dmmPrefix, fakePort, freshDmm, IDN, passed, recValues, until } from './fake-device.mts';
 
 const DMM_0_21_19 = [
   '*CLS', 'AUTO', 'AUTO?', 'FUNC2', 'FUNC?', 'RANGe', 'SYST:DMM:HOLD:MODE?', 'SYST:DMM:HOLD?', 'SYST:DMM:RANG:LIST?',
@@ -327,7 +327,9 @@ const DMM_0_21_19 = [
 {
   const m = { func: '"VOLT"', id: 0, type: 'K', was: 'K', cj: '22.5', nan: false }; // was: the type the next reading is of
   let seq = 0;
-  const dev = fakePort((c) => {
+  const { bare, meter } = dmmPrefix();
+  const dev = fakePort((sent) => {
+    const c = meter(sent);
     if (c.startsWith('SYST:DMM:TEMP:TYPE ')) m.type = c.slice(19); // the reading after it is still of the old type
     if (c.startsWith('SYST:DMM:TEMP:CJUN ')) m.cj = c.slice(19);
     if (c === 'CONF:TEMP') Object.assign(m, { func: '"TEMP"', id: 12 });
@@ -351,7 +353,7 @@ const DMM_0_21_19 = [
   await until(() => (s().reading?.seq ?? 0) >= 2, '0.22.15 meter reads');
   setThermocouple('J');
   await until(() => liveReading(s())?.tc === 'J' && liveReading(s())?.v === 100, 'type J: the meter\'s own 100 °C', 4000);
-  assert.deepEqual(dev.written.filter((c) => /^(SYST:DMM:TEMP:TYPE |CONF:)/.test(c)), ['SYST:DMM:TEMP:TYPE J', 'CONF:TEMP'], 'type first, then CONF:TEMP; never DC mV');
+  assert.deepEqual(dev.written.filter((c) => /^(SYST:DMM:TEMP:TYPE |(DMM:)?CONF:)/.test(c)), ['SYST:DMM:TEMP:TYPE J', 'DMM:CONF:TEMP'], 'type first, then CONF:TEMP; never DC mV');
   assert.equal(liveReading(s())?.sec, null, 'no millivolt secondary');
   useDev.getState().patch('dmm', { cj: 22.4 });
   await until(() => dev.written.includes('SYST:DMM:TEMP:CJUN 22.4'), 'the junction is the meter\'s for type J too');
@@ -371,17 +373,23 @@ const DMM_0_21_19 = [
   unseen();
   m.nan = true; // junction outside the type's window
   await until(() => liveReading(s())?.blank === true, 'no temperature reads blank, not a value', 3000);
+  const polls = dev.written.filter((c) => c === 'SYST:REM?').length;
+  await until(() => dev.written.filter((c) => c === 'SYST:REM?').length > polls, 'the device-side poll (1.5 s) runs too', 4000);
   await stopLoop();
   await link.close();
   useDev.setState({ tc: null, link: 'disconnected' });
-  check(6);
+  assert.deepEqual(bare, [], 'no DMM profile command without DMM: on the 0.22 level');
+  assert.ok(['DMM:FUNC?', 'DMM:FUNC2 FREQ', 'DMM:AUTO?'].every((c) => dev.written.includes(c)) && dev.written.includes('SYST:DMM:RES?'), 'config and reading reads prefixed, SYST:DMM: as it is');
+  check(8);
   await freshDmm();
 }
 
 // --- 0.22.10+: a range or AUTO change holds the meter's next reply until done (up to 8 s): no timeout
 {
   let ranging = false;
-  const dev = fakePort((c) => {
+  const { bare, meter } = dmmPrefix();
+  const dev = fakePort((sent) => {
+    const c = meter(sent);
     if (c.startsWith('RANGe ')) ranging = true;
     if (c === 'SYST:ERR?' && ranging) { ranging = false; return { after: 6000, reply: '0,"No error"' }; }
     return c === 'SYST:ERR?' ? '0,"No error"' : c === 'FUNC?' ? '"RES"' : c.includes('?') ? '0' : null;
@@ -392,7 +400,8 @@ const DMM_0_21_19 = [
   await flushDmm(v, { ...v, auto: false, range: 2 });
   assert.ok(performance.now() - t0 > 5500 && useDev.getState().error === null, 'a 6 s range change is waited for, not a timeout');
   assert.equal(await link.q('FUNC?'), '"RES"', 'the next query still pairs with its reply');
-  check(2);
+  assert.deepEqual([bare, dev.written.filter((c) => /^DMM:(AUTO|RANG)/.test(c))], [['FUNC?'], ['DMM:AUTO OFF', 'DMM:RANGe 3']], 'the panel\'s range change goes out as DMM:AUTO, DMM:RANGe (the bare FUNC? is this check\'s own)');
+  check(3);
   await link.close();
 }
 

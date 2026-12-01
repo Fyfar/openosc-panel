@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { blockedHeader, Link, sleep } from '../src/link.ts';
 import { link } from '../src/io/core.ts';
-import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setMode } from '../src/io/index.ts'; // also: the store → SCPI subscription
+import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setMode, startDmmLog } from '../src/io/index.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
@@ -622,16 +622,131 @@ const CONNECT_0_21_19 = [
 }
 
 // --- 0.21.19 gets exactly the connect commands it got before 0.22 support (scope profile, Generator view:
-// identify, board probe, Remote state and the generator read; no loop runs there)
-{
-  const dev = fakePort((c) => (c === '*IDN?' ? 'OpenOSC,DS1052,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null));
+// identify, board probe, Remote state and the generator read; no loop runs there), and 0.22.15 the same: no
+// SYST:PAR? at connect
+for (const fw of ['0.21.19', '0.22.15']) {
+  const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null));
   fakeSerial(dev.port);
   useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: null, error: null });
   await connect();
   await until(() => dev.written.includes('SOUR:FUNC?') && dev.written.at(-1) !== 'SOUR:FUNC?', 'generator read after connect');
   await sleep(100);
   await disconnect();
-  assert.deepEqual(distinct(dev.written), CONNECT_0_21_19, 'connect commands on 0.21.19 unchanged');
+  assert.deepEqual(distinct(dev.written), CONNECT_0_21_19, `connect commands on ${fw} as on 0.21.19`);
+  check();
+}
+
+// --- SYST:PAR (0.22.10, set by SCPI only): one session serves scope and DMM, SYST:MODE then changes only the
+// screen. The panel reads it just before a switch to the other profile, follows it and never changes it.
+type Par = { profile: 'DS1052' | 'XDM1041'; par: boolean; screen: 'DS1052' | 'XDM1041'; fw: string; sent: string[]; bare: string[]; drops: number; seq: number };
+const parState = (profile: Par['profile'], par: boolean, fw = '0.22.15'): Par => ({ profile, par, screen: profile, fw, sent: [], bare: [], drops: 0, seq: 0 });
+// A drop comes back ~0.4 s later as the screen's profile (re-enumeration), on a new port.
+function parDevice(ports: SerialPort[], m: Par): ReturnType<typeof fakePort> {
+  const restart = () => setTimeout(() => {
+    dev.drop();
+    m.drops++;
+    m.profile = m.screen;
+    setTimeout(() => ports.push(parDevice(ports, m).port), 300);
+  }, 100);
+  const dev = fakePort((c): Answer => {
+    m.sent.push(c);
+    if (c === '*IDN?') return `OpenOSC,${m.profile},TEST0001,${m.fw}`;
+    if (c === 'SYST:PAR?') return m.par ? '1' : '0';
+    if (c === 'SYST:PAR OFF') { m.par = false; if (m.screen !== m.profile) restart(); return null; }
+    if (c.startsWith('SYST:MODE ')) {
+      m.screen = c.endsWith('DMM') ? 'XDM1041' : 'DS1052';
+      if (!m.par && m.screen !== m.profile) restart();
+      return null;
+    }
+    return parMeter(c, m);
+  });
+  return dev;
+}
+// Unprefixed DMM profile commands: the DMM profile only (in the scope profile -113; AUTO = Auto Setup there).
+function parMeter(c: string, m: Par): Answer {
+  if (/^(CONF|AUTO|RANG|FUNC|READ|MEAS)/i.test(c) && m.profile === 'DS1052') { m.bare.push(c); return c.includes('?') ? 'NAN' : null; }
+  const d = c.replace(/^DMM:/, '');
+  const fixed: Record<string, string> = { 'FUNC?': '"VOLT"', 'SYST:DMM:RANG:LIST?': '3,2.5,25,250', 'SYST:ERR?': '0,"No error"' };
+  if (d === 'SYST:DMM:RES?') return `0,1.5,0,NAN,0,1,1,0,0,${++m.seq},0`;
+  return fixed[d] ?? (d.includes('?') ? '0' : null);
+}
+{
+  const links: string[] = [];
+  useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
+  const start = async (m: Par, mode: 'scope' | 'dmm') => {
+    const ports: SerialPort[] = [];
+    fakeSerial(); // navigator.serial over `ports`, filled below
+    Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => [...ports], requestPort: async () => ports[0] } });
+    ports.push(parDevice(ports, m).port);
+    useDev.setState({ link: 'disconnected', mode, fwWarn: null, error: null, logging: false });
+    await connect();
+    links.length = 0;
+    m.sent.length = 0;
+  };
+  const reading = () => useDev.getState().reading?.seq ?? 0;
+
+  // Scope profile, PAR on: Multimeter and back without a reconnect; DMM commands carry DMM:.
+  const a = parState('DS1052', true);
+  await start(a, 'scope');
+  await setMode('dmm');
+  await until(() => reading() > 0, 'PAR: DMM readings over the scope profile', 4000);
+  assert.ok(a.sent.includes('SYST:PAR?') && a.sent.includes('SYST:MODE DMM'), 'reads PAR, moves the meter\'s screen');
+  assert.deepEqual([a.drops, links, a.bare, useDev.getState().par], [0, [], [], true], 'no reconnect, no bare DMM command, par known');
+  // A log ends when the multimeter's readings stop (Scope), not on Generator, as with a profile switch.
+  startDmmLog();
+  await setMode('gen');
+  assert.equal(useDev.getState().logging, true, 'PAR: Generator keeps the log');
+  await setMode('dmm');
+  a.sent.length = 0;
+  await setMode('scope');
+  assert.equal(useDev.getState().logging, false, 'PAR: Scope ends the log');
+  await until(() => a.sent.includes('WAV:SEQ?'), 'PAR: the scope loop starts');
+  assert.ok(a.sent.includes('SYST:MODE SCOPe') && a.drops === 0 && links.length === 0, 'Multimeter → Scope: screen only, no reconnect');
+  await disconnect();
+  check(6);
+
+  // DMM profile, PAR on: Bode runs over it, no reconnect.
+  const b = parState('XDM1041', true);
+  await start(b, 'dmm');
+  await setMode('bode');
+  assert.ok(b.sent.includes('SYST:PAR?') && b.sent.includes('SYST:MODE SCOPe') && b.drops === 0, 'Bode: screen only');
+  let leased = false;
+  const unl = useDev.subscribe((s) => { if (s.lease === 'bode') leased = true; });
+  const sweep = bodeSweep();
+  await until(() => leased, 'PAR: a Bode sweep starts over the DMM profile');
+  bodeStop();
+  await sweep;
+  unl();
+  assert.notEqual(useDev.getState().error, 'Bode needs the scope profile.');
+  await until(() => !useDev.getState().bode.running, 'sweep wound down', 8000);
+  await disconnect();
+  check(2);
+
+  // Turned off from the console in the Multimeter view over the scope profile: the meter restarts the
+  // session as its DMM profile; the panel reconnects there and readings go on.
+  const c = parState('DS1052', true);
+  await start(c, 'scope');
+  await setMode('dmm');
+  await until(() => reading() > 0, 'PAR again');
+  await consoleSend('SYST:PAR OFF');
+  await until(() => useDev.getState().link === 'connected' && useDev.getState().profile === 'XDM1041', 'reconnected as the DMM profile', 5000);
+  const r = reading();
+  await until(() => reading() > r, 'readings go on');
+  assert.deepEqual([c.drops, useDev.getState().mode, useDev.getState().par], [1, 'dmm', false]);
+  await disconnect();
+  check(2);
+
+  // PAR off, and firmware below the 0.22 level: today's switch; never SYST:PAR ON|OFF from the panel.
+  for (const [fw, asks] of [['0.22.15', true], ['0.22.10', false], ['0.21.19', false]] as const) {
+    const d = parState('DS1052', false, fw);
+    await start(d, 'scope');
+    await setMode('dmm');
+    await until(() => useDev.getState().link === 'connected' && useDev.getState().profile === 'XDM1041', `${fw}: switched by reconnect`, 5000);
+    assert.deepEqual([d.sent.includes('SYST:PAR?'), d.drops], [asks, 1], `${fw}: SYST:PAR? ${asks ? 'read' : 'never sent'}, USB switch`);
+    await disconnect();
+    check();
+  }
+  for (const m of [a, b, c]) assert.ok(!m.sent.some((x) => /^SYST:PAR (ON|OFF|1|0)/.test(x) && x !== 'SYST:PAR OFF'), 'the panel never sends SYST:PAR ON|OFF');
   check();
 }
 

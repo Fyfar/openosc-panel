@@ -6,7 +6,7 @@ import { fwHas, PROFILE_OF, RECONNECT_MS, type Mode, type Profile } from '../dev
 import { stopDmmLog } from '../dmmlog';
 import { matches, sleep, VID } from '../link';
 import { useDev, type State } from '../store';
-import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, now, on, onOff, runLoop, set, stopLoop } from './core';
+import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
 import { dmmLoop, flushDmm } from './dmm';
 import { filesIdle } from './files';
 import { flushGen, readGen } from './gen';
@@ -82,7 +82,8 @@ async function openPort(port: SerialPort, probe = true) {
   if (!idn) { await link.close(); throw new Error('No OpenOSC reply to *IDN?'); }
   link.onClose = onLinkClosed;
   const [, model, serial, fw] = idn.split(',');
-  set({ idn: { model, serial, fw }, profile: model === 'XDM1041' ? 'XDM1041' : 'DS1052' });
+  // par: read again before a switch that needs it (SYST:PAR?), never at connect.
+  set({ idn: { model, serial, fw }, profile: model === 'XDM1041' ? 'XDM1041' : 'DS1052', par: false });
   if (probe) await probeBoard();
 }
 
@@ -273,11 +274,21 @@ export async function setMode(m: Mode) {
   await filesIdle(); // right after Files was closed, a listing may still page
   if (get().link !== 'connected' || !current(id)) return;
   const want = PROFILE_OF[m];
-  if (want && want !== get().profile) await switchProfile(want);
+  if (want) await toProfile(want);
+  // A parallel switch never leaves `connected`, which ends a DMM log on a profile switch: end it here.
+  if (get().par && m !== 'dmm' && m !== 'gen') stopDmmLog();
   if (current(id) && get().link === 'connected') {
     if (m === 'gen') await readGen(true);
     startLoop();
   }
+}
+
+// SYST:PAR (0.22.10, SCPI only, never set by the panel): the session serves both profiles and SYST:MODE
+// changes only the screen, no re-enumeration. Read just before a switch that would need the other profile.
+async function toProfile(want: Profile) {
+  if (fwHas(get().idn?.fw, 'v022') && want !== get().profile) set({ par: on(await link.q('SYST:PAR?').catch(() => '0')) });
+  if (get().par) await ctl([`SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`]);
+  else if (want !== get().profile) await switchProfile(want);
 }
 
 // One loop at a time, chosen by mode + profile; the generator view runs one only for a DMM log or an
@@ -285,8 +296,8 @@ export async function setMode(m: Mode) {
 function startLoop() {
   const { mode, profile, logging, armed, lease } = get();
   if (lease) return; // Files (until closeFiles) or a Bode sweep holds the link
-  if ((mode === 'dmm' || (mode === 'gen' && (logging || armed))) && profile === 'XDM1041') runLoop('dmm', dmmLoop);
-  else if (mode === 'scope' && profile === 'DS1052') runLoop('scope', scopeLoop);
+  if ((mode === 'dmm' || (mode === 'gen' && (logging || armed))) && serves('XDM1041')) runLoop('dmm', dmmLoop);
+  else if (mode === 'scope' && serves('DS1052')) runLoop('scope', scopeLoop);
   else set({ stats: `CDC · ${profile} profile · idle` });
 }
 

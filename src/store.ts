@@ -63,6 +63,7 @@ export type State = {
   fwWarn: string | null; // firmware below FW.min or unreadable ('' then): connect waits for answerFw
   model: Model; // detected on connect (SOUR:VOLT? exists on ZT706S only)
   profile: Profile;
+  par: boolean; // SYST:PAR on (0.22 level): the meter serves scope and DMM in this session, whatever `profile`
   mode: Mode;
   remote: boolean;
   console: boolean;
@@ -151,6 +152,7 @@ export const useDev = create<State>((set) => ({
   fwWarn: null,
   model: 'ZT703S',
   profile: 'DS1052',
+  par: false,
   mode: 'scope',
   remote: false,
   console: false,
