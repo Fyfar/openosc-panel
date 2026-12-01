@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, scaleFor, VDIV_MV, type TrigType } from '../src/device.ts';
 import { fmtCharge, fmtStable, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addStat, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame } from '../src/dsp.ts';
+import { addMeas, addStat, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
 import { parseDecCsv, parseDecRes, parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
@@ -317,6 +317,27 @@ checks += 5;
   near(m.max, 3.3, 1e-6, 'square max');
   near(m.acRms, 3.3 * Math.sqrt(0.3 * 0.7), 0.05, 'square AC RMS');
   near(m.edges, 4, 0, 'square rising edges (4 periods)');
+
+  // A 4-sample ramp off the sample grid: 10–90 % is 3.2 samples. Whole samples read 5.
+  const ramp = frame(0, 400, 1, (t) => Math.min(1, Math.max(0, (t - 0.5) / 4)));
+  near(measure(ramp).rise, 3.2, 0.25, 'rise time interpolated between samples');
+}
+
+// --- addMeas: Welford per channel and readout; a clipped level and a missing value are left out and
+// counted, time readouts stand through a clip ----------------------------------------------------
+{
+  const base = measure(frame(0, 4096, 1e-6, (t) => (((t * 1000) % 1 + 1) % 1 < 0.3 ? 3.3 : 0)));
+  const stats = new Map<string, MeasStat>();
+  for (const vpp of [1, 2, 3, 4]) addMeas(stats, 1, { ...base, vpp });
+  const r = stats.get('1:vpp')!.run;
+  assert.deepEqual([r.n, r.mean, r.min, r.max], [4, 2.5, 1, 4], 'n, mean, min, max of 1…4');
+  near(stdDev(r), Math.sqrt(1.25), 1e-12, 'population σ of 1…4');
+  addMeas(stats, 1, { ...base, vpp: 9, clipped: true });
+  addMeas(stats, 1, { ...base, freq: NaN });
+  assert.deepEqual([stats.get('1:vpp')!.run.max, stats.get('1:vpp')!.skipped], [4, 1], 'a clipped Vpp is left out, counted');
+  assert.deepEqual([stats.get('1:freq')!.run.n, stats.get('1:freq')!.skipped], [5, 1], 'a clip keeps the frequency; NaN is left out, counted');
+  assert.equal(stats.get('0:vpp'), undefined, 'channels apart');
+  checks += 4;
 }
 
 // --- spectrum: every sample, mean removed; a bin-centred 1.5 V sine on 2 V reads 1.5 V ------

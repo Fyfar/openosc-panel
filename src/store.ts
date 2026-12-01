@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { DmmFunc, HoldMode, Mode, Model, Profile, Shape, TrigType, TrigWhen } from './device';
-import { emptyStats, type DmmStats, type FftSpan, type FftWindow } from './dsp';
+import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow } from './dsp';
 import type { TcType } from './thermocouple';
 
 // Colour themes; their colours are in index.css. The first is the default.
@@ -38,6 +38,10 @@ export const CURSOR_MODES = ['OFF', 'T', 'V', 'TV'] as const; // the device's Of
 export type CursorMode = (typeof CURSOR_MODES)[number];
 export const SCOPE_FOLDS = ['ch0', 'ch1', 'hor', 'trig', 'acq'] as const; // the Scope sidebar sections
 export type ScopeFold = (typeof SCOPE_FOLDS)[number];
+// The Scope readouts on show, `${ch}:${key}` (FC: the channel's hardware counter, not in WAV:MEAS?).
+export const MEAS_PICKS = ([0, 1] as const).flatMap((ch) => ['fc', ...MEAS_KEYS].map((k) => `${ch}:${k}` as const));
+export type MeasPick = (typeof MEAS_PICKS)[number];
+export const MEAS_MAX = 8;
 export const TREND_WINDOWS = [10, 60, 600, 3600, 0] as const; // DMM trend, seconds (0: all)
 type TrendY = { key: string; lo: number; hi: number }; // `key`: the function and unit it was set in
 export type XyStyle = 'dots' | 'lines';
@@ -74,6 +78,7 @@ export type State = {
   // reload (prefs.ts).
   cursors: CursorMode;
   scopeFolds: ScopeFold[];
+  scopeMeas: MeasPick[];
   trendWin: number;
   trendY: TrendY | null;
   fft: boolean;
@@ -157,6 +162,7 @@ export const useDev = create<State>((set) => ({
   themeChoice: 'system',
   cursors: 'OFF',
   scopeFolds: ['ch0', 'hor', 'trig'],
+  scopeMeas: ['0:freq', '0:amp', '0:vpp', '0:duty', '1:freq', '1:amp', '1:vpp', '1:duty'], // the device's own set
   trendWin: 60,
   trendY: null,
   fft: false,

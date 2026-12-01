@@ -173,6 +173,22 @@ export type Meas = {
   mean: number; rms: number; acRms: number; duty: number; edges: number; rise: number; clipped: boolean; src: string;
 };
 
+export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise'] as const;
+export type MeasKey = (typeof MEAS_KEYS)[number];
+
+// Statistics per `${ch}:${key}`. `skipped`: readings left out, not measured (NaN) or read while the ADC
+// clipped; frequency, period, duty and edges stand through a clip, as the device marks them.
+export type MeasStat = { run: Run; skipped: number };
+const CLIP_SAFE: ReadonlySet<MeasKey> = new Set(['freq', 'period', 'duty', 'edges']);
+
+export function addMeas(stats: Map<string, MeasStat>, ch: 0 | 1, m: Meas) {
+  for (const k of MEAS_KEYS) {
+    const id = `${ch}:${k}`, s = stats.get(id) ?? { run: emptyRun(), skipped: 0 }, v = m[k];
+    const ok = Number.isFinite(v) && (!m.clipped || CLIP_SAFE.has(k));
+    stats.set(id, ok ? { run: addRun(s.run, v), skipped: s.skipped } : { run: s.run, skipped: s.skipped + 1 });
+  }
+}
+
 // Rising crossings of `mid`, with hysteresis so noise on a slow edge counts once.
 function risingEdges(v: Float32Array, mid: number, hyst: number): number[] {
   const rises: number[] = [];
@@ -184,12 +200,15 @@ function risingEdges(v: Float32Array, mid: number, hyst: number): number[] {
   return rises;
 }
 
-// Samples from `lo` to `hi` around the edge at index a (10–90 % rise).
+// Samples from `lo` to `hi` around the edge at index a (10–90 % rise), both crossings interpolated
+// (whole samples read about one sample long). NaN when the window cuts the edge.
 function riseSamples(v: Float32Array, a: number, lo: number, hi: number): number {
   let i0 = a, i1 = a;
   while (i0 > 0 && v[i0] > lo) i0--;
   while (i1 < v.length - 1 && v[i1] < hi) i1++;
-  return i1 - i0;
+  if (v[i0] > lo || v[i1] < hi) return NaN;
+  const at = (i: number, level: number) => i + (level - v[i]) / (v[i + 1] - v[i]);
+  return at(i1 - 1, hi) - at(i0, lo);
 }
 
 export function measure(f: Frame): Meas {
@@ -379,19 +398,28 @@ function fftInPlace(re: Float64Array, im: Float64Array) {
 
 // --- DMM: running statistics and the value histogram, O(1) per reading (never a rescan) -----
 
-// `lsd` is the coarsest resolution seen (auto-range can change it); counts are keyed by the
-// LSD-snapped value, so the map is bounded by distinct displayed values, not by session length.
-export type DmmStats = { n: number; mean: number; m2: number; min: number; max: number; lsd: number; counts: Map<number, number> };
-export const emptyStats = (): DmmStats => ({ n: 0, mean: 0, m2: 0, min: Infinity, max: -Infinity, lsd: 0, counts: new Map() });
+// Welford. A new object, so store identity moves.
+type Run = { n: number; mean: number; m2: number; min: number; max: number };
+const emptyRun = (): Run => ({ n: 0, mean: 0, m2: 0, min: Infinity, max: -Infinity });
 
-// Welford. Returns a new object (store identity moves) sharing the same counts Map.
-export function addStat(s: DmmStats, v: number, lsd: number): DmmStats {
-  const n = s.n + 1, d = v - s.mean, mean = s.mean + d / n, k = Math.round(v / lsd) * lsd;
-  s.counts.set(k, (s.counts.get(k) ?? 0) + 1);
-  return { n, mean, m2: s.m2 + d * (v - mean), min: Math.min(s.min, v), max: Math.max(s.max, v), lsd: Math.max(s.lsd, lsd), counts: s.counts };
+function addRun(s: Run, v: number): Run {
+  const n = s.n + 1, d = v - s.mean, mean = s.mean + d / n;
+  return { n, mean, m2: s.m2 + d * (v - mean), min: Math.min(s.min, v), max: Math.max(s.max, v) };
 }
 
-export const stdDev = (s: DmmStats) => (s.n ? Math.sqrt(s.m2 / s.n) : 0); // population σ
+export const stdDev = (s: Run) => (s.n ? Math.sqrt(s.m2 / s.n) : 0); // population σ
+
+// `lsd` is the coarsest resolution seen (auto-range can change it); counts are keyed by the
+// LSD-snapped value, so the map is bounded by distinct displayed values, not by session length.
+export type DmmStats = Run & { lsd: number; counts: Map<number, number> };
+export const emptyStats = (): DmmStats => ({ ...emptyRun(), lsd: 0, counts: new Map() });
+
+// Shares the same counts Map.
+export function addStat(s: DmmStats, v: number, lsd: number): DmmStats {
+  const k = Math.round(v / lsd) * lsd;
+  s.counts.set(k, (s.counts.get(k) ?? 0) + 1);
+  return { ...addRun(s, v), lsd: Math.max(s.lsd, lsd), counts: s.counts };
+}
 
 type Bin = { value: number; count: number; kind: 'under' | 'in' | 'over' };
 
