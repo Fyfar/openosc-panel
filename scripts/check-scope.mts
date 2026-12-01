@@ -6,14 +6,14 @@ import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
 import { scopeData, scopeLoop, scopeRun } from '../src/io/scope.ts';
 import { useDev } from '../src/store.ts';
-import { type Answer, check, enc, fakePort, IDN, passed, tableDevice, until } from './fake-device.mts';
+import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakePort, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
 
 // --- scope loop: 0.21.9 reads both channels with one WAV:FRAM? (PEAK when decimated) plus the device's readouts; 0.21.7 never gets a command it doesn't know (-113)
 function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record still filling
   const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, short: 0, rail: 128, roll: false }; // roll: one growing record, its seq fixed
+  const knob = { seqSkew: 0, short: 0, rail: 128, roll: false, cutField: 0, extraField: false }; // roll: one growing record, its seq fixed
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -54,6 +54,9 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     'DEC:STAT?': () => decoder.stat,
     'DEC:RES?': () => (decoder.stat === '1' ? `done,UART,1,0,0,0,0,10,10,1,${w.seq},1,0,0x0,0x0,1,1,${decoder.rev}` : 'NAN'),
     'DEC:DATA?': () => (decoder.fail || decoder.stat !== '1' ? 'NAN' : block(enc.encode(decoder.csv))),
+    // 0.22.9 grouped reads, from the same answers (knob.cutField: a later firmware drops a field)
+    'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, (q) => cfg[q]),
+    'ACQ:SETT?': () => grouped(knob.extraField ? [...ACQ_SETT_FIELDS, 'X'] : ACQ_SETT_FIELDS.slice(0, ACQ_SETT_FIELDS.length - knob.cutField), (q) => cfg[q]),
   };
   const dev = tableDevice(setting, wave, cfg);
   return { dev, cfg, reads, knob, decoder };
@@ -71,6 +74,16 @@ function repeatedPre(sent: string[]): number {
   }
   return bad;
 }
+
+const SCOPE_0_21_19 = [
+  '*CLS', 'ACQ:INT:STAT?', 'ACQ:INT?', 'ACQ:MDEP?', 'ACQ:PROG?', 'ACQ:ROLL?', 'ACQ:SRAT?', 'CHAN1:COUP?',
+  'CHAN1:DISP?', 'CHAN1:FCNT?', 'CHAN1:OFFS?', 'CHAN1:PROB?', 'CHAN1:SCAL?', 'CHAN2:COUP?', 'CHAN2:DISP?',
+  'CHAN2:FCNT?', 'CHAN2:OFFS?', 'CHAN2:PROB?', 'CHAN2:SCAL?', 'MEAS:FCNT:QUAL?', 'SYST:REM?', 'TIM:OFFS?',
+  'TIM:SCAL?', 'TRIG:EDGE:LEV?', 'TRIG:EDGE:NREJ?', 'TRIG:EDGE:SLOP?', 'TRIG:EDGE:SOUR?', 'TRIG:LEV:HIGH?',
+  'TRIG:LEV:LOW?', 'TRIG:MODE?', 'TRIG:POS?', 'TRIG:STAT?', 'TRIG:SWE?', 'TRIG:TIME:LOW?', 'TRIG:TIME:UPP?',
+  'TRIG:WHEN?', 'WAV:DATA?', 'WAV:MEAS? SCR', 'WAV:POIN', 'WAV:POIN:MODE', 'WAV:PRE?', 'WAV:SEQ?',
+  'WAV:SNAP', 'WAV:SOUR', 'WAV:STAR', 'WAV:STOP',
+];
 
 async function runScope(fw: string, fft: boolean, samples?: number) {
   const { dev } = fakeScope(samples);
@@ -119,11 +132,45 @@ async function runScope(fw: string, fft: boolean, samples?: number) {
   assert.deepEqual(scopeData.frames[0].scale, { yinc: 0.01, zero: 0, yref: 128 });
   check(5);
 
+  // 0.21.19 gets exactly the commands it got before 0.22 support: nothing newer firmware adds.
+  assert.deepEqual(distinct(await runScope('0.21.19', false)), SCOPE_0_21_19, 'scope loop commands on 0.21.19 unchanged');
+  check();
+
+  // 0.22 level: the 35 single status/settings queries become ACQ:STAT? and ACQ:SETT?, same store result.
+  const single = { scope: useDev.getState().scope, status: useDev.getState().scopeStatus };
+  const st0 = useDev.getState().scope;
+  useDev.setState({ scope: { ...st0, tb: 3, ch: [{ ...st0.ch[0], probe: 1000 }, { ...st0.ch[1], on: false }], trig: { ...st0.trig, src: 2 } } }); // scrambled
+  const v22 = await runScope('0.22.15', false);
+  assert.ok(v22.includes('ACQ:STAT?') && v22.includes('ACQ:SETT?'), '0.22.15 reads grouped');
+  assert.ok(!v22.some((c) => /^(CHAN\d|TIM|TRIG|ACQ:(SRAT|PROG|MDEP|ROLL|INT)|MEAS|SYST:REM)[A-Z0-9:]*\?$/.test(c)), 'and none of the single queries');
+  const { lastSweep: _a, capture: _b, ...st22 } = useDev.getState().scopeStatus, { lastSweep: _c, capture: _d, ...st21 } = single.status;
+  assert.deepEqual(useDev.getState().scope, single.scope, 'grouped reads give the same settings as the single queries');
+  assert.deepEqual(st22, st21, 'and the same status');
+  check(4);
+
   // WAV:STAR/STOP/POIN/POIN:MODE are session variables, each a device pass while capture is paused:
   // stated once per channel on the geometry pass, then FRAM? alone while the window holds.
   const frames = sent.filter((c) => c === 'WAV:FRAM?').length, poin = sent.filter((c) => c === 'WAV:POIN 1024').length;
   assert.ok(frames >= 3 && poin <= 2, `${frames} WAV:FRAM?, ${poin} WAV:POIN 1024`);
   check();
+}
+
+// --- grouped replies from a later firmware: an appended field is ignored; a missing one drops that read and
+// the connection goes back to single queries (we can't tell which field went). Own fw strings: the fallback
+// lasts for that firmware.
+for (const [fw, knobs, grouped, single] of [['0.22.13', { extraField: true }, true, false], ['0.22.14', { cutField: 1 }, true, true]] as const) {
+  const { dev, knob } = fakeScope();
+  Object.assign(knob, knobs);
+  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft: false });
+  await link.open(dev.port);
+  runLoop('scope', scopeLoop);
+  await until(() => dev.written.filter((c) => c === 'ACQ:SETT?' || c === 'CHAN1:SCAL?').length >= 3, `${fw}: three settings reads`, 4000);
+  await stopLoop();
+  await link.close();
+  assert.deepEqual([dev.written.includes('ACQ:SETT?'), dev.written.includes('CHAN1:SCAL?')], [grouped, single], `${fw}: ${JSON.stringify(knobs)}`);
+  const setts = dev.written.filter((c) => c === 'ACQ:SETT?').length;
+  assert.ok(single ? setts === 1 : setts >= 3, `${fw}: ${setts} ACQ:SETT? (one short reply ends them; an extra field doesn't)`);
+  check(2);
 }
 
 // --- settings follow the device keys: every 500 ms while they work; under SYST:REM (keys locked) only
@@ -361,6 +408,18 @@ await withScope({ fft: false, decode: true }, async (s) => {
     await until(() => trig().type === 'SLOP', '0.21.19 reads the trigger type');
     const t = trig();
     assert.deepEqual([t.when, t.tLow, t.tUpp, t.lvLow, t.lvHigh, t.slope], ['INS', 2.5e-4, 4e-4, 0.503974798322, 2.01589919329, 'NEG']);
+    check();
+  });
+  // Video (0.22.11) set on the meter: shown as it is, nothing sent for it, until the user picks a type.
+  // No gate: older firmware never answers VID.
+  await withScope({ fft: false, fw: '0.21.19', cfg: { 'TRIG:MODE?': 'VID' } }, async (s) => {
+    await until(() => trig().type === 'VID', 'a Video trigger set on the meter is shown');
+    await sleep(200);
+    assert.ok(!s.dev.written.some((c) => c.startsWith('TRIG:MODE ')), 'nothing is sent for a Video trigger');
+    useDev.setState({ link: 'connected' }); // edits reach the meter only on a connected link
+    useDev.getState().patch('scope', { trig: { ...trig(), type: 'EDGE' } });
+    await until(() => s.dev.written.includes('TRIG:MODE EDGE'), 'picking Edge leaves Video on the meter');
+    useDev.setState({ link: 'disconnected' });
     check();
   });
 }

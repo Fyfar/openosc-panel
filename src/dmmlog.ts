@@ -1,6 +1,6 @@
 // DMM logging rules, apart from SCPI: which function the panel shows, which readings join the
 // recording, and the start/stop trigger. io/dmm.ts parses each reading and hands it to logReading.
-import { dmmBase, dmmLabel, dmmScale, type DmmFunc } from './device';
+import { dmmBase, dmmLabel, dmmScale, fwHas, type DmmFunc } from './device';
 import { addStat } from './dsp';
 import { Recording, REC_MAX } from './recording';
 import { NO_TRIG, useDev, type Cond, type State, type Trig } from './store';
@@ -15,7 +15,8 @@ export const dmmRec = new Recording();
 export const recChanged = () => ({ recRev: get().recRev + 1 });
 
 // What a reading of this function id is with the app's type: DC mV becomes that type's temperature.
-export const measuredAs = (func: DmmFunc, tc: TcType | null) => (tc && func === 'MVDC' ? { func: 'TEMP' as const, tc } : { func, tc: null });
+// A type other than K: DC mV converted here, or (0.22 level) the meter's own TEMP of that type.
+export const measuredAs = (func: DmmFunc, tc: TcType | null) => (tc && (func === 'MVDC' || func === 'TEMP') ? { func: 'TEMP' as const, tc } : { func, tc: null });
 
 // The function the panel shows: the store's, with the app's type (before the meter confirms it too).
 export const shownFunc = (s: State) => measuredAs(s.dmm.func, s.tc);
@@ -147,14 +148,23 @@ export function dmmCsvParts(): string[] {
 // A function click: the panel's function buttons, also the way out of an app thermocouple type.
 export function setDmmFunc(func: DmmFunc) {
   set({ tc: null });
-  get().patch('dmm', { func, range: 0, auto: true, rel: false, hold: false });
+  const native = func === 'TEMP' && fwHas(get().idn?.fw, 'v022'); // °C again: back to the meter's type K
+  get().patch('dmm', { func, range: 0, auto: true, rel: false, hold: false, ...(native ? { tcType: null } : {}) });
 }
 
-// Type K is the meter's own conversion; the others are DC mV converted here.
+// Type K is the meter's own conversion. The others: on the 0.22 level the meter's too (SYST:DMM:TEMP:TYPE),
+// below it DC mV converted here.
 export function setThermocouple(t: 'K' | TcType) {
   const { func, tc } = shownFunc(get());
   if (func === 'TEMP' && t === (tc ?? 'K')) return; // the picked type again: a function click would reset range, REL, HOLD
+  if (fwHas(get().idn?.fw, 'v022')) return setMeterType(t === 'K' ? null : t, func === 'TEMP');
   if (t === 'K') return setDmmFunc('TEMP');
   setDmmFunc('MVDC');
   set({ tc: t });
+}
+
+// Already on temperature, only the type changes (range, REL and HOLD stay); else the function click's resets.
+function setMeterType(tcType: TcType | null, onTemp: boolean) {
+  set({ tc: tcType });
+  get().patch('dmm', { func: 'TEMP', tcType, ...(onTemp ? {} : { range: 0, auto: true, rel: false, hold: false }) });
 }

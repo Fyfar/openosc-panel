@@ -6,7 +6,7 @@ import { link } from '../src/io/core.ts';
 import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setMode } from '../src/io/index.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
-import { type Answer, check, enc, fakePort, fakeSerial, fileDevice, IDN, passed, tableDevice, until } from './fake-device.mts';
+import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 
 // --- framing: a binary block is cut by its length, not by the 0x0a bytes inside it --------
@@ -100,14 +100,14 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 // frequency set answer NAN; `stuckAt`: all of them; `outOffAt`: that OUTP? query reads 0; `amp`: volts
 // peak per channel; `saved`: the V/div CHAN1:SCAL? reports before the sweep.
 function fakeBode() {
-  const st = { freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, outQ: 0, freqSets: 0, star: [] as string[] };
+  const st = { mode: 'RUNT', freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, outQ: 0, freqSets: 0, star: [] as string[] };
   const xinc = () => (20 * st.tb) / 65536;
   const cfg: Record<string, string> = {
     '*IDN?': 'OpenOSC,DS1052,T,0.21.14', '*OPC?': '1', 'SYST:ERR?': '0,"No error"', 'TIM:SCAL?': '0.001', 'TIM:OFFS?': '0',
     'TRIG:SWE?': 'AUTO', 'TRIG:STAT?': 'TD', 'TRIG:EDGE:SOUR?': 'CHAN1', 'CHAN1:DISP?': '1', 'CHAN2:DISP?': '0',
     'CHAN2:SCAL?': '2', 'CHAN1:OFFS?': '0', 'CHAN2:OFFS?': '0', 'CHAN1:PROB?': '1', 'CHAN2:PROB?': '1',
     'CHAN1:COUP?': 'DC', 'CHAN2:COUP?': 'DC', 'ACQ:ROLL?': '1', 'ACQ:MDEP?': '2.58048e+5',
-    'TRIG:EDGE:SLOP?': 'POS', 'TRIG:EDGE:NREJ?': '1', 'TRIG:EDGE:LEV?': '1.44375e+0', 'TRIG:MODE?': 'RUNT',
+    'TRIG:EDGE:SLOP?': 'POS', 'TRIG:EDGE:NREJ?': '1', 'TRIG:EDGE:LEV?': '1.44375e+0',
   };
   const data = () => {
     const f = st.freq * 1.001, ch = st.src, yinc = st.vd[ch - 1] / 25, amp = st.amp[ch - 1], ph = ch === 1 ? 0 : -Math.PI / 4;
@@ -125,8 +125,10 @@ function fakeBode() {
     return `0,0,65536,1,${xinc()},0,0,${st.vd[st.src - 1] / 25},0,128`;
   };
   const wave: Record<string, () => Answer> = {
-    'CHAN1:SCAL?': () => st.saved, 'WAV:PRE?': pre, 'WAV:SEQ?': () => String(st.seq), 'WAV:DATA?': data, 'OUTP?': () => (++st.outQ === st.outOffAt ? '0' : '1'),
+    'CHAN1:SCAL?': () => st.saved, 'TRIG:MODE?': () => st.mode, 'WAV:PRE?': pre,
+    'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, ask), 'ACQ:SETT?': () => grouped(ACQ_SETT_FIELDS, ask), 'WAV:SEQ?': () => String(st.seq), 'WAV:DATA?': data, 'OUTP?': () => (++st.outQ === st.outOffAt ? '0' : '1'),
   };
+  const ask = (q: string) => (q === 'CHAN1:SCAL?' ? st.saved : q === 'TRIG:MODE?' ? st.mode : cfg[q]);
   const dev = tableDevice(setting, wave, cfg);
   return { dev, st };
 }
@@ -182,6 +184,16 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.ok(first(back, /^TRIG:MODE RUNT$/) > back.findLastIndex((c) => /^CHAN\d:(SCAL|OFFS) /.test(c)), 'Runt restored after the channels');
   assert.ok(back.includes('TRIG:EDGE:LEV 1.44375'), 'the edge level restored');
   assert.deepEqual(runt.points, r.points, 'same result as on 0.21.14');
+  // Video set on the meter (0.22.11): the sweep runs on Edge and puts Video back.
+  const video = await runBode((st) => { st.nanAt = 2; st.mode = 'VID'; }, 15, '0.21.19');
+  assert.ok(video.sent.slice(video.sent.lastIndexOf('WAV:SNAP')).includes('TRIG:MODE VID'), 'Video restored after the sweep');
+  // 0.22 level: the save read is WAV:SEQ?, ACQ:STAT?, ACQ:SETT?; the sweep and its restore are the same.
+  const g = await runBode((st) => (st.nanAt = 2), 15, '0.22.15');
+  const restore = (sent: string[]) => sent.slice(sent.lastIndexOf('WAV:SNAP'));
+  assert.ok(g.sent.includes('ACQ:STAT?') && g.sent.includes('ACQ:SETT?') && !g.sent.includes('CHAN1:COUP?'), 'grouped save read');
+  assert.deepEqual(restore(g.sent), restore(runt.sent), 'same restore as from the single queries');
+  assert.deepEqual(g.points, r.points, 'same result');
+  check(4);
 }
 {
   const r = await runBode((st) => (st.stuckAt = 3)); // SOUR:FREQ #1 is the setup, #3 the 2nd point
@@ -377,6 +389,11 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   check(6);
   await link.close();
 }
+
+const CONNECT_0_21_19 = [
+  '*CLS', '*IDN?', 'OUTP:STAR?', 'OUTP?', 'SOUR:FREQ?', 'SOUR:FUNC?', 'SOUR:LEV:HIGH?', 'SOUR:LEV:LOW?', 'SOUR:LEV:PROF?',
+  'SOUR:PULS:DCYC?', 'SOUR:SQU:DRIV?', 'SOUR:VOLT?', 'SYST:ERR?', 'SYST:REM?',
+];
 
 // --- reconnect: the device closes the port on its own (mode switch on its keys) and comes back -------
 {
@@ -598,6 +615,20 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.deepEqual(links, ['reconnecting', 'disconnected']);
   assert.match(useDev.getState().error ?? '', /Device disconnected/);
   check(5);
+}
+
+// --- 0.21.19 gets exactly the connect commands it got before 0.22 support (scope profile, Generator view:
+// identify, board probe, Remote state and the generator read; no loop runs there)
+{
+  const dev = fakePort((c) => (c === '*IDN?' ? 'OpenOSC,DS1052,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null));
+  fakeSerial(dev.port);
+  useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: null, error: null });
+  await connect();
+  await until(() => dev.written.includes('SOUR:FUNC?') && dev.written.at(-1) !== 'SOUR:FUNC?', 'generator read after connect');
+  await sleep(100);
+  await disconnect();
+  assert.deepEqual(distinct(dev.written), CONNECT_0_21_19, 'connect commands on 0.21.19 unchanged');
+  check();
 }
 
 passed('check-link');

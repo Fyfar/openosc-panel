@@ -97,7 +97,8 @@ export type State = {
   trig: Trig; // app-only: never in the `dmm` slice, which is diffed into SCPI
   update: boolean; // a newer deploy exists (src/pwa.ts); the user decides when to reload
 
-  dmm: { func: DmmFunc; auto: boolean; range: number; hold: boolean; holdMode: HoldMode; rel: boolean; cj: number | null };
+  // tcType: the meter's thermocouple type on the 0.22 level (SYST:DMM:TEMP:TYPE), null = K; unused below it.
+  dmm: { func: DmmFunc; auto: boolean; range: number; hold: boolean; holdMode: HoldMode; rel: boolean; cj: number | null; tcType: TcType | null };
   ranges: number[]; // SI maxima from SYST:DMM:RANG:LIST?
   fahrenheit: boolean; // SYST:DMM:TEMP:UNIT?
   // App-only: the thermocouple type the app converts DC mV as (null = none; type K is the meter's TEMP),
@@ -180,7 +181,7 @@ export const useDev = create<State>((set) => ({
   armed: false,
   trig: NO_TRIG,
 
-  dmm: { func: 'VDC', auto: true, range: 0, hold: false, holdMode: 'MAN', rel: false, cj: null },
+  dmm: { func: 'VDC', auto: true, range: 0, hold: false, holdMode: 'MAN', rel: false, cj: null, tcType: null },
   ranges: [],
   fahrenheit: false,
   tc: null,

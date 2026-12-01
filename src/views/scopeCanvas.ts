@@ -114,6 +114,7 @@ function drawMarkers(g: CanvasRenderingContext2D, W: number, H: number, s: State
     marker(g, 0, clampY(Y(0), H), color, String(i + 1), 'right', dpr);
     if (s.trig.src !== i + 1) return;
     const t = s.trig;
+    if (t.type === 'VID') return; // a video trigger has no level here
     if (!isBand(t.type)) return levelLine(g, W, clampY(Y(t.level), H), color, 'T', dpr);
     const high = decidesHigh(t);
     levelLine(g, W, clampY(Y(t.lvHigh), H), color, high ? 'T' : 'H', dpr);

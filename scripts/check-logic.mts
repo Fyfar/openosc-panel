@@ -2,9 +2,9 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, scaleFor, VDIV_MV, type TrigType } from '../src/device.ts';
-import { fmtCharge, fmtStable, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, addStat, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
+import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, VDIV_MV, type TrigType } from '../src/device.ts';
+import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
+import { addMeas, addStat, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
 import { parseDecCsv, parseDecRes, parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
@@ -12,7 +12,7 @@ import { genDiff } from '../src/io/gen.ts';
 import { initialTheme, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
 import { parsePrefs } from '../src/prefs.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
-import { tcCelsius, tcEmf } from '../src/thermocouple.ts';
+import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
 
 let checks = 0;
 const near = (got: number, want: number, tol: number, what: string) => {
@@ -112,6 +112,38 @@ checks++;
   assert.deepEqual(dmmDiff({ ...base, func: 'TEMP', cj: null }, { ...base, func: 'TEMP', cj: 21.5 }), ['SYST:DMM:TEMP:CJUN 21.5'], 'cj set');
   assert.deepEqual(dmmDiff({ ...base, func: 'TEMP', cj: 21.5 }, { ...base, func: 'TEMP', cj: null }), [], 'cj cleared sends nothing');
   checks += 2;
+}
+
+// --- 0.22 level thermocouple type: before CONF:TEMP (the first reading is of that type), never below the level
+{
+  const base = { ...useDev.getState().dmm, func: 'VDC' as const, tcType: null };
+  assert.deepEqual(dmmDiff(base, { ...base, func: 'TEMP', tcType: 'J' }, true), ['SYST:DMM:TEMP:TYPE J', 'CONF:TEMP'], 'type, then CONF');
+  assert.deepEqual(dmmDiff({ ...base, func: 'TEMP', tcType: 'J' }, { ...base, func: 'TEMP', tcType: null }, true), ['SYST:DMM:TEMP:TYPE K'], 'back to K, no CONF');
+  assert.deepEqual(dmmDiff(base, { ...base, func: 'TEMP', tcType: 'J' }, false), ['CONF:TEMP'], 'below the level: never TYPE');
+  assert.deepEqual(['K', 'j', ' N\n', 'X', 'NAN', undefined].map(tcOf), [null, 'J', 'N', undefined, undefined, undefined], 'TYPE? replies');
+  assert.deepEqual((['K', 'B', 'J', 'T'] as const).map(junctionWindow), [null, [0, 100], [-40, 100], [-40, 100]], 'junction windows (SCPI_DESKTOP.md)');
+  checks += 5;
+}
+
+// --- DMM value text: release firmware keeps the range's prefix; the 0.22 level gives each R/C value its own
+// prefix as the meter's screen (display_prefix.hpp examples); dmmFormatter picks per firmware and function
+{
+  const t = (f: DmmFormat, v: number, sc: ReturnType<typeof scaleFor>, extra = 0) => Object.values(f(v, sc, extra)).join(' ');
+  const mohm = scaleFor(6e6, 'Ω'), kohm = scaleFor(6e4, 'Ω'), mf = scaleFor(0.06, 'F'), volt = scaleFor(6, 'V');
+  assert.deepEqual([t(dmmRangeText, 670000, mohm), t(dmmRangeText, 0.022, mf)], ['0.6700 MΩ', '22.00 mF'], 'release firmware: as before');
+  assert.equal(t(dmmValueText, 670000, mohm), '670.0 kΩ', '0.6700 MΩ → 670.0 kΩ');
+  assert.equal(t(dmmValueText, 0.022, mf), '22000 µF', 'µF is the largest');
+  assert.equal(t(dmmValueText, 900, mohm), '900 Ω', 'a 100 Ω digit pads whole zeros');
+  assert.equal(t(dmmValueText, 0, mohm), '0 Ω', 'zero in the digit\'s unit');
+  assert.deepEqual([t(dmmValueText, -670000, mohm), t(dmmValueText, -20, mohm)], ['-670.0 kΩ', '0 Ω'], 'REL: sign by magnitude, never -0');
+  assert.deepEqual([t(dmmValueText, 950, kohm), t(dmmValueText, 1020, kohm)], ['950 Ω', '1.020 kΩ'], 'statistics on one 1 Ω digit');
+  assert.equal(t(dmmValueText, 9e-11, scaleFor(9.999e-9, 'F')), '90 pF', 'capacitance down to pF (1 pF digit)');
+  assert.equal(t(dmmValueText, 1.2345, volt), '1.2345 V', 'not R or C: the range format');
+  assert.equal(t(dmmValueText, 670000, mohm, 2), '670.000 kΩ', 'statistics extra decimals');
+  assert.deepEqual(
+    [dmmFormatter('0.22.12', 'RES'), dmmFormatter('0.22.12', 'CAP'), dmmFormatter('0.22.12', 'CONT'), dmmFormatter('0.22.11', 'RES'), dmmFormatter(undefined, 'CAP')],
+    [dmmValueText, dmmValueText, dmmRangeText, dmmRangeText, dmmRangeText], 'per value only for R and C on the 0.22 level');
+  checks += 11;
 }
 
 // --- heldIdx: the point a stepped line draws under the cursor, not the nearest one ---------------
@@ -485,11 +517,18 @@ for (const [fw, f, want] of [
   ['0.21.19', 'qualTrig', true], ['0.22.4', 'qualTrig', true], ['0.21.14', 'qualTrig', false],
   ['0.21.14', 'desktop', true], ['0.21.7', 'desktop', false], ['0.21.4', 'min', true],
   ['0.21.3', 'min', false], ['0.20.9', 'min', false], ['garbage', 'min', false], [undefined, 'desktop', false],
+  ['0.22.12', 'v022', true], ['0.22.15', 'v022', true], ['0.23.0', 'v022', true], ['0.22.11', 'v022', false],
+  ['0.21.19', 'v022', false], [undefined, 'v022', false],
 ] as const) {
   assert.equal(fwHas(fw, f), want, `fwHas(${fw}, ${f})`);
   checks++;
 }
 assert.deepEqual(interleaveBlockers(4 | 8 | 64), ['timebase', 'not CH1 alone', 'generator DAC']);
+// Probe picker: 20 and 200 from the 0.22 level only (the firmware refuses them before, -222).
+assert.deepEqual(probesFor('0.22.12'), [1, 10, 20, 50, 100, 200, 500, 1000, 10000]);
+assert.deepEqual(probesFor('0.21.19'), [1, 10, 50, 100, 500, 1000, 10000]);
+assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the 0.22 level');
+checks += 3;
 checks += 6;
 
 // --- screenWindow: 10 div around the trigger; untriggered (origin 0 or rounding dust) uses TRIG:POS
@@ -527,6 +566,10 @@ checks += 6;
   assert.deepEqual([m.amp, m.top, m.base, m.clipped, m.src], [3.28, 3.29, 0.01, true, 'EDGE']);
   assert.ok(Number.isNaN(parseMeas('NAN,1,1,NAN,0,0,0,0,NAN,0,NAN,NAN,NAN,NAN,NAN,0,NONE')!.freq));
   assert.equal(parseMeas('NAN'), null, 'a failed query (-230) gives no readouts');
+  // 0.22.0 (#171): CNT? is an approximate count, marked like SPEC; CNT is exact.
+  assert.equal(parseMeas('1000,1,1,0.001,0,0,1,1,50,10,NAN,1000,1,1,0,0,CNT?\n')!.src, 'CNT?', 'CNT? survives parsing');
+  assert.deepEqual(['SPEC', 'CNT?', 'CNT', 'EDGE', 'NONE', 'HOST'].map(approxFreq), [true, true, false, false, false, false]);
+  checks += 2;
   checks += 4;
 }
 

@@ -95,6 +95,26 @@ export function fileDevice(folders: DeviceFiles, page = 3, busy = new Set<string
   });
 }
 
+// The commands a run sent, each once: queries whole, settings by header (their values vary with timing).
+// Frozen per path on 0.21.19, so a change for newer firmware can't alter what older firmware gets.
+export const distinct = (sent: string[]) => [...new Set(sent.map((c) => (c.includes('?') ? c : c.split(' ')[0])))].sort();
+
+// The meter's grouped scope queries (0.22.9): ACQ:STAT? and ACQ:SETT? answer these single queries in this
+// order, `|` between them, NAN for one it can't answer. Copied from the firmware, not from the panel's
+// tables: OpenOSC v0.22.15 src/scpi/scope.cpp StatusFields / SettingFields.
+export const ACQ_STAT_FIELDS = [
+  'TRIG:STAT', 'TRIG:SWE', 'ACQ:SRAT', 'ACQ:INT:STAT', 'ACQ:PROG', 'CHAN1:FCNT', 'CHAN2:FCNT', 'MEAS:FCNT:QUAL', 'SYST:REM',
+];
+export const ACQ_SETT_FIELDS = [
+  'TIM:SCAL', 'TIM:OFFS', 'TRIG:EDGE:SOUR', 'TRIG:EDGE:SLOP', 'TRIG:EDGE:LEV',
+  'TRIG:EDGE:NREJ', 'TRIG:POS', 'ACQ:MDEP', 'ACQ:ROLL', 'ACQ:INT',
+  'CHAN1:DISP', 'CHAN1:COUP', 'CHAN1:PROB', 'CHAN1:SCAL', 'CHAN1:OFFS',
+  'CHAN2:DISP', 'CHAN2:COUP', 'CHAN2:PROB', 'CHAN2:SCAL', 'CHAN2:OFFS',
+  'TRIG:MODE', 'TRIG:WHEN', 'TRIG:TIME:LOW', 'TRIG:TIME:UPP', 'TRIG:LEV:LOW', 'TRIG:LEV:HIGH',
+];
+// One grouped reply from the device's own answers to the single queries.
+export const grouped = (fields: string[], ask: (q: string) => string | undefined) => fields.map((f) => ask(`${f}?`) ?? 'NAN').join('|');
+
 // Each check file counts its own asserts and prints them at the end.
 let checks = 0;
 export const check = (n = 1) => void (checks += n);

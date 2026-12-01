@@ -1,7 +1,7 @@
 // Device facts for ZT703S / ZT706S on OpenOSC 0.21.x, from the SCPI reference + measurements on a
 // real ZT703S. Pickers use these lists
 // because the firmware rejects off-step V/div (-222) — never offer free entry for them.
-import { fmtHz } from './format';
+import { dmmRangeText, dmmValueText, fmtHz, type DmmFormat } from './format';
 import { tcRange, type TcType } from './thermocouple';
 
 export type Mode = 'dmm' | 'scope' | 'gen' | 'bode';
@@ -29,7 +29,10 @@ export const XY_TB_MAX = TIMEBASES.indexOf(100e-3);
 
 // mV/div at the input, before probe ratio.
 export const VDIV_MV = [20, 40, 50, 100, 200, 500, 1000, 2000, 2500, 5000, 10000];
-export const PROBES = [1, 10, 50, 100, 500, 1000, 10000];
+// Probe ratios the firmware takes (CHANn:PROB); 20 and 200 from the 0.22 level (acquisition/probe_attenuation.hpp).
+const PROBES = [1, 10, 50, 100, 500, 1000, 10000];
+const PROBES_V022 = [1, 10, 20, 50, 100, 200, 500, 1000, 10000];
+export const probesFor = (fw: string | undefined) => (fwHas(fw, 'v022') ? PROBES_V022 : PROBES);
 export const MEM_DEPTHS = [65536, 131072, 262144, 524288];
 
 export type Shape = 'SIN' | 'SQU' | 'TRI' | 'HALF' | 'POS' | 'RAMP';
@@ -43,13 +46,17 @@ export const SHAPES: { id: Shape; label: string }[] = [
 ];
 
 // Scope trigger types (TRIG:MODE, firmware docs/SCOPE_TRIGGERS.md); all but Edge need FW.qualTrig.
-export type TrigType = 'EDGE' | 'PULS' | 'RUNT' | 'SLOP';
-export const TRIG_TYPES: { id: TrigType; label: string }[] = [
+// VID (Video, 0.22.11) is a state the meter can report, never offered: its settings (standard, sync, line)
+// are set on the meter only.
+export type TrigType = 'EDGE' | 'PULS' | 'RUNT' | 'SLOP' | 'VID';
+export const TRIG_TYPES: { id: Exclude<TrigType, 'VID'>; label: string }[] = [
   { id: 'EDGE', label: 'Edge' },
   { id: 'PULS', label: 'Pulse' },
   { id: 'RUNT', label: 'Runt' },
   { id: 'SLOP', label: 'Rise/fall' },
 ];
+// What TRIG:MODE? may answer: the offered types plus Video.
+export const TRIG_READ_TYPES: TrigType[] = [...TRIG_TYPES.map((t) => t.id), 'VID'];
 // TRIG:WHEN. Any is offered for Runt only; the firmware also accepts it for Pulse (measured 0.21.19).
 export type TrigWhen = 'ANY' | 'LESS' | 'GRE' | 'INS' | 'OUTS';
 // Runt and Rise/fall trigger on a band (TRIG:LEV:LOW/HIGH), the others on TRIG:EDGE:LEV.
@@ -97,7 +104,10 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // The oldest firmware the panel supports and the first firmware of each gated feature.
 // desktop: WAV:FRAM?, WAV:POIN:MODE PEAK, WAV:MEAS?, MMEM (firmware docs/SCPI_DESKTOP.md).
 // dacCap: a limit, not a feature (genMaxHz). qualTrig: TRIG:MODE PULS/RUNT/SLOP and their settings.
-export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19' } as const;
+// v022: everything 0.22 adds that the panel sends or formats differently (grouped ACQ:STAT?/ACQ:SETT?,
+// probes 20/200, SYST:DMM:TEMP:TYPE, per-value R/C prefix). One level, not one gate per pre-release:
+// 0.22.0-0.22.11 count as 0.21. Values only newer firmware reports (VID, CNT?) need no gate.
+export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all.
 export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);
@@ -262,6 +272,11 @@ function dmmSpan(func: DmmFunc, top: number, counts: number, tc: TcType | null, 
 export const dmmBase = (func: DmmFunc, fahrenheit: boolean) => (fahrenheit && func === 'TEMP' ? '°F' : DMM_FUNCS.find((x) => x.id === func)!.base);
 
 // A reading's unit and decimals: the function's fixed layout, else its active range's.
+// How a multimeter value reads: resistance and capacitance with each value's own prefix on the 0.22 level
+// (#168), as the meter's screen shows them; everything else, and older firmware, with the range's.
+export const dmmFormatter = (fw: string | undefined, func: DmmFunc | undefined): DmmFormat =>
+  (func === 'RES' || func === 'CAP') && fwHas(fw, 'v022') ? dmmValueText : dmmRangeText;
+
 export function dmmScale(func: DmmFunc, rangeMax?: number, fahrenheit = false) {
   const base = dmmBase(func, fahrenheit), { dp } = DMM_FUNCS.find((x) => x.id === func)!;
   return dp === undefined ? scaleFor(rangeMax ?? 1, base) : { div: 1, unit: base, dp, lsd: 10 ** -dp };
