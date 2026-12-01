@@ -13,7 +13,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0 }; // roll: one growing record, its seq fixed
+  const knob = { seqSkew: 0, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8 }; // roll: one growing record, its seq fixed
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -39,7 +39,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     return block(bytes);
   };
   const frame = (buckets = 0) => {
-    const p = points(buckets), pre = `0,${p.peak ? 1 : 0},${p.n},1,${1e-8 * p.stride},${1e-8 * (w.star - 1 - trig)},0,0.01,0,128`;
+    const p = points(buckets), pre = `0,${p.peak ? 1 : 0},${p.n},1,${knob.xinc * p.stride},${knob.xinc * (w.star - 1 - trig)},0,0.01,0,128`;
     const shown = [1, 2].filter((n) => cfg[`CHAN${n}:DISP?`] === '1');
     if (cfg['TRIG:STAT?'] !== 'STOP' && !knob.roll) w.seq++; // a held record keeps its sequence
     const head = enc.encode(`${w.seq},${shown.length}\n${shown.map((n) => `CHAN${n},${pre}\n`).join('')}`);
@@ -119,7 +119,7 @@ async function runScope(fw: string, fft: boolean, samples?: number) {
   assert.ok(!sent.some((c) => /^WAV:(MODE|FORM) /.test(c)), 'no no-op WAV:MODE / WAV:FORM');
   check(11);
 
-  const scale = { yinc: 0.01, zero: 0, yref: 128 }, win = { first: 22768, end: 42768, interval: 1e-8 };
+  const scale = { yinc: 0.01, zero: 0, yref: 128 }, win = { first: 22768, end: 42768, interval: 1e-8, start: 22768, len: 20000 };
   assert.deepEqual(scopeData.frames.map((x) => [x.win, x.scale]), [[win, scale], [win, scale]], 'WAV:FRAM? frames say where they sit and how they scale');
 
   const fftSent = await runScope('0.21.9', true);
@@ -136,7 +136,7 @@ async function runScope(fw: string, fft: boolean, samples?: number) {
   assert.ok(scopeData.frames.length === 2 && old.includes('WAV:DATA?'), '0.21.7: per-channel reads');
   assert.ok(!old.some((c) => /FRAM|POIN:MODE|MEAS\?/.test(c)), '0.21.7 never gets 0.21.9 commands');
   assert.equal(scopeData.meas[0]?.src, 'HOST', '0.21.7: readouts computed in the browser');
-  assert.deepEqual(scopeData.frames[0].win, { first: 22768, end: 42768, interval: 1e-8 }, 'per-channel frames say where they sit');
+  assert.deepEqual(scopeData.frames[0].win, { first: 22768, end: 42768, interval: 1e-8, start: 22768, len: 20000 }, 'per-channel frames say where they sit');
   assert.deepEqual(scopeData.frames[0].scale, { yinc: 0.01, zero: 0, yref: 128 });
   check(5);
 
@@ -369,17 +369,32 @@ await withScope({ fft: false, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
   await until(() => frames() >= f0 + 4, 'stopped: the held record still read');
   assert.deepEqual([meas(), scopeData.stats, freq()?.n, freq()?.mean], [m0, kept, 1, 1000], 'the held record measured and counted once, nothing reset');
   assert.equal(scopeData.meas[0]?.amp, 2, 'device readouts with the browser rise time merged in');
-  const reply = s.cfg['WAV:MEAS? SCR'];
-  s.cfg['WAV:MEAS? SCR'] = reply.replace(/^1000,/, '7,'); // the pass that sees the change may measure the old record
+  const m1 = meas();
   s.cfg['TIM:SCAL?'] = '1e-5';
-  await until(() => scopeData.stats !== kept, 'a setting change restarts the statistics');
-  await sleep(150); // that pass's WAV:MEAS? answered; the next one is ≥ 250 ms away (stopped)
-  assert.equal(freq(), undefined, 'the record of the changing pass stays out');
-  s.cfg['WAV:MEAS? SCR'] = reply;
-  await until(() => freq()?.n === 1 && freq()?.mean === 1000, 'the next pass measures again');
+  await until(() => scopeData.stats !== kept && freq()?.n === 1, 'stopped: a setting change restarts the statistics');
+  const onePass = useDev.getState().scope.ch.filter((c) => c.on).length; // a WAV:MEAS? per channel
+  assert.equal(meas(), m1 + onePass, 'stopped: the held record read under the new settings counts at once');
   s.cfg['TRIG:STAT?'] = 'TD';
   await until(() => (freq()?.n ?? 0) >= 3, 'running: each new record counted');
+  const reply = s.cfg['WAV:MEAS? SCR'], running = scopeData.stats;
+  s.cfg['WAV:MEAS? SCR'] = reply.replace(/^1000,/, '7,'); // the pass that sees the change may measure the old record
+  s.cfg['TIM:SCAL?'] = '2e-5';
+  await until(() => scopeData.stats !== running, 'running: a setting change restarts the statistics');
+  await sleep(150); // that pass's WAV:MEAS? answered; the next one is ≥ 300 ms away
+  assert.equal(freq(), undefined, 'running: the record of the changing pass stays out');
+  s.cfg['WAV:MEAS? SCR'] = reply;
+  await until(() => freq()?.n === 1 && freq()?.mean === 1000, 'running: the next pass measures again');
   check(3);
+});
+
+// Bench 0.30.0: Single after a stopped record shown at another timebase. The settings (the geometry key) stay,
+// the record's sample interval moves (here 10 → 40 ns): the frames must cover the 200 µs screen again.
+await withScope({ fft: false }, async (s) => {
+  const covers = () => { const f = scopeData.frames[0]; return f ? f.xinc * f.volts.length : 0; };
+  await until(() => Math.abs(covers() - 2e-4) < 1e-6 && s.dev.written.includes('WAV:FRAM?'), 'one-acquisition frames cover the screen');
+  s.knob.xinc = 4e-8;
+  s.cfg['WAV:PRE?'] = `0,0,65536,1,4e-8,${-4e-8 * 32768},0,0.01,0,128`;
+  await until(() => scopeData.frames[0]?.win?.interval === 4e-8 && Math.abs(covers() - 2e-4) < 1e-6, 'a new sample interval: the geometry read again, the screen covered');
 });
 
 await withScope({ fft: false }, async (s) => {

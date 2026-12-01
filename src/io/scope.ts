@@ -380,12 +380,20 @@ export function parseFrame(bin: Uint8Array): Frame[] {
 // The record is longer than the screen at fast timebases (the sample rate tops out, e.g. 128K
 // points at 100 MSa/s = 1.3 ms vs 10 µs on screen at 1 µs/div): the 10-div window [first, end)
 // around the trigger. Untriggered: assume the trigger at TRIG:POS of the record.
+// A sparse screen (a stopped record zoomed in: 500 µs/div → 100 ns/div is ~1.6 samples) keeps its exact
+// place and takes the sample past each edge, so the trace is drawn between samples across the whole
+// screen, as the device does. Under LIVE_PTS either way: the stride stays 1. A screen longer than the
+// record (a stopped record viewed at a slower timebase) reads all of it, placed by its trigger.
 export function screenWindow(samples: number, interval: number, origin0: number, s: Pick<Scope, 'tb' | 'trig'>) {
-  const pos = s.trig.pos / 100, S = Math.round((10 * TIMEBASES[s.tb]) / interval);
-  if (S >= samples) return { first: 0, end: samples };
-  const idx = Math.round(-origin0 / interval), trig = idx > 0 ? idx : pos * samples;
+  const pos = s.trig.pos / 100, len = (10 * TIMEBASES[s.tb]) / interval, S = Math.round(len);
+  const idx = Math.round(-origin0 / interval), trig = idx > 0 ? idx : pos * samples; // the firmware's index is whole
+  if (S >= samples) return { first: 0, end: samples, start: trig - pos * len, len };
+  if (len + 3 <= LIVE_PTS) {
+    const start = Math.min(samples - len, Math.max(0, trig - pos * len));
+    return { first: Math.floor(start), end: Math.min(samples, Math.ceil(start + len) + 1), start, len };
+  }
   const first = Math.round(Math.min(samples - S, Math.max(0, trig - pos * S)));
-  return { first, end: first + S };
+  return { first, end: first + S, start: first, len: S };
 }
 
 const strideOf = (n: number, pts: number) => (pts && n > pts ? Math.ceil(n / pts) : 1); // the firmware's rounding
@@ -402,7 +410,7 @@ export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = fals
     const [pre] = await wavRun([`WAV:SOUR CHAN${i + 1}`, 'WAV:POIN 0', 'WAV:PRE?'], timeout, run);
     const rec = parsePre(pre.text ?? '');
     lastRecord = { samples: rec.points, interval: rec.xinc, origin0: rec.xorig };
-    const w = full ? { first: 0, end: rec.points } : screenWindow(rec.points, rec.xinc, rec.xorig, get().scope);
+    const w = full ? { first: 0, end: rec.points, start: 0, len: rec.points } : screenWindow(rec.points, rec.xinc, rec.xorig, get().scope);
     const n = full ? 0 : pts, stride = strideOf(w.end - w.first, n), pk = peak && desktop() && stride > 1;
     const [data, seq] = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${n}`, ...modeCmd(pk), 'WAV:DATA?', 'WAV:SEQ?'], timeout, run);
     if (!data.bin) throw new Error(`WAV:DATA? gave "${data.text}"`);
@@ -437,6 +445,10 @@ async function fetchFrame(geo: Geo, pts: number, peak: boolean, view = false): P
   const [r] = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, ...read], timeout);
   if (!r.bin) throw new Error(`${read.at(-1)} gave "${r.text}"`);
   const frames = parseFrame(r.bin);
+  // The geometry is the record's, not the settings': a Single after a stopped record shown at another
+  // timebase keeps the key but samples at another rate (bench 0.30.0: 620 → 40 ns). Read it again (livePass).
+  const xinc = geo.interval * strideOf(w.end - w.first, pts);
+  if (frames.some((f) => Math.abs(f.xinc / xinc - 1) > 0.01)) throw new Error('the record changed its sample interval');
   if (frames.length) geo.origin0 = frames[0].xorig - geo.interval * w.first; // exact preamble: origin0 + interval·first
   return frames.map((f) => ({ ...f, win: { ...w, interval: geo.interval } }));
 }
@@ -480,8 +492,10 @@ export function parseMeas(text: string): Meas | null {
 
 // A stopped scope repeats its record: measured and counted once. Running, every pass counts (Roll is one
 // growing record: its seq never moves). A setting change restarts the statistics without the record of
-// that pass, which may predate the change; Run/Single/Stop don't restart them.
+// that pass, which may predate the change, unless stopped and read under the new settings: then it is the
+// only record there will be. Run/Single/Stop don't restart them.
 const statsOf = { key: '', seq: [NaN, NaN] };
+const statsKey = () => JSON.stringify({ ...get().scope, sweep: '', xy: get().xy }); // X-Y reads samples, not PEAK pairs
 
 export function resetMeasStats() {
   scopeData.stats = new Map();
@@ -490,11 +504,12 @@ export function resetMeasStats() {
 
 // The device's screen readouts over the window just fetched (WAV:STAR/STOP still set, the frame
 // still leased), so the numbers match the device's own footer; older firmware: the browser's.
-async function measureLive(got: Frame[]) {
-  const s = get().scope, key = JSON.stringify({ ...s, sweep: '', xy: get().xy }); // X-Y reads samples, not PEAK pairs
-  const held = get().scopeStatus.stat === 'STOP' && got.every((f) => f.seq === statsOf.seq[f.ch]);
+// `readUnder`: statsKey() when the frames were fetched.
+async function measureLive(got: Frame[], readUnder: string) {
+  const s = get().scope, key = statsKey(), stopped = get().scopeStatus.stat === 'STOP';
+  const held = stopped && got.every((f) => f.seq === statsOf.seq[f.ch]);
   if (key === statsOf.key && held) return;
-  const changed = key !== statsOf.key;
+  const changed = key !== statsOf.key, skip = changed && !(stopped && readUnder === key);
   if (changed) { statsOf.key = key; resetMeasStats(); }
   const stats = scopeData.stats; // Reset pressed while WAV:MEAS? is out: its replies are of the old run
   const replies = desktop() ? await wavRun(got.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:MEAS? SCR']), 3000) : [];
@@ -503,7 +518,7 @@ async function measureLive(got: Frame[]) {
     const host = measure(f), dev = parseMeas(replies[k]?.text ?? '');
     const m = dev ? { ...dev, rise: host.rise } : host;
     meas[f.ch] = m;
-    if (changed || stats !== scopeData.stats) return; // seq stays NaN: the next pass measures again
+    if (skip || stats !== scopeData.stats) return; // seq stays NaN: the next pass measures again
     statsOf.seq[f.ch] = f.seq;
     addMeas(stats, f.ch, m);
   });
@@ -570,19 +585,20 @@ async function livePass(st: Live) {
   const s = get().scope;
   const chans = ([0, 1] as const).filter((i) => s.ch[i].on);
   st.preview = false;
+  const readUnder = statsKey();
   const got = chans.length && !paused ? await fetchLive(st, chans, readsDue(st, chans)) : [];
   const complete = got.length > 0 && got.length === chans.length;
   if (complete) { publish(got, st); if (st.preview) st.viewN++; } // to the screen before the reads below
   // A preview released its record: whatever fell due during it waits for the next pass, which keeps it.
-  if (!st.preview) await readHeld(st, got, complete);
+  if (!st.preview) await readHeld(st, got, complete, readUnder);
   if (!chans.length) await sleep(300);
   if (get().scopeStatus.stat === 'STOP') await sleep(250); // nothing new is coming
 }
 
 // Still inside the held-frame window: device measurements and settings reads are cheap here, and they
 // describe the record just shown.
-async function readHeld(st: Live, got: Frame[], complete: boolean) {
-  if (got.length && now() > st.measDue) { await measureLive(got); st.measDue = now() + MEAS_MS; }
+async function readHeld(st: Live, got: Frame[], complete: boolean, readUnder: string) {
+  if (got.length && now() > st.measDue) { await measureLive(got, readUnder); st.measDue = now() + MEAS_MS; }
   await readDue();
   await readSpectrum(st, complete ? got : []);
   await readDecode(st, got);

@@ -4,14 +4,19 @@
 // PEAK frames (WAV:POIN:MODE PEAK) carry each bucket's min and max in lo/hi; volts is then their
 // midpoint, good for drawing levels but not for spectra.
 // `win` and `scale` say where a device frame sits in its record (samples first…end − 1, `interval`
-// seconds apart) and how its bytes became volts: enough to read the same window again.
-export type RecordWindow = { first: number; end: number; interval: number };
+// seconds apart) and how its bytes became volts: enough to read the same window again. The screen spans
+// `len` samples from `start` (fractional on a sparse screen, see screenWindow).
+export type RecordWindow = { first: number; end: number; interval: number; start: number; len: number };
 type Scale = { yinc: number; zero: number; yref: number }; // volts = (byte − yref − zero) · yinc
 export type Frame = {
   ch: 0 | 1; seq: number; xinc: number; xorig: number; volts: Float32Array; lo?: Float32Array; hi?: Float32Array;
   win?: RecordWindow; scale?: Scale;
   screen?: number; clipped?: boolean; // full-rate FFT data: samples across the screen; any on an ADC rail
 };
+
+// The frame's record has a trigger: its index (−origin0 / interval, from the frame's own window) is past 0,
+// rounding dust aside (screenWindow's test). Without a window: unknown, taken as none.
+export const triggered = (f: Frame) => !!f.win && Math.round((f.win.first * f.win.interval - f.xorig) / f.win.interval) > 0;
 
 export function extent(v: Float32Array) {
   let mn = Infinity, mx = -Infinity;
