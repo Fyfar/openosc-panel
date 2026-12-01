@@ -3,7 +3,7 @@ import { fwHas, isBand, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, type TrigWhen } fro
 import { addMeas, measure, type Frame, type Meas, type MeasStat, type RecordWindow } from '../dsp';
 import { sleep, type Run } from '../link';
 import type { DecEvent, Decoder, DecRes, DecTable, State } from '../store';
-import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, remote, set } from './core';
+import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, onOff, remote, set } from './core';
 
 type Scope = State['scope'];
 type Status = State['scopeStatus'];
@@ -77,7 +77,7 @@ function scopeDiff(a: Scope, b: Scope): string[] {
   const c: string[] = [];
   b.ch.forEach((B, i) => {
     const A = a.ch[i], n = `CHAN${i + 1}`, vd = (B.vdivMv * B.probe) / 1000;
-    if (A.on !== B.on) c.push(`${n}:DISP ${B.on ? 'ON' : 'OFF'}`);
+    if (A.on !== B.on) c.push(`${n}:DISP ${onOff(B.on)}`);
     if (A.coup !== B.coup) c.push(`${n}:COUP ${B.coup}`);
     if (A.probe !== B.probe) c.push(`${n}:PROB ${B.probe}`);
     const scal = A.vdivMv !== B.vdivMv || A.probe !== B.probe;
@@ -90,7 +90,7 @@ function scopeDiff(a: Scope, b: Scope): string[] {
   c.push(...trigDiff(a.trig, b.trig, qualTrig()));
   if (a.sweep !== b.sweep && b.sweep !== 'SING') c.push(`TRIG:SWE ${b.sweep}`);
   if (a.mdepth !== b.mdepth) c.push(`ACQ:MDEP ${b.mdepth}`);
-  if (a.roll !== b.roll) c.push(`ACQ:ROLL ${b.roll ? 'ON' : 'OFF'}`);
+  if (a.roll !== b.roll) c.push(`ACQ:ROLL ${onOff(b.roll)}`);
   if (a.interleave !== b.interleave) c.push(`ACQ:INT ${b.interleave}`);
   return c;
 }
@@ -111,7 +111,7 @@ export function trigDiff(t: Trig, u: Trig, qual: boolean): string[] {
   if (qual) c.push(...qualDiff(t, u));
   if (band) c.push(...bandCmds(t, u));
   else if (t.level !== u.level) c.push(`TRIG:EDGE:LEV ${volts(u.level)}`);
-  if (t.nrej !== u.nrej) c.push(`TRIG:EDGE:NREJ ${u.nrej ? 'ON' : 'OFF'}`);
+  if (t.nrej !== u.nrej) c.push(`TRIG:EDGE:NREJ ${onOff(u.nrej)}`);
   if (t.pos !== u.pos) c.push(`TRIG:POS ${u.pos}`);
   return c;
 }

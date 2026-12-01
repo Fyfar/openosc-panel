@@ -6,7 +6,7 @@ import { fwHas, PROFILE_OF, RECONNECT_MS, type Mode, type Profile } from '../dev
 import { stopDmmLog } from '../dmmlog';
 import { matches, sleep, VID } from '../link';
 import { useDev, type State } from '../store';
-import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, now, on, runLoop, set, stopLoop } from './core';
+import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, now, on, onOff, runLoop, set, stopLoop } from './core';
 import { dmmLoop, flushDmm } from './dmm';
 import { filesIdle } from './files';
 import { flushGen, readGen } from './gen';
@@ -314,7 +314,7 @@ export async function closeFiles() {
 }
 
 export async function setRemote(v: boolean) {
-  if (await ctl([`SYST:REM ${v ? 'ON' : 'OFF'}`])) return;
+  if (await ctl([`SYST:REM ${onOff(v)}`])) return;
   const r = await link.q('SYST:REM?').catch(() => null);
   if (r !== null) set({ remote: on(r) });
 }

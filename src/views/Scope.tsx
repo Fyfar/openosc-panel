@@ -177,7 +177,7 @@ function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; ha
 
 const canvasClass = (short: boolean, cursors: CursorMode, xy: boolean) => clsx(
   'block', short ? 'h-[clamp(240px,40vh,460px)]' : 'h-[clamp(320px,58vh,680px)]', CURSOR_CLASS[cursors],
-  xy ? 'mx-auto aspect-[5/4] max-w-full' : 'w-full', // X-Y: square divisions, so a circle stays round
+  xy ? 'mx-auto aspect-5/4 max-w-full' : 'w-full', // X-Y: square divisions, so a circle stays round
 );
 
 function ChannelLabels({ s, xy }: { s: State['scope']; xy: boolean }) {

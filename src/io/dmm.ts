@@ -5,7 +5,7 @@ import { emptyStats } from '../dsp';
 import { sleep } from '../link';
 import type { State } from '../store';
 import { tcCelsius, tcOf, type TcType } from '../thermocouple';
-import { alive, ctl, download, get, lastSent, link, now, num, on, remote, set } from './core';
+import { alive, ctl, download, get, lastSent, link, now, num, on, onOff, remote, set } from './core';
 
 type Dmm = State['dmm'];
 
@@ -20,11 +20,11 @@ const CONF: Record<DmmFunc, string> = {
 export function dmmDiff(a: Dmm, b: Dmm, v022 = false): string[] {
   const c = typeCmd(a, b, v022);
   if (a.func !== b.func) return [...c, CONF[b.func]]; // a function change resets range/hold/rel on the device
-  if (a.auto !== b.auto) c.push(`AUTO ${b.auto ? 'ON' : 'OFF'}`);
+  if (a.auto !== b.auto) c.push(`AUTO ${onOff(b.auto)}`);
   if (!b.auto && (a.range !== b.range || a.auto !== b.auto)) c.push(`RANGe ${b.range + 1}`);
   if (a.holdMode !== b.holdMode) c.push(`SYST:DMM:HOLD:MODE ${b.holdMode}`);
-  if (a.hold !== b.hold) c.push(`SYST:DMM:HOLD ${b.hold ? 'ON' : 'OFF'}`);
-  if (a.rel !== b.rel) c.push(`SYST:DMM:REL ${b.rel ? 'ON' : 'OFF'}`);
+  if (a.hold !== b.hold) c.push(`SYST:DMM:HOLD ${onOff(b.hold)}`);
+  if (a.rel !== b.rel) c.push(`SYST:DMM:REL ${onOff(b.rel)}`);
   // A value selects the Manual junction. Never NONE: that leaves Type K for DC mV, and the MCU
   // junction has no SCPI (meter menu only), so `null` just means "not set from here".
   if (b.cj !== null && a.cj !== b.cj) c.push(`SYST:DMM:TEMP:CJUN ${b.cj}`);
