@@ -44,6 +44,38 @@ export function fmtStable(v: number, unit: string, digits: number, prev?: number
   return { text: `${s} ${SI_PREFIX[(exp + 12) / 3]}${unit}`, exp };
 }
 
+// A multimeter value as text and unit, in its view's scale (`dmmScale`), `extra` decimals more (statistics).
+// Two formats, one per firmware (`dmmFormatter` in device.ts picks): release firmware's and the 0.22 level's.
+type DmmScale = { div: number; unit: string; dp: number; lsd: number };
+export type DmmFormat = (v: number, sc: DmmScale, extra?: number) => { text: string; unit: string };
+
+// Release firmware: the range's prefix and decimals, for every function.
+export const dmmRangeText: DmmFormat = (v, sc, extra = 0) => ({ text: (v / sc.div).toFixed(sc.dp + extra), unit: sc.unit });
+
+// 0.22 level (upstream #168): resistance and capacitance take each value's own prefix as the meter's screen
+// does (measurement/dmm/display_prefix.hpp): round to the meter's digit, then Ω/kΩ/MΩ or pF/nF/µF so
+// 1 ≤ |v| < 1000 where it can (µF the largest), decimals never finer than the digit, whole zeros when the
+// digit is coarser, zero in the digit's unit, never "-0". Other units, and a value wider than the meter's
+// 5 digits, as the range shows them.
+const PREFIX_STEPS: Record<string, [number, string][]> = {
+  'Ω': [[0, 'Ω'], [3, 'kΩ'], [6, 'MΩ']],
+  F: [[-12, 'pF'], [-9, 'nF'], [-6, 'µF']],
+};
+export const dmmValueText: DmmFormat = (v, sc, extra = 0) => {
+  const steps = PREFIX_STEPS[sc.unit.at(-1)!];
+  const e = Math.round(Math.log10(sc.lsd)) - extra; // the meter's digit as a power of ten
+  const counts = Math.round(v / 10 ** e), magnitude = Math.abs(counts);
+  if (!steps || !Number.isFinite(counts)) return dmmRangeText(v, sc, extra);
+  const top = e + String(magnitude).length - 1; // the leading digit's power (zero: the digit's own)
+  const [stepExp, unit] = steps.reduce((best, step) => (step[0] <= top ? step : best), steps[0]);
+  const shown = e > stepExp ? magnitude * 10 ** (e - stepExp) : magnitude; // whole zeros
+  if (shown >= 10 ** (5 + extra)) return dmmRangeText(v, sc, extra);
+  const decimals = Math.max(0, stepExp - e);
+  const digits = String(shown).padStart(decimals + 1, '0');
+  const number = decimals ? `${digits.slice(0, -decimals)}.${digits.slice(-decimals)}` : digits;
+  return { text: `${counts < 0 && magnitude ? '-' : ''}${number}`, unit };
+};
+
 // Powers of ten per SI prefix; both micro signs (U+00B5 micro, U+03BC Greek mu) and u.
 const PREFIX_EXP = new Map(Object.entries({ p: -12, n: -9, u: -6, 'µ': -6, 'μ': -6, m: -3, k: 3, K: 3, M: 6, G: 9 }));
 

@@ -1,7 +1,8 @@
 import { clsx } from 'clsx';
 import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Keyboard, ListChecks, Play, RotateCcw, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, PROBES, TIMEBASES, vdiv, VDIV_MV, XY_TB_MAX } from '../device';
+import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, probesFor, TIMEBASES, vdiv, VDIV_MV, XY_TB_MAX } from '../device';
+import { approxFreq } from '../dsp';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
 import { useDev, type Channel, type CursorMode, type ScopeFold, type State } from '../store';
@@ -176,7 +177,7 @@ function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; ha
 
 const canvasClass = (short: boolean, cursors: CursorMode, xy: boolean) => clsx(
   'block', short ? 'h-[clamp(240px,40vh,460px)]' : 'h-[clamp(320px,58vh,680px)]', CURSOR_CLASS[cursors],
-  xy ? 'mx-auto aspect-[5/4] max-w-full' : 'w-full', // X-Y: square divisions, so a circle stays round
+  xy ? 'mx-auto aspect-5/4 max-w-full' : 'w-full', // X-Y: square divisions, so a circle stays round
 );
 
 function ChannelLabels({ s, xy }: { s: State['scope']; xy: boolean }) {
@@ -226,13 +227,13 @@ function InterleaveState({ requested, state }: { requested: State['scope']['inte
 }
 
 function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: Partial<Channel>) => void }) {
-  const color = CH_COLOR[i];
+  const color = CH_COLOR[i], probes = useDev((s) => probesFor(s.idn?.fw));
   return (
     <div className={clsx('space-y-3', !c.on && 'pointer-events-none opacity-40')}>
       <Stepper label="Volts/div" value={VDIV_MV.indexOf(c.vdivMv)} count={VDIV_MV.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: VDIV_MV[k] })} />
       <Slider label="Position" value={c.offsetDiv} min={-4} max={4} step={0.05} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
       <Row label="Probe">
-        <Select label={`CH${i + 1} probe`} value={c.probe} options={PROBES.map((p) => ({ id: p, label: `×${p}` }))} onChange={(probe) => onChange({ probe })} />
+        <Select label={`CH${i + 1} probe`} value={c.probe} options={probes.map((p) => ({ id: p, label: `×${p}` }))} onChange={(probe) => onChange({ probe })} />
       </Row>
     </div>
   );
@@ -434,7 +435,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
     const m = io.scopeData.meas[i];
     const parts = [`${xy ? (i ? 'Y ' : 'X ') : ''}CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`];
     if (m) {
-      parts.push(`Freq ${m.src === 'SPEC' ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}`, `Vpp ${fmtStable(m.vpp, 'V', 4).text}`);
+      parts.push(`Freq ${approxFreq(m.src) ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}`, `Vpp ${fmtStable(m.vpp, 'V', 4).text}`);
       if (m.clipped) notes.push(`CH${i + 1} clipped: Vpp reads low. Raise volts/div or move the trace.`);
     }
     add(parts, '   ', colors().ch[i]);

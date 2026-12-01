@@ -1,11 +1,11 @@
 // Multimeter: config read/write, reading poll loop and parsing. The logging rules are in ../dmmlog.
-import { HOLD_MODES, type DmmFunc } from '../device';
-import { dmmCsvParts, dmmRec, logReading, measuredAs, recChanged, shownFunc } from '../dmmlog';
+import { fwHas, HOLD_MODES, type DmmFunc } from '../device';
+import { dmmCsvParts, dmmRec, logReading, measuredAs, nativeTc, recChanged, shownFunc } from '../dmmlog';
 import { emptyStats } from '../dsp';
 import { sleep } from '../link';
 import type { State } from '../store';
-import { tcCelsius, type TcType } from '../thermocouple';
-import { alive, ctl, download, get, lastSent, link, now, num, on, remote, set } from './core';
+import { tcCelsius, tcOf, type TcType } from '../thermocouple';
+import { alive, ctl, download, get, lastSent, link, now, num, on, onOff, remote, set } from './core';
 
 type Dmm = State['dmm'];
 
@@ -15,19 +15,23 @@ const CONF: Record<DmmFunc, string> = {
   RES: 'CONF:RES', CONT: 'CONF:CONT', DIOD: 'CONF:DIOD', CAP: 'CONF:CAP', TEMP: 'CONF:TEMP',
 };
 
-export function dmmDiff(a: Dmm, b: Dmm): string[] {
-  const c: string[] = [];
-  if (a.func !== b.func) return [CONF[b.func]]; // a function change resets range/hold/rel on the device
-  if (a.auto !== b.auto) c.push(`AUTO ${b.auto ? 'ON' : 'OFF'}`);
+// v022: the meter has its own thermocouple types. The type goes before CONF:TEMP, so the first reading after
+// the function change is already of that type.
+export function dmmDiff(a: Dmm, b: Dmm, v022 = false): string[] {
+  const c = typeCmd(a, b, v022);
+  if (a.func !== b.func) return [...c, CONF[b.func]]; // a function change resets range/hold/rel on the device
+  if (a.auto !== b.auto) c.push(`AUTO ${onOff(b.auto)}`);
   if (!b.auto && (a.range !== b.range || a.auto !== b.auto)) c.push(`RANGe ${b.range + 1}`);
   if (a.holdMode !== b.holdMode) c.push(`SYST:DMM:HOLD:MODE ${b.holdMode}`);
-  if (a.hold !== b.hold) c.push(`SYST:DMM:HOLD ${b.hold ? 'ON' : 'OFF'}`);
-  if (a.rel !== b.rel) c.push(`SYST:DMM:REL ${b.rel ? 'ON' : 'OFF'}`);
+  if (a.hold !== b.hold) c.push(`SYST:DMM:HOLD ${onOff(b.hold)}`);
+  if (a.rel !== b.rel) c.push(`SYST:DMM:REL ${onOff(b.rel)}`);
   // A value selects the Manual junction. Never NONE: that leaves Type K for DC mV, and the MCU
   // junction has no SCPI (meter menu only), so `null` just means "not set from here".
   if (b.cj !== null && a.cj !== b.cj) c.push(`SYST:DMM:TEMP:CJUN ${b.cj}`);
   return c;
 }
+
+const typeCmd = (a: Dmm, b: Dmm, v022: boolean) => (v022 && a.tcType !== b.tcType ? [`SYST:DMM:TEMP:TYPE ${b.tcType ?? 'K'}`] : []);
 
 // dmm::Function, field 0 of SYST:DMM:RES?, in the firmware's order. 13 (Unknown) is none of these.
 const BY_ID: DmmFunc[] = ['VDC', 'VAC', 'RES', 'CONT', 'DIOD', 'CAP', 'ADC', 'AAC', 'MVDC', 'MVAC', 'MADC', 'MAAC', 'TEMP'];
@@ -38,13 +42,19 @@ let lastFunc = '';
 // Outlives the loop: a view change restarts it, and the reading it finds must not be recorded again.
 let lastSeq = NaN;
 const UNIT_Q = 'SYST:DMM:TEMP:UNIT?';
+const TYPE_Q = 'SYST:DMM:TEMP:TYPE?'; // 0.22 level only
 
 export async function flushDmm(a: Dmm, b: Dmm) {
-  const c = dmmDiff(a, b);
+  const c = dmmDiff(a, b, fwHas(get().idn?.fw, 'v022'));
   if (!c.length) return;
-  const conf = c[0].startsWith('CONF');
+  // CONF changes the function, SYST:DMM:TEMP:TYPE (0.22 level) what TEMP converts: either way the reading
+  // in flight is of the old one.
+  const conf = c.some((x) => /^(CONF:|SYST:DMM:TEMP:TYPE )/.test(x));
   confBusy = conf;
-  const err = await ctl(c, conf ? 12000 : 3000).finally(() => { confBusy = false; }); // CONF waits for the meter chip, up to 8 s
+  // CONF waits for the meter chip, up to 8 s. From 0.22.10 a range or AUTO change holds the next reply
+  // until done too (SCPI_DESKTOP.md); harmless earlier, where the reply comes at once.
+  const slow = conf || c.some((x) => /^(AUTO|RANGe) /.test(x));
+  const err = await ctl(c, slow ? 12000 : 3000).finally(() => { confBusy = false; });
   if (!conf) return;
   // Only an accepted CONF changes the function: a refused one leaves the old readings valid. Set after
   // the reply, so a RES? already in flight can't consume discardNext (Link answers batches in order).
@@ -69,22 +79,36 @@ function funcFromDevice(s: string, ranges: number[]): DmmFunc | null {
 async function readDmmCfg(force = false) {
   // FUNC2 FREQ: SYST:DMM:RES? reports the secondary (AC Hz) only after it; the flag is off at boot.
   // *CLS: CJUN? queues -230 when no junction is stored; don't leave it for the console to report.
-  const [func, list, auto, hold, rel, hmode, cjun, unit] = await link.texts(['FUNC2 FREQ', 'FUNC?', 'SYST:DMM:RANG:LIST?', 'AUTO?', 'SYST:DMM:HOLD?', 'SYST:DMM:REL?', 'SYST:DMM:HOLD:MODE?', 'SYST:DMM:TEMP:CJUN?', UNIT_Q, '*CLS']);
+  const v022 = fwHas(get().idn?.fw, 'v022');
+  const [func, list, auto, hold, rel, hmode, cjun, unit, type] = await link.texts(['FUNC2 FREQ', 'FUNC?', 'SYST:DMM:RANG:LIST?', 'AUTO?', 'SYST:DMM:HOLD?', 'SYST:DMM:REL?', 'SYST:DMM:HOLD:MODE?', 'SYST:DMM:TEMP:CJUN?', UNIT_Q, ...(v022 ? [TYPE_Q] : []), '*CLS']);
   const ranges = list.split(',').slice(1).map(Number).filter(Number.isFinite);
   const f = funcFromDevice(func, ranges);
   const fahrenheit = unit === 'F';
-  const temp = f !== null && measuredAs(f, get().tc).func === 'TEMP';
+  const temp = f !== null && measuredAs(f, get().tc, v022).func === 'TEMP';
   if ((func !== lastFunc && lastFunc) || (temp && fahrenheit !== get().fahrenheit)) clearReading();
   lastFunc = func;
   set({ ranges, fahrenheit });
   // The meter still answers its old function while our CONF settles or a newer edit waits to be sent:
   // applying it would undo that edit (and its thermocouple type) before it reaches the meter.
   if (confBusy || unsent()) return;
-  // An app type applies only on DC mV: the meter's keys (mV → Type K) or a refused CONF end it.
-  if (f && f !== 'MVDC' && get().tc) set({ tc: null });
   const holdMode = HOLD_MODES.find((h) => hmode.toUpperCase().startsWith(h));
   const cj = num(cjun); // the stored manual junction; NAN (-230) when none is set
-  remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), auto: on(auto), hold: on(hold), rel: on(rel), cj: Number.isFinite(cj) ? cj : null }, force);
+  remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), ...meterType(v022, type), auto: on(auto), hold: on(hold), rel: on(rel), cj: Number.isFinite(cj) ? cj : null }, force);
+  typeInUse(v022, f);
+}
+
+// The meter's thermocouple type (0.22 level), set on its keys too; nothing when unknown or below the level.
+function meterType(v022: boolean, reply: string | undefined): Partial<Dmm> {
+  const tcType = v022 ? tcOf(reply) : undefined;
+  return tcType === undefined ? {} : { tcType };
+}
+
+// The type in use after a config read. On the 0.22 level the meter's, on its temperature function (from the
+// store after remote(), which keeps a just-sent edit over a stale reply). Below it an app type lives only on
+// DC mV: the meter's keys (mV → Type K) or a refused CONF end it.
+function typeInUse(v022: boolean, f: DmmFunc | null) {
+  if (v022) set({ tc: get().dmm.func === 'TEMP' ? get().dmm.tcType : null });
+  else if (f && f !== 'MVDC' && get().tc) set({ tc: null });
 }
 
 // A local edit of the `dmm` slice not flushed yet (`flush` sets `lastSent` when it sends).
@@ -119,12 +143,14 @@ const waitsForReading = () => typeof document !== 'undefined' && document.hidden
 // True when the meter itself paced this pass (READ? answered a reading).
 async function poll(p: Poll): Promise<boolean> {
   if (!p.cfgDue) { await readDmmCfg(true); p.cfgDue = now() + 1500; }
-  const wait = waitsForReading();
-  const replies = await link.texts(wait ? ['READ?', 'SYST:DMM:RES?', '*CLS'] : ['SYST:DMM:RES?']);
+  const wait = waitsForReading(), type = watchesType();
+  const replies = await link.texts([...(wait ? ['READ?', 'SYST:DMM:RES?', '*CLS'] : ['SYST:DMM:RES?']), ...(type ? [TYPE_Q] : [])]);
   // SYST:DMM:RES?: func id, value, status, sec value, sec qty, range idx, range mode, HOLD, REL, seq, ts
-  const f = replies.at(-1)!.split(',');
+  const f = replies[wait ? 1 : 0].split(',');
   if (f.length >= 10) {
-    if (+f[9] !== lastSeq) await take(p, f);
+    // A type changed on the meter's keys: this reading may be of either type, so it is not used.
+    if (type && typeMoved(replies.at(-1))) { lastSeq = +f[9]; await readDmmCfg(true); }
+    else if (+f[9] !== lastSeq) await take(p, f);
     // Range index is 1-based, 0 = unknown (scpi/meter.cpp): keep the last known one then.
     remote('dmm', { ...(f[6] !== '-1' ? { auto: f[6] === '1' } : {}), ...(+f[5] > 0 ? { range: +f[5] - 1 } : {}), hold: f[7] === '1', rel: f[8] === '1' });
   }
@@ -134,6 +160,11 @@ async function poll(p: Poll): Promise<boolean> {
   }
   return wait && replies[0] !== 'NAN';
 }
+
+// 0.22 level on temperature: the meter's type is read with every reading (one more ~0.5 ms query), since
+// RES? doesn't say which type a temperature is of and the meter's keys can change it while logging.
+const watchesType = () => nativeTc(get()) && get().dmm.func === 'TEMP';
+const typeMoved = (reply: string | undefined) => tcOf(reply) !== undefined && tcOf(reply) !== get().dmm.tcType;
 
 // A reading not seen before.
 async function take(p: Poll, f: string[]) {
@@ -160,16 +191,16 @@ async function readDeviceSide() {
 type Reading = NonNullable<State['reading']>;
 
 // One SYST:DMM:RES? reply in the shown unit.
-function readingOf(f: string[], s: Pick<State, 'fahrenheit' | 'tc' | 'tcCj'>): Reading {
-  return { ...valueOf(f, s), ...(BY_ID[+f[0]] ? measuredAs(BY_ID[+f[0]], s.tc) : {}) };
+function readingOf(f: string[], s: Pick<State, 'fahrenheit' | 'tc' | 'tcCj' | 'idn'>): Reading {
+  return { ...valueOf(f, s), ...(BY_ID[+f[0]] ? measuredAs(BY_ID[+f[0]], s.tc, nativeTc(s)) : {}) };
 }
 
-function valueOf(f: string[], s: Pick<State, 'fahrenheit' | 'tc' | 'tcCj'>): Reading {
+function valueOf(f: string[], s: Pick<State, 'fahrenheit' | 'tc' | 'tcCj' | 'idn'>): Reading {
   const raw = num(f[1]), status = +f[2], sec = num(f[3]);
   // Overload is NAN with status 6; 1E+9 is the sentinel of MEAS?.
   const over = status === 6 || raw >= 9e8;
   const blank = !over && (status === 14 || !Number.isFinite(raw));
-  if (s.tc && BY_ID[+f[0]] === 'MVDC') return tcReading(s.tc, raw, over, blank, f, s);
+  if (s.tc && BY_ID[+f[0]] === 'MVDC' && !nativeTc(s)) return tcReading(s.tc, raw, over, blank, f, s);
   const fahrenheit = s.fahrenheit;
   // Temperature (function 12) is always °C here, the meter converts only its screen. Under REL it is
   // a difference: no +32.

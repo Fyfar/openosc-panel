@@ -1,12 +1,12 @@
 // Bode: host-side sweep. Generator sine → DUT; CH1 = DUT input, CH2 = DUT output.
-import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, fwHas, genMaxHz, MEM_DEPTHS, TRIG_TYPES, VDIV_MV, type Model } from '../device';
+import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, fwHas, genMaxHz, MEM_DEPTHS, TRIG_READ_TYPES, VDIV_MV, type Model } from '../device';
 import { bodeTone, extent, type Frame } from '../dsp';
 import { sleep } from '../link';
 import type { State } from '../store';
 import { ctl, errText, fail, get, link, nearest, num, on, set } from './core';
 import { filesIdle } from './files';
 import { readGen, SHAPE_CMD } from './gen';
-import { byKey, fetchChannel, forgetWav, QUAL_Q, SETTINGS_Q, STATUS_Q, wavRun } from './scope';
+import { byKey, fetchChannel, forgetWav, QUAL_Q, readScopeReplies, SETTINGS_Q, STATUS_Q, wavRun } from './scope';
 
 // The sweep's scope setup, whatever the scope was left at, and what each point sends. Everything these
 // touch (plus the CHANn:SCAL re-ranging) must be put back by scopeRestore: scripts/check-logic.mts checks it.
@@ -32,7 +32,6 @@ export const pointCmds = (f: number, tb: number, lastTb?: number) => [`SOUR:FREQ
 const SAVE_Q = { ...SETTINGS_Q, swe: STATUS_Q.swe, stat: STATUS_Q.stat };
 // mode: TRIG:MODE?, read on FW.qualTrig only ('' before).
 type Saved = Record<keyof typeof SAVE_Q, string> & { mode: string };
-const TRIG_TYPE_IDS: string[] = TRIG_TYPES.map((t) => t.id);
 
 // Puts the scope back as it was before the sweep. Values the device didn't report are skipped.
 export function scopeRestore(s: Saved): string[] {
@@ -53,7 +52,7 @@ export function scopeRestore(s: Saved): string[] {
     `TRIG:EDGE:SLOP ${s.slope.toUpperCase().startsWith('NEG') ? 'NEG' : 'POS'}`, `TRIG:EDGE:NREJ ${on(s.nrej) ? 'ON' : 'OFF'}`,
     // The raw level after the channels are back (it is in ADC codes), still in Edge; the type last, so the
     // band's other level, untouched in Edge, keeps its codes and so its voltage.
-    ...val('TRIG:EDGE:LEV', s.lev), ...(TRIG_TYPE_IDS.includes(s.mode.toUpperCase()) ? [`TRIG:MODE ${s.mode.toUpperCase()}`] : []),
+    ...val('TRIG:EDGE:LEV', s.lev), ...((TRIG_READ_TYPES as string[]).includes(s.mode.toUpperCase()) ? [`TRIG:MODE ${s.mode.toUpperCase()}`] : []),
     // Single is the SING command, never TRIG:SWE SING (see scopeRun).
     ...(swe.startsWith('SING') ? ['SING'] : [`TRIG:SWE ${swe.startsWith('NORM') ? 'NORM' : 'AUTO'}`]),
     ...(s.stat.toUpperCase().startsWith('STOP') ? ['STOP'] : []),
@@ -177,8 +176,14 @@ async function sweepPoint(f: number, vdiv: number[], probe: number[], prevF?: nu
 // WAV:SEQ? first holds a record, so the reads run in the held-frame window (~1 ms each, ~42 ms without);
 // the setup commands after them release it. With no newer record it waits ≤ 1 s (-230: ctl's *CLS).
 async function readSaved(qual: boolean): Promise<Saved> {
+  let head = ['WAV:SEQ?'];
+  if (fwHas(get().idn?.fw, 'v022')) {
+    const r = await readScopeReplies(true, head); // grouped: run state is in ACQ:STAT?
+    if (r?.settings) return { ...r.settings, swe: r.status.swe, stat: r.status.stat, mode: r.qual?.type ?? '' };
+    head = []; // that read failed, but its WAV:SEQ? still holds the record; a second would wait ≤ 1 s for a newer one
+  }
   const save = Object.values(SAVE_Q);
-  const vals = (await link.texts(['WAV:SEQ?', ...save, ...(qual ? [QUAL_Q.type] : [])])).slice(1);
+  const vals = (await link.texts([...head, ...save, ...(qual ? [QUAL_Q.type] : [])])).slice(head.length);
   return { ...byKey(SAVE_Q, vals), mode: qual ? vals[save.length] : '' };
 }
 

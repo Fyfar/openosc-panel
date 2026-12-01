@@ -9,6 +9,7 @@ export const set = (p: Partial<State>) => useDev.setState(p);
 export const now = () => performance.now();
 export const num = (s: string) => parseFloat(s);
 export const on = (s: string) => s === '1' || s.toUpperCase() === 'ON';
+export const onOff = (v: boolean) => (v ? 'ON' : 'OFF');
 export const finite = (x: string, fallback: number) => (Number.isFinite(num(x)) ? num(x) : fallback);
 export const nearest = (list: number[], v: number) => list.reduce((b, x) => (Math.abs(Math.log(x / v)) < Math.abs(Math.log(b / v)) ? x : b), list[0]);
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));

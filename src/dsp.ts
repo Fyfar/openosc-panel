@@ -167,11 +167,14 @@ export function bodeResults(pts: BodePt[]): BodeResults {
 }
 
 // The device's readout set (WAV:MEAS? order, SCPI_DESKTOP.md) plus rise time, which only the
-// browser computes. NaN = not measured. src: EDGE/SPEC/CNT from the device, HOST when computed here.
+// browser computes. NaN = not measured. src: EDGE/SPEC/CNT/CNT? from the device, HOST when computed here.
 export type Meas = {
   freq: number; period: number; vpp: number; amp: number; top: number; base: number; max: number; min: number;
   mean: number; rms: number; acRms: number; duty: number; edges: number; rise: number; clipped: boolean; src: string;
 };
+
+// SPEC: estimated from the spectrum; CNT?: an approximate hardware count (0.22.0, upstream #171). CNT is exact.
+export const approxFreq = (src: string) => src === 'SPEC' || src === 'CNT?';
 
 export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise'] as const;
 export type MeasKey = (typeof MEAS_KEYS)[number];

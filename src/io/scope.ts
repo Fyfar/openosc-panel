@@ -1,9 +1,9 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
-import { fwHas, isBand, TIMEBASES, TRIG_TYPES, VDIV_MV, type TrigWhen } from '../device';
+import { fwHas, isBand, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, type TrigWhen } from '../device';
 import { addMeas, measure, type Frame, type Meas, type MeasStat, type RecordWindow } from '../dsp';
 import { sleep, type Run } from '../link';
 import type { DecEvent, Decoder, DecRes, DecTable, State } from '../store';
-import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, remote, set } from './core';
+import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, onOff, remote, set } from './core';
 
 type Scope = State['scope'];
 type Status = State['scopeStatus'];
@@ -77,7 +77,7 @@ function scopeDiff(a: Scope, b: Scope): string[] {
   const c: string[] = [];
   b.ch.forEach((B, i) => {
     const A = a.ch[i], n = `CHAN${i + 1}`, vd = (B.vdivMv * B.probe) / 1000;
-    if (A.on !== B.on) c.push(`${n}:DISP ${B.on ? 'ON' : 'OFF'}`);
+    if (A.on !== B.on) c.push(`${n}:DISP ${onOff(B.on)}`);
     if (A.coup !== B.coup) c.push(`${n}:COUP ${B.coup}`);
     if (A.probe !== B.probe) c.push(`${n}:PROB ${B.probe}`);
     const scal = A.vdivMv !== B.vdivMv || A.probe !== B.probe;
@@ -90,7 +90,7 @@ function scopeDiff(a: Scope, b: Scope): string[] {
   c.push(...trigDiff(a.trig, b.trig, qualTrig()));
   if (a.sweep !== b.sweep && b.sweep !== 'SING') c.push(`TRIG:SWE ${b.sweep}`);
   if (a.mdepth !== b.mdepth) c.push(`ACQ:MDEP ${b.mdepth}`);
-  if (a.roll !== b.roll) c.push(`ACQ:ROLL ${b.roll ? 'ON' : 'OFF'}`);
+  if (a.roll !== b.roll) c.push(`ACQ:ROLL ${onOff(b.roll)}`);
   if (a.interleave !== b.interleave) c.push(`ACQ:INT ${b.interleave}`);
   return c;
 }
@@ -111,7 +111,7 @@ export function trigDiff(t: Trig, u: Trig, qual: boolean): string[] {
   if (qual) c.push(...qualDiff(t, u));
   if (band) c.push(...bandCmds(t, u));
   else if (t.level !== u.level) c.push(`TRIG:EDGE:LEV ${volts(u.level)}`);
-  if (t.nrej !== u.nrej) c.push(`TRIG:EDGE:NREJ ${u.nrej ? 'ON' : 'OFF'}`);
+  if (t.nrej !== u.nrej) c.push(`TRIG:EDGE:NREJ ${onOff(u.nrej)}`);
   if (t.pos !== u.pos) c.push(`TRIG:POS ${u.pos}`);
   return c;
 }
@@ -189,17 +189,60 @@ const sweepOf = (r: string): Scope['sweep'] => (r.startsWith('SING') ? 'SING' : 
 // window and the next frame read gets that record: 10 queries 383 → 46 ms (ZT703S, 0.21.19). With no
 // newer record it waits up to 1 s (-230, cleared by the *CLS); the first frame waits for one anyway.
 async function readScope(force = false, settings = true, lease = false) {
-  const status = Object.values(STATUS_Q), base = Object.values(SETTINGS_Q), qual = settings && qualTrig();
-  const more = settings ? [...base, ...(qual ? Object.values(QUAL_Q) : [])] : [];
-  const head = lease ? ['WAV:SEQ?'] : [];
-  // *CLS: the counter queues -230 when there's no signal; don't let the queue fill.
-  const vals = (await link.texts([...head, ...status, ...more, '*CLS'])).slice(head.length);
-  const s = byKey(STATUS_Q, vals), swe = s.swe.toUpperCase();
-  const at = status.length + base.length;
-  const q = qual ? byKey(QUAL_Q, vals.slice(at)) : null;
-  if (settings) remote('scope', { ...settingsOf(byKey(SETTINGS_Q, vals.slice(status.length, at)), q), sweep: sweepOf(swe) }, force);
+  const r = await readScopeReplies(settings, lease ? ['WAV:SEQ?'] : []);
+  if (!r) return;
+  const swe = r.status.swe.toUpperCase();
+  if (r.settings) remote('scope', { ...settingsOf(r.settings, r.qual), sweep: sweepOf(swe) }, force);
   else if (swe !== 'NAN') remote('scope', { sweep: sweepOf(swe) }, force);
-  applyStatus(s, swe);
+  applyStatus(r.status, swe);
+}
+
+// The status, settings and qualified-trigger replies by key, after the `head` queries. On the 0.22 level
+// the meter's grouped ACQ:STAT? / ACQ:SETT? (0.22.9) answer the same fields in the same order, `|` between
+// them, one device pass each instead of 35 (scpi/scope.cpp StatusFields / SettingFields). null: a grouped
+// reply too short to trust; that read is dropped and the session goes back to single queries.
+type ScopeReplies = { status: StatusReply; settings: Settings | null; qual: QualReply | null };
+export async function readScopeReplies(settings: boolean, head: string[] = []): Promise<ScopeReplies | null> {
+  if (groupedReads()) return readGrouped(settings, head);
+  const qual = settings && qualTrig();
+  const more = settings ? [...Object.values(SETTINGS_Q), ...(qual ? Object.values(QUAL_Q) : [])] : [];
+  // *CLS: the counter queues -230 when there's no signal; don't let the queue fill.
+  const vals = (await link.texts([...head, ...Object.values(STATUS_Q), ...more, '*CLS'])).slice(head.length);
+  return splitReplies(vals, settings, qual);
+}
+
+const STATUS_N = Object.keys(STATUS_Q).length, SETTINGS_N = Object.keys(SETTINGS_Q).length, QUAL_N = Object.keys(QUAL_Q).length;
+
+function splitReplies(vals: string[], settings: boolean, qual: boolean): ScopeReplies {
+  const at = STATUS_N + SETTINGS_N;
+  return {
+    status: byKey(STATUS_Q, vals),
+    settings: settings ? byKey(SETTINGS_Q, vals.slice(STATUS_N, at)) : null,
+    qual: settings && qual ? byKey(QUAL_Q, vals.slice(at)) : null,
+  };
+}
+
+// The connection (`link.opens`) whose grouped reply came back short: single queries until the next one.
+let groupedOff = -1;
+const groupedReads = () => fwHas(get().idn?.fw, 'v022') && link.opens !== groupedOff;
+
+async function readGrouped(settings: boolean, head: string[]): Promise<ScopeReplies | null> {
+  const [stat, sett] = (await link.texts([...head, 'ACQ:STAT?', ...(settings ? ['ACQ:SETT?'] : []), '*CLS'])).slice(head.length);
+  const status = fields(stat, STATUS_N), rest = settings ? fields(sett, SETTINGS_N + QUAL_N) : [];
+  if (status && rest) return splitReplies([...status, ...rest], settings, true); // ACQ:SETT? always carries the qualified fields
+  // A whole NAN is a query that failed this once (busy, -230): drop the read. Too few fields: the format moved.
+  if (stat !== 'NAN' && sett !== 'NAN') {
+    groupedOff = link.opens;
+    console.warn('[openosc] grouped scope reply too short; single queries for this connection', { stat, sett });
+  }
+  return null;
+}
+
+// The first `n` fields of a grouped reply; fields a later firmware appends are ignored. Commas stay inside
+// a field (ACQ:INT:STAT?, ACQ:PROG?, MEAS:FCNT:QUAL?).
+function fields(reply: string, n: number): string[] | null {
+  const f = reply.split('|');
+  return f.length >= n ? f.slice(0, n) : null;
 }
 
 function applyStatus(r: StatusReply, swe: string) {
@@ -217,13 +260,12 @@ function applyStatus(r: StatusReply, swe: string) {
   if (!on(r.rem)) due.settings = 0; // Remote ended on the device (MENU hold): its keys may have moved things
 }
 
-const TRIG_TYPE_IDS = TRIG_TYPES.map((t) => t.id);
 const TRIG_WHENS: TrigWhen[] = ['ANY', 'LESS', 'GRE', 'INS', 'OUTS'];
 const oneOf = <T extends string>(r: string, all: readonly T[], cur: T) => all.find((x) => x === r.toUpperCase()) ?? cur;
 
 function qualOf(r: QualReply, t: Scope['trig']): Partial<Scope['trig']> {
   return {
-    type: oneOf(r.type, TRIG_TYPE_IDS, t.type), when: oneOf(r.when, TRIG_WHENS, t.when),
+    type: oneOf(r.type, TRIG_READ_TYPES, t.type), when: oneOf(r.when, TRIG_WHENS, t.when),
     tLow: finite(r.tLow, t.tLow), tUpp: finite(r.tUpp, t.tUpp), lvLow: finite(r.lvLow, t.lvLow), lvHigh: finite(r.lvHigh, t.lvHigh),
   };
 }

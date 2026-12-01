@@ -2,9 +2,9 @@ import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import uPlot from 'uplot';
-import { DMM_FUNCS, dmmBase, dmmLabel, dmmLimits, dmmScale, hazard, HOLD_MODES, MODELS, scaleFor, type DmmFunc } from '../device';
-import { fmtCharge, fmtStable } from '../format';
-import { TC_TYPES, type TcType } from '../thermocouple';
+import { DMM_FUNCS, dmmBase, dmmLabel, dmmFormatter, dmmLimits, dmmScale, fwHas, hazard, HOLD_MODES, MODELS, scaleFor, type DmmFunc } from '../device';
+import { dmmRangeText, fmtCharge, fmtStable, type DmmFormat } from '../format';
+import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
 import { heldIdx, histogram, stdDev, windowExtent, yFloor } from '../dsp';
 import * as io from '../io';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
@@ -51,7 +51,8 @@ export function Dmm() {
   const recordedSc = useRecordedScale(sc);
   const ac = dmm.func.endsWith('AC');
 
-  const shown = reading === null ? '- - - -' : reading.over ? 'OL' : reading.blank || reading.v === null ? '----' : (reading.v / sc.div).toFixed(sc.dp);
+  const format = useDev((s) => dmmFormatter(s.idn?.fw, func));
+  const shown = readoutText(reading, sc, format);
   const live = reading !== null && !reading.blank && !reading.over;
   const n = dstats.n;
 
@@ -78,9 +79,9 @@ export function Dmm() {
               )}
               style={live ? { textShadow: `0 0 28px color-mix(in srgb, var(--color-${dmm.hold ? 'amber' : 'accent'}) var(--glow-text), transparent)` } : undefined}
             >
-              {shown}
+              {shown.text}
             </span>
-            <span className="mb-2 font-mono text-3xl font-semibold text-muted">{sc.unit}</span>
+            <span className="mb-2 font-mono text-3xl font-semibold text-muted">{shown.unit}</span>
           </div>
           <Warnings />
           <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
@@ -122,11 +123,13 @@ export function Dmm() {
   );
 }
 
-// K is the meter's own conversion (its manual junction is a meter setting); the other types are DC mV
-// converted here with a junction that stays in the panel.
+// K is the meter's own conversion (its manual junction is a meter setting). The other types: on the 0.22
+// level the meter's too, with its junction; below it DC mV converted here with a junction that stays in the panel.
 function ThermocouplePanel() {
   const shown = useDev((s) => io.shownFunc(s).func === 'TEMP' || s.junctionNeeded);
   const tc = useDev((s) => io.shownFunc(s).tc);
+  const native = useDev((s) => fwHas(s.idn?.fw, 'v022'));
+  const noTemp = useDev((s) => native && io.shownFunc(s).func === 'TEMP' && !!io.liveReading(s)?.blank);
   const cj = useDev((s) => s.dmm.cj);
   const tcCj = useDev((s) => s.tcCj);
   const patch = useDev((s) => s.patch);
@@ -136,7 +139,7 @@ function ThermocouplePanel() {
     <Panel title="Thermocouple">
       <div className="space-y-2">
         <Seg size="xs" className="w-full" value={tc ?? 'K'} options={TC_TYPES.map((id) => ({ id, label: id }))} onChange={io.setThermocouple} />
-        {tc ? (
+        {tc && !native ? (
           <>
             <JunctionField label="Junction °C" value={tcCj} onCommit={(v) => setView({ tcCj: v })} />
             <p className="text-[11px] text-muted">The meter measures DC mV; the panel converts it (NIST ITS-90) with this junction temperature, which stays in the panel.</p>
@@ -147,9 +150,18 @@ function ThermocouplePanel() {
             <p className="text-[11px] text-muted">Entering a value switches the meter to this manual junction. Back to the built-in sensor: MENU → Measurement → Junction source on the meter.</p>
           </>
         )}
+        {noTemp && <p role="alert" className="text-[11px] text-amber">{noTempHint(tc ?? 'K')}</p>}
       </div>
     </Panel>
   );
+}
+
+// The meter gives no temperature: the panel can't tell which junction it uses (manual or its own sensor;
+// no SCPI for the source), so it names the window, not a value.
+function noTempHint(t: 'K' | TcType): string {
+  const w = junctionWindow(t);
+  if (!w) return 'No temperature: the meter needs a cold junction, a manual one or its own sensor.';
+  return `No temperature: for type ${t} the meter's cold junction, manual or its own sensor, must be from ${w[0]} to ${w[1]} °C.`;
 }
 
 // The firmware's junction range and step, −50.0 … 100.0 °C in 0.1 °C (TemperatureSettings, else -222);
@@ -227,6 +239,13 @@ function useProbeWarning(func: DmmFunc) {
 
 type Scale = ReturnType<typeof dmmScale>;
 
+function readoutText(reading: State['reading'], sc: Scale, format: DmmFormat): { text: string; unit: string } {
+  if (reading === null) return { text: '- - - -', unit: sc.unit };
+  if (reading.over) return { text: 'OL', unit: sc.unit };
+  if (reading.blank || reading.v === null) return { text: '----', unit: sc.unit };
+  return format(reading.v, sc);
+}
+
 // Chart and statistics are in the recording's unit and decimals, whatever the meter measures now.
 function useRecordedScale(live: Scale): Scale {
   const recorded = useDev((s) => s.recorded);
@@ -239,9 +258,10 @@ const CHARGED: DmmFunc[] = ['ADC', 'MADC'];
 function Statistics({ sc }: { sc: Scale }) {
   const dstats = useDev((s) => s.dstats);
   const charged = useDev((s) => s.recorded !== null && CHARGED.includes(s.recorded.func));
+  const format = useDev((s) => dmmFormatter(s.idn?.fw, s.recorded?.func));
   const n = dstats.n;
   // Average and σ resolve below one display count, so they get two extra decimals.
-  const fmt = (x: number, extra = 0) => (n ? `${(x / sc.div).toFixed(sc.dp + extra)} ${sc.unit}` : '—');
+  const fmt = (x: number, extra = 0) => (n ? Object.values(format(x, sc, extra)).join(' ') : '—');
   return (
     <Panel title="Statistics">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-6">
@@ -373,7 +393,7 @@ function ChartNotes({ manual, trace, x0, x1, sc }: { manual: { lo: number; hi: n
   );
 }
 
-const fmtIn = (x: number, sc: Scale) => `${(x / sc.div).toFixed(sc.dp)} ${sc.unit}`;
+const fmtIn = (x: number, sc: Scale) => Object.values(dmmRangeText(x, sc)).join(' '); // chart text: the axis's unit
 
 // An empty chart names the start control as it reads now, or, armed, the condition it waits for.
 function EmptyNote({ sc }: { sc: Scale }) {

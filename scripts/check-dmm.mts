@@ -7,7 +7,12 @@ import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
 import { dmmRec, liveReading, logMatches, setDmmFunc, setThermocouple, startDmmLog } from '../src/dmmlog.ts';
 import { dmmLoop, flushDmm } from '../src/io/dmm.ts';
 import { useDev } from '../src/store.ts';
-import { check, dmmCsv, fakePort, freshDmm, IDN, passed, recValues, until } from './fake-device.mts';
+import { check, distinct, dmmCsv, fakePort, freshDmm, IDN, passed, recValues, until } from './fake-device.mts';
+
+const DMM_0_21_19 = [
+  '*CLS', 'AUTO', 'AUTO?', 'FUNC2', 'FUNC?', 'RANGe', 'SYST:DMM:HOLD:MODE?', 'SYST:DMM:HOLD?', 'SYST:DMM:RANG:LIST?',
+  'SYST:DMM:REL?', 'SYST:DMM:RES?', 'SYST:DMM:TEMP:CJUN?', 'SYST:DMM:TEMP:UNIT?', 'SYST:ERR?', 'SYST:REM?',
+];
 
 // --- the DMM loop keeps polling after a query times out (it used to die silently), and turns
 // on the secondary reading: the firmware reports it only after FUNC2 FREQ (session flag, off at boot)
@@ -315,6 +320,103 @@ import { check, dmmCsv, fakePort, freshDmm, IDN, passed, recValues, until } from
   assert.deepEqual([useDev.getState().dmm.func, useDev.getState().tc], ['TEMP', null], 'K is the meter\'s own');
   useDev.setState({ dmm: { ...useDev.getState().dmm, func: 'VDC' } });
   check(3);
+}
+
+// --- 0.22 level: the meter converts every type (SYST:DMM:TEMP:TYPE) with its own junction; the panel
+// follows a type changed on the meter's keys
+{
+  const m = { func: '"VOLT"', id: 0, type: 'K', was: 'K', cj: '22.5', nan: false }; // was: the type the next reading is of
+  let seq = 0;
+  const dev = fakePort((c) => {
+    if (c.startsWith('SYST:DMM:TEMP:TYPE ')) m.type = c.slice(19); // the reading after it is still of the old type
+    if (c.startsWith('SYST:DMM:TEMP:CJUN ')) m.cj = c.slice(19);
+    if (c === 'CONF:TEMP') Object.assign(m, { func: '"TEMP"', id: 12 });
+    if (c === 'SYST:DMM:RES?') {
+      const value = m.nan ? 'NAN' : m.id === 12 ? { J: '100', N: '200' }[m.was] ?? '25' : '0.001'; // each type its own °C
+      m.was = m.type;
+      return `${m.id},${value},0,NAN,0,1,1,0,0,${++seq},0`;
+    }
+    const cfg: Record<string, string> = {
+      'FUNC?': m.func, 'SYST:DMM:RANG:LIST?': '1,1000', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
+      'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': m.cj, 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:DMM:TEMP:TYPE?': m.type,
+      'SYST:REM?': '0', 'SYST:ERR?': '0,"No error"', '*IDN?': IDN,
+    };
+    return cfg[c] ?? null;
+  });
+  const s = () => useDev.getState();
+  useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.22.15' }, tc: null, reading: null, link: 'connected' });
+  remote('dmm', { func: 'VDC', tcType: null, cj: 22.5 }, true);
+  await link.open(dev.port);
+  runLoop('dmm', dmmLoop);
+  await until(() => (s().reading?.seq ?? 0) >= 2, '0.22.15 meter reads');
+  setThermocouple('J');
+  await until(() => liveReading(s())?.tc === 'J' && liveReading(s())?.v === 100, 'type J: the meter\'s own 100 °C', 4000);
+  assert.deepEqual(dev.written.filter((c) => /^(SYST:DMM:TEMP:TYPE |CONF:)/.test(c)), ['SYST:DMM:TEMP:TYPE J', 'CONF:TEMP'], 'type first, then CONF:TEMP; never DC mV');
+  assert.equal(liveReading(s())?.sec, null, 'no millivolt secondary');
+  useDev.getState().patch('dmm', { cj: 22.4 });
+  await until(() => dev.written.includes('SYST:DMM:TEMP:CJUN 22.4'), 'the junction is the meter\'s for type J too');
+  startDmmLog();
+  await until(() => s().recorded?.tc === 'J', 'logging type J');
+  const seen: string[] = []; // every reading the panel shows: type and value
+  const unseen = useDev.subscribe((st, prev) => { if (st.reading !== prev.reading && st.reading?.v != null) seen.push(`${st.reading.tc}:${st.reading.v}`); });
+  m.type = 'N'; // turned on the meter's keys
+  await until(() => s().tc === 'N', 'the panel follows a type set on the meter', 4000);
+  await until(() => !s().logging, 'a type change stops logging at its first reading, as any function change');
+  const values = recValues().filter(Number.isFinite); // NaN: a break, not a reading
+  assert.ok(s().recorded?.tc === 'J' && values.length > 0 && values.every((v) => v === 100), `the J recording holds no type N reading: ${recValues()}`);
+  // The type picked in the panel: the reading in flight (of the old type) is not shown under the new one.
+  setThermocouple('J');
+  await until(() => liveReading(s())?.v === 100, 'J again from the panel', 4000);
+  assert.ok(!seen.includes('N:100') && !seen.includes('J:200'), `no reading under the other type's name: ${seen.join(' ')}`);
+  unseen();
+  m.nan = true; // junction outside the type's window
+  await until(() => liveReading(s())?.blank === true, 'no temperature reads blank, not a value', 3000);
+  await stopLoop();
+  await link.close();
+  useDev.setState({ tc: null, link: 'disconnected' });
+  check(6);
+  await freshDmm();
+}
+
+// --- 0.22.10+: a range or AUTO change holds the meter's next reply until done (up to 8 s): no timeout
+{
+  let ranging = false;
+  const dev = fakePort((c) => {
+    if (c.startsWith('RANGe ')) ranging = true;
+    if (c === 'SYST:ERR?' && ranging) { ranging = false; return { after: 6000, reply: '0,"No error"' }; }
+    return c === 'SYST:ERR?' ? '0,"No error"' : c === 'FUNC?' ? '"RES"' : c.includes('?') ? '0' : null;
+  });
+  await link.open(dev.port);
+  const v = { ...useDev.getState().dmm, func: 'RES' as const, auto: true, range: 0 };
+  const t0 = performance.now();
+  await flushDmm(v, { ...v, auto: false, range: 2 });
+  assert.ok(performance.now() - t0 > 5500 && useDev.getState().error === null, 'a 6 s range change is waited for, not a timeout');
+  assert.equal(await link.q('FUNC?'), '"RES"', 'the next query still pairs with its reply');
+  check(2);
+  await link.close();
+}
+
+// --- 0.21.19 gets exactly the commands it got before 0.22 support: one loop on temperature, a range change
+{
+  let seq = 0;
+  const cfg: Record<string, string> = {
+    'FUNC?': '"TEMP"', 'SYST:DMM:RANG:LIST?': '1,1000', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
+    'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': '22.5', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:REM?': '0',
+    '*IDN?': IDN, 'SYST:ERR?': '0,"No error"',
+  };
+  const dev = fakePort((c) => (c === 'SYST:DMM:RES?' ? `12,25.1,0,NAN,0,1,1,0,0,${++seq},0` : cfg[c] ?? null));
+  useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.21.19' }, tc: null });
+  remote('dmm', { func: 'TEMP' }, true); // as connect leaves it: store and lastSent agree
+  await link.open(dev.port);
+  runLoop('dmm', dmmLoop);
+  await until(() => dev.written.includes('SYST:REM?'), 'DMM loop on 0.21.19 reaches its device-side poll (1.5 s)', 4000);
+  await stopLoop();
+  const v = useDev.getState().dmm;
+  await flushDmm({ ...v, auto: true }, { ...v, auto: false, range: 0 });
+  await link.close();
+  assert.deepEqual(distinct(dev.written), DMM_0_21_19, 'DMM commands on 0.21.19 unchanged');
+  check();
+  await freshDmm();
 }
 
 passed('check-dmm');

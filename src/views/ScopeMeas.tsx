@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { stdDev, type MeasKey, type MeasStat } from '../dsp';
+import { approxFreq, stdDev, type MeasKey, type MeasStat } from '../dsp';
 import { fmtStable } from '../format';
 import * as io from '../io';
 import { MEAS_MAX, MEAS_PICKS, useDev, type MeasPick } from '../store';
@@ -32,6 +32,7 @@ const SRC_HINT: Record<string, string> = {
   EDGE: 'device: from edges in the screen window',
   SPEC: 'device: estimated from the spectrum (fewer than 8 points per period)',
   CNT: 'device: hardware counter',
+  'CNT?': 'device: approximate hardware count (not a clean count, or ended before the record)',
   NONE: 'device: no frequency found',
   HOST: 'computed in the browser from the live frame',
 };
@@ -88,13 +89,14 @@ export function MeasTable() {
             exps.current.set(id, now.exp);
             const st = k === 'fc' ? undefined : io.scopeData.stats.get(id);
             const src = io.scopeData.meas[ch]?.src ?? '';
+            const approx = (k === 'freq' || k === 'period') && approxFreq(src) && now.text !== '—';
             const hint = k === 'freq' ? SRC_HINT[src] ?? src : k === 'fc' && trigSrc === ch + 1 && qual ? `${spec.hint} · ${qual}` : spec.hint;
             return (
               <tr key={id}>
                 <td className="py-0.5 pr-2 whitespace-nowrap" title={hint}>
                   <span className="font-bold" style={{ color: CH_COLOR[ch] }}>CH{ch + 1}</span> <span className="text-muted">{spec.l}</span>
                 </td>
-                <td className={clsx(TD, 'text-fg')}>{now.text}</td>
+                <td className={clsx(TD, 'text-fg')}>{approx ? `≈ ${now.text}` : now.text}</td>
                 <StatCells spec={spec} st={st} exp={now.exp} />
               </tr>
             );

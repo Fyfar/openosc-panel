@@ -13,7 +13,8 @@ const WHEN_LABEL: Record<TrigWhen, string> = { ANY: 'Any', LESS: '< max', GRE: '
 
 // One line for the top bar, the Trigger section and the PNG: "Runt ↑ CH1 1 V–2 V", "Pulse ↑ <50 µs CH1 2 V".
 export function trigText(t: ScopeTrig): string {
-  const name = t.type === 'SLOP' ? (t.slope === 'POS' ? 'Rise' : 'Fall') : t.type === 'EDGE' ? '' : TRIG_TYPES.find((x) => x.id === t.type)!.label;
+  if (t.type === 'VID') return `Video CH${t.src}`; // its settings live on the meter only
+  const name = t.type === 'SLOP' ? (t.slope === 'POS' ? 'Rise' : 'Fall') : t.type === 'EDGE' ? '' : TRIG_TYPES.find((x) => x.id === t.type)?.label;
   const arrow = t.type === 'SLOP' ? '' : t.slope === 'POS' ? '↑' : '↓';
   const level = isBand(t.type) ? `${fmtVolt(t.lvLow)}–${fmtVolt(t.lvHigh)}` : fmtVolt(t.level);
   return [name, arrow, t.type === 'EDGE' ? '' : condText(t), `CH${t.src}`, level].filter(Boolean).join(' ');
@@ -33,7 +34,7 @@ function polarity(type: TrigType) {
 
 export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m: string) => void }) {
   const qual = useDev((st) => fwHas(st.idn?.fw, 'qualTrig'));
-  const t = s.trig, band = isBand(t.type), pol = polarity(t.type);
+  const t = s.trig, band = isBand(t.type), pol = polarity(t.type), video = t.type === 'VID';
   const setT = (p: Partial<ScopeTrig>) => set({ trig: { ...t, ...p } });
   const need = qual ? undefined : `Needs OpenOSC ${FW.qualTrig} or newer`;
   // TIM:OFFS and TRIG:POS set the same firmware value (the trigger position), so both go to centre.
@@ -42,20 +43,25 @@ export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m:
     <div className="space-y-3">
       <Row label="Type">
         <Seg size="xs" value={t.type} onChange={(type) => setT({ type })}
-          options={TRIG_TYPES.map((o) => ({ ...o, disabled: o.id !== 'EDGE' && !qual, title: o.id === 'EDGE' ? undefined : need }))} />
+          options={[
+            ...TRIG_TYPES.map((o) => ({ ...o, disabled: o.id !== 'EDGE' && !qual, title: o.id === 'EDGE' ? undefined : need })),
+            ...(video ? [{ id: 'VID' as const, label: 'Video', disabled: true, title: 'Set on the meter: standard, sync and line are changed there' }] : []),
+          ]} />
       </Row>
-      <Row label={pol.label}>
-        <Seg size="xs" value={t.slope} options={[{ id: 'POS', label: pol.pos }, { id: 'NEG', label: pol.neg }]} onChange={(slope) => setT({ slope })} />
-      </Row>
+      {!video && (
+        <Row label={pol.label}>
+          <Seg size="xs" value={t.slope} options={[{ id: 'POS', label: pol.pos }, { id: 'NEG', label: pol.neg }]} onChange={(slope) => setT({ slope })} />
+        </Row>
+      )}
       <Row label="Sweep">
         <Seg size="xs" value={s.sweep} options={[...SWEEPS]} onChange={(sweep) => (sweep === 'SING' ? void io.scopeSingle() : set({ sweep }))} />
       </Row>
-      {band ? <BandLevels s={s} setT={setT} /> : <LevelSlider s={s} v={t.level} label="Level" onChange={(level) => setT({ level })} />}
-      {t.type !== 'EDGE' && <TimeCondition t={t} setT={setT} say={say} />}
+      {!video && (band ? <BandLevels s={s} setT={setT} /> : <LevelSlider s={s} v={t.level} label="Level" onChange={(level) => setT({ level })} />)}
+      {t.type !== 'EDGE' && !video && <TimeCondition t={t} setT={setT} say={say} />}
       <Slider label="Position" value={t.pos} min={0} max={100} step={0.5} show={`${t.pos.toFixed(1)} %`} onChange={(pos) => setT({ pos })} />
       <Toggle label="Noise reject" on={t.nrej} onChange={(nrej) => setT({ nrej })} />
       <div className="flex gap-2">
-        {!band && <Trigger50 s={s} set={set} say={say} />}
+        {!band && !video && <Trigger50 s={s} set={set} say={say} />}
         <Btn className="flex-1" title="Trigger mark to the middle of the screen (pretrigger 50 %)" onClick={center}>Center trigger</Btn>
       </div>
     </div>

@@ -4,6 +4,16 @@
 export const TC_TYPES = ['K', 'B', 'E', 'J', 'N', 'R', 'S', 'T'] as const;
 export type TcType = Exclude<(typeof TC_TYPES)[number], 'K'>;
 
+// The cold junction a type converts with on the meter (0.22.12, SCPI_DESKTOP.md: K any, B 0–100 °C, others
+// −40–100 °C); outside it the meter gives no temperature. null: any.
+export const junctionWindow = (t: 'K' | TcType): [number, number] | null => (t === 'K' ? null : t === 'B' ? [0, 100] : [-40, 100]);
+// A SYST:DMM:TEMP:TYPE? reply as the store keeps it: null for K, undefined for anything unknown.
+export function tcOf(reply: string | undefined): TcType | null | undefined {
+  const t = reply?.trim().toUpperCase();
+  if (t === 'K') return null;
+  return TC_TYPES.find((x): x is TcType => x === t && x !== 'K');
+}
+
 // NIST SRD 60 (public domain): EMF in mV against a 0 °C junction, per segment [from °C, to °C, c0, c1, …].
 const NIST: Record<TcType, number[][]> = {
   B: [

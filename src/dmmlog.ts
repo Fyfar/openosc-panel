@@ -1,6 +1,6 @@
 // DMM logging rules, apart from SCPI: which function the panel shows, which readings join the
 // recording, and the start/stop trigger. io/dmm.ts parses each reading and hands it to logReading.
-import { dmmBase, dmmLabel, dmmScale, type DmmFunc } from './device';
+import { dmmBase, dmmLabel, dmmScale, fwHas, type DmmFunc } from './device';
 import { addStat } from './dsp';
 import { Recording, REC_MAX } from './recording';
 import { NO_TRIG, useDev, type Cond, type State, type Trig } from './store';
@@ -14,11 +14,14 @@ export const dmmRec = new Recording();
 // Spread into the `set()` of every change to `dmmRec`, or the chart keeps drawing the old one.
 export const recChanged = () => ({ recRev: get().recRev + 1 });
 
-// What a reading of this function id is with the app's type: DC mV becomes that type's temperature.
-export const measuredAs = (func: DmmFunc, tc: TcType | null) => (tc && func === 'MVDC' ? { func: 'TEMP' as const, tc } : { func, tc: null });
+// What a reading of this function id is with the panel's type other than K: below the 0.22 level DC mV
+// converted here (the meter's own TEMP is then type K), on it the meter's TEMP of that type.
+export const measuredAs = (func: DmmFunc, tc: TcType | null, native: boolean) =>
+  tc && func === (native ? 'TEMP' : 'MVDC') ? { func: 'TEMP' as const, tc } : { func, tc: null };
+export const nativeTc = (s: Pick<State, 'idn'>) => fwHas(s.idn?.fw, 'v022');
 
 // The function the panel shows: the store's, with the app's type (before the meter confirms it too).
-export const shownFunc = (s: State) => measuredAs(s.dmm.func, s.tc);
+export const shownFunc = (s: State) => measuredAs(s.dmm.func, s.tc, nativeTc(s));
 
 // The reading if it is of the function the panel shows: after a click, the old function's last reading
 // would show under the new label (and could raise the voltage warning) until the CONF settles.
@@ -30,7 +33,7 @@ export const liveReading = (s: State) => {
 // One new reading of meter function `id` (`v` null = OL or blank): the trigger and the recording.
 // `range`: the reading's own range index, 1-based, 0 = unknown. `joins`: false under REL or HOLD.
 export function logReading(id: DmmFunc, v: number | null, range: number, joins: boolean) {
-  const { func, tc } = measuredAs(id, get().tc);
+  const { func, tc } = measuredAs(id, get().tc, nativeTc(get()));
   if (!trigFits(get().trig, func, get().fahrenheit, tc)) set({ trig: NO_TRIG, armed: false });
   const { armed, trig } = get();
   if (armed) watchStart(trig.start, v);
@@ -147,14 +150,22 @@ export function dmmCsvParts(): string[] {
 // A function click: the panel's function buttons, also the way out of an app thermocouple type.
 export function setDmmFunc(func: DmmFunc) {
   set({ tc: null });
-  get().patch('dmm', { func, range: 0, auto: true, rel: false, hold: false });
+  const native = func === 'TEMP' && fwHas(get().idn?.fw, 'v022'); // °C again: back to the meter's type K
+  get().patch('dmm', { func, range: 0, auto: true, rel: false, hold: false, ...(native ? { tcType: null } : {}) });
 }
 
-// Type K is the meter's own conversion; the others are DC mV converted here.
+// Type K is the meter's own conversion. The others: on the 0.22 level the meter's too (SYST:DMM:TEMP:TYPE),
+// below it DC mV converted here.
 export function setThermocouple(t: 'K' | TcType) {
   const { func, tc } = shownFunc(get());
   if (func === 'TEMP' && t === (tc ?? 'K')) return; // the picked type again: a function click would reset range, REL, HOLD
+  if (fwHas(get().idn?.fw, 'v022')) return setMeterType(t === 'K' ? null : t, func === 'TEMP');
   if (t === 'K') return setDmmFunc('TEMP');
   setDmmFunc('MVDC');
   set({ tc: t });
+}
+
+function setMeterType(tcType: TcType | null, onTemp: boolean) {
+  set({ tc: tcType });
+  get().patch('dmm', { func: 'TEMP', tcType, ...(onTemp ? {} : { range: 0, auto: true, rel: false, hold: false }) });
 }
