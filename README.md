@@ -187,7 +187,7 @@ OpenOSC Panel is free and will stay free. I build it in my spare time, on my own
 saved you some time at the bench, or you just want to say thanks, you can buy me a coffee on
 Ko-fi. It's entirely optional and unlocks nothing; a bug report or a ZT706S test helps too.
 
-[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/H6D42BEPYV)
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/fyfar)
 
 ## License
 
