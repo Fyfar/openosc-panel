@@ -3,9 +3,10 @@ import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, fwHas, genMaxHz
 import { bodeTone, extent, type Frame } from '../dsp';
 import { sleep } from '../link';
 import type { State } from '../store';
-import { ctl, errText, fail, get, link, nearest, num, on } from './core';
+import { ctl, errText, fail, get, link, nearest, num, on, set } from './core';
+import { filesIdle } from './files';
 import { readGen, SHAPE_CMD } from './gen';
-import { fetchChannel, forgetWav, wavRun } from './scope';
+import { byKey, fetchChannel, forgetWav, QUAL_Q, SETTINGS_Q, STATUS_Q, wavRun } from './scope';
 
 // The sweep's scope setup, whatever the scope was left at, and what each point sends. Everything these
 // touch (plus the CHANn:SCAL re-ranging) must be put back by scopeRestore: scripts/check-logic.mts checks it.
@@ -26,12 +27,9 @@ export const sweepScope = (qual: boolean) => [
 // outside the held-frame window; a fresh record is waited for anyway (freshPair).
 export const pointCmds = (f: number, tb: number, lastTb?: number) => [`SOUR:FREQ ${+f.toPrecision(6)}`, ...(tb === lastTb ? [] : [`TIM:SCAL ${tb}`])];
 
-const SAVE_Q = {
-  tb: 'TIM:SCAL?', hoff: 'TIM:OFFS?', swe: 'TRIG:SWE?', stat: 'TRIG:STAT?', src: 'TRIG:EDGE:SOUR?',
-  slope: 'TRIG:EDGE:SLOP?', nrej: 'TRIG:EDGE:NREJ?', lev: 'TRIG:EDGE:LEV?',
-  d1: 'CHAN1:DISP?', d2: 'CHAN2:DISP?', s1: 'CHAN1:SCAL?', s2: 'CHAN2:SCAL?', o1: 'CHAN1:OFFS?', o2: 'CHAN2:OFFS?',
-  p1: 'CHAN1:PROB?', p2: 'CHAN2:PROB?', c1: 'CHAN1:COUP?', c2: 'CHAN2:COUP?', roll: 'ACQ:ROLL?', mdep: 'ACQ:MDEP?',
-};
+// The scope's own readback list plus run state: a new scope setting is read here too, but still needs
+// its own line in scopeRestore.
+const SAVE_Q = { ...SETTINGS_Q, swe: STATUS_Q.swe, stat: STATUS_Q.stat };
 // mode: TRIG:MODE?, read on FW.qualTrig only ('' before).
 type Saved = Record<keyof typeof SAVE_Q, string> & { mode: string };
 const TRIG_TYPE_IDS: string[] = TRIG_TYPES.map((t) => t.id);
@@ -93,6 +91,11 @@ const notYet = (e: unknown) => /preamble "NAN/.test(errText(e));
 // False once Stop was clicked: the sweep winds down while `bode.running` stays true.
 const sweeping = () => !get().bode.stopping;
 
+// The connection the sweep started on. A Disconnect + Connect (or a reconnect) inside a point's settle
+// sleep would otherwise carry on, and restore, on the next session's device.
+let opened = 0;
+const ours = () => link.opens === opened && !link.closed;
+
 // Retries `read` while the device has no newer record yet; null once `until` (ms) has passed or the
 // user stopped the sweep (a 1 Hz point can otherwise wait minutes).
 async function untilRecord<T>(until: number, read: (timeout: number) => Promise<T>): Promise<T | null> {
@@ -148,7 +151,7 @@ async function measurePoint(f: number, tb: number, vdiv: number[], probe: number
     const next = rerange(pair, vdiv, probe);
     const fix = next.flatMap((v, i) => (v !== vdiv[i] ? [`CHAN${i + 1}:SCAL ${v}`] : []));
     if (!fix.length) return bodeTone(pair[0], pair[1], f);
-    if (!(await ctl(fix))) return null;
+    if (await ctl(fix)) return null;
     next.forEach((v, i) => (vdiv[i] = v));
   }
   return null;
@@ -158,8 +161,10 @@ async function measurePoint(f: number, tb: number, vdiv: number[], probe: number
 // the firmware halts the output on a DAC underrun (-240) and the pin then carries something else.
 async function sweepPoint(f: number, vdiv: number[], probe: number[], prevF?: number) {
   const tb = bodeTimebase(f);
-  if (!(await ctl(pointCmds(f, tb, prevF && bodeTimebase(prevF))))) throw new Error(get().error ?? 'the device refused the point');
+  const err = await ctl(pointCmds(f, tb, prevF && bodeTimebase(prevF)));
+  if (err) throw new Error(`refused at ${Math.round(f)} Hz: ${err}`);
   await sleep(Math.max(80, 5000 / f)); // settle: ≥ 5 periods
+  if (!ours()) throw new Error('disconnected');
   const p = await measurePoint(f, tb, vdiv, probe);
   // ponytail: from the firmware source (output.cpp halt() clears what OUTP? reports); no underrun was seen
   // on 0.21.14 to confirm it on hardware.
@@ -172,22 +177,34 @@ async function sweepPoint(f: number, vdiv: number[], probe: number[], prevF?: nu
 // WAV:SEQ? first holds a record, so the reads run in the held-frame window (~1 ms each, ~42 ms without);
 // the setup commands after them release it. With no newer record it waits ≤ 1 s (-230: ctl's *CLS).
 async function readSaved(qual: boolean): Promise<Saved> {
-  const keys = Object.keys(SAVE_Q) as (keyof typeof SAVE_Q)[];
-  const vals = (await link.texts(['WAV:SEQ?', ...Object.values(SAVE_Q), ...(qual ? ['TRIG:MODE?'] : [])])).slice(1);
-  return { ...Object.fromEntries(keys.map((k, i) => [k, vals[i]])), mode: qual ? vals[keys.length] : '' } as Saved;
+  const save = Object.values(SAVE_Q);
+  const vals = (await link.texts(['WAV:SEQ?', ...save, ...(qual ? [QUAL_Q.type] : [])])).slice(1);
+  return { ...byKey(SAVE_Q, vals), mode: qual ? vals[save.length] : '' };
+}
+
+// Why a sweep can't start now, or null.
+function startError(max: number): string | null {
+  const { profile, lease, bode: b } = get();
+  if (profile !== 'DS1052') return 'Bode needs the scope profile.';
+  if (b.running) return 'Bode: a sweep is already running.'; // also after a lost link, until it has wound down
+  if (lease) return 'Bode: close the Files dialog first.';
+  const bad = bodeRangeError(b.start, Math.min(b.stop, max));
+  return bad && `Bode: ${bad}`;
 }
 
 export async function bodeSweep() {
-  if (get().profile !== 'DS1052') return fail('Bode needs the scope profile.');
   const { model, gen: g0, bode: b } = get();
   const max = bodeMaxHz(model, g0.amp, get().idn?.fw);
-  const bad = bodeRangeError(b.start, Math.min(b.stop, max));
-  if (bad) return fail(`Bode: ${bad}`);
+  const refused = startError(max);
+  if (refused) return fail(refused);
   const freqs = bodeSweepPlan(b, max);
+  set({ lease: 'bode' });
+  opened = link.opens;
   get().patch('bode', { running: true, progress: 0, at: null, points: [] });
   let restore: string[] = [];
   let skipped = 0;
   try {
+    await filesIdle(); // Files just closed: a listing may still page
     const qual = fwHas(get().idn?.fw, 'qualTrig');
     const saved = await readSaved(qual);
     restore = scopeRestore(saved);
@@ -197,7 +214,7 @@ export async function bodeSweep() {
     const probe = [num(saved.p1) || 1, num(saved.p2) || 1];
     const vdiv = probe.map((p) => nearest(VDIV_MV.map((m) => (m * p) / 1000), p));
     forgetWav();
-    if (!(await ctl([`SOUR:FREQ ${freqs[0]}`, 'SOUR:FUNC SINusoid', 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`]))) return;
+    if (await ctl([`SOUR:FREQ ${freqs[0]}`, 'SOUR:FUNC SINusoid', 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`])) return;
     for (let k = 0; k < freqs.length && sweeping(); k++) {
       get().patch('bode', { at: freqs[k] });
       const p = await sweepPoint(freqs[k], vdiv, probe, freqs[k - 1]);
@@ -206,16 +223,24 @@ export async function bodeSweep() {
       get().patch('bode', { progress: (k + 1) / freqs.length });
     }
   } catch (e) {
-    if (!link.closed) fail(`Bode sweep stopped: ${errText(e)}`);
+    if (ours()) fail(`Bode sweep stopped: ${errText(e)}`);
   } finally {
-    get().patch('bode', { at: null });
+    await endSweep(g0, model, restore);
+  }
+  if (skipped && ours()) fail(`Bode: ${skipped} point(s) skipped: no clean CH1/CH2 frame pair, or the range never settled.`);
+}
+
+// Puts the device back (only on the sweep's own connection), then lets go of the panel and the lease.
+async function endSweep(g0: State['gen'], model: Model, restore: string[]) {
+  get().patch('bode', { at: null });
+  if (ours()) {
     await link.run(['WAV:SNAP']).catch(() => {});
     await ctl([...genRestore(g0, model), ...restore]);
     await readGen(true);
-    get().patch('bode', { running: false, stopping: false });
   }
-  if (skipped) fail(`Bode: ${skipped} point(s) skipped: no clean CH1/CH2 frame pair, or the range never settled.`);
+  get().patch('bode', { running: false, stopping: false });
+  if (get().lease === 'bode') set({ lease: null }); // already gone with a lost connection
 }
 
-// Only asks: `running` keeps the Bode panel and the mode tabs locked until the device is restored.
+// Only asks: `running` keeps the Bode panel locked, and the lease the mode tabs and Files, until the device is restored.
 export const bodeStop = () => get().patch('bode', { stopping: true });

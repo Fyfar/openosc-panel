@@ -1,6 +1,6 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
 import { fwHas, isBand, TIMEBASES, TRIG_TYPES, VDIV_MV, type TrigWhen } from '../device';
-import type { Frame, Meas, RecordWindow } from '../dsp';
+import { addMeas, measure, type Frame, type Meas, type MeasStat, type RecordWindow } from '../dsp';
 import { sleep, type Run } from '../link';
 import type { DecEvent, Decoder, DecRes, DecTable, State } from '../store';
 import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, remote, set } from './core';
@@ -8,9 +8,12 @@ import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, n
 type Scope = State['scope'];
 type Status = State['scopeStatus'];
 
-// meas: the device's own readouts per channel (WAV:MEAS?, firmware ≥ 0.21.9), null before that.
+// meas: the readouts per channel (null: off), the device's own (WAV:MEAS?, firmware ≥ 0.21.9) with the
+// browser's rise time, all the browser's before that. stats: theirs since the last reset (dsp addMeas).
 // fft: every sample of one channel's screen window, for the spectrum; null with FFT off.
-export const scopeData = { frames: [] as Frame[], meas: [null, null] as (Meas | null)[], fft: null as Frame | null, version: 0 };
+export const scopeData = {
+  frames: [] as Frame[], meas: [null, null] as (Meas | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
+};
 const LIVE_PTS = 1024; // ~screen width
 // X-Y needs one sample per point, not columns: 8192 read in 46 ms vs PEAK 1024's 39 ms (ZT703S 0.21.19,
 // 32K window, two-DAC clock bench 2026-11-30); 16384 took 73 ms.
@@ -137,11 +140,11 @@ export async function flushScope(a: Scope, b: Scope) {
   if (c.length) { await ctl(c); readSoon(); }
 }
 
-const STATUS_Q = {
+export const STATUS_Q = {
   stat: 'TRIG:STAT?', swe: 'TRIG:SWE?', srate: 'ACQ:SRAT?', ist: 'ACQ:INT:STAT?', prog: 'ACQ:PROG?',
   fc1: 'CHAN1:FCNT?', fc2: 'CHAN2:FCNT?', qual: 'MEAS:FCNT:QUAL?', rem: 'SYST:REM?',
 };
-const SETTINGS_Q = {
+export const SETTINGS_Q = {
   tb: 'TIM:SCAL?', hoff: 'TIM:OFFS?', src: 'TRIG:EDGE:SOUR?', slope: 'TRIG:EDGE:SLOP?', lev: 'TRIG:EDGE:LEV?',
   nrej: 'TRIG:EDGE:NREJ?', pos: 'TRIG:POS?', mdep: 'ACQ:MDEP?', roll: 'ACQ:ROLL?', int: 'ACQ:INT?',
   d1: 'CHAN1:DISP?', c1: 'CHAN1:COUP?', p1: 'CHAN1:PROB?', s1: 'CHAN1:SCAL?', o1: 'CHAN1:OFFS?',
@@ -149,7 +152,7 @@ const SETTINGS_Q = {
 };
 // Qualified trigger settings (FW.qualTrig): never sent to older firmware, which answers -113. No TRIG:POL?:
 // it is TRIG:EDGE:SLOP? (one field). LEV:LOW/HIGH answer in every type (measured 0.21.19).
-const QUAL_Q = {
+export const QUAL_Q = {
   type: 'TRIG:MODE?', when: 'TRIG:WHEN?', tLow: 'TRIG:TIME:LOW?', tUpp: 'TRIG:TIME:UPP?', lvLow: 'TRIG:LEV:LOW?', lvHigh: 'TRIG:LEV:HIGH?',
 };
 type Settings = Record<keyof typeof SETTINGS_Q, string>;
@@ -157,7 +160,7 @@ type QualReply = Record<keyof typeof QUAL_Q, string>;
 type StatusReply = Record<keyof typeof STATUS_Q, string>;
 const qualTrig = () => fwHas(get().idn?.fw, 'qualTrig');
 
-const byKey = <K extends string>(q: Record<K, string>, vals: string[]) =>
+export const byKey = <K extends string>(q: Record<K, string>, vals: string[]) =>
   Object.fromEntries(Object.keys(q).map((k, i) => [k, vals[i]])) as Record<K, string>;
 
 // ACQ:INT? answers 1, 0 or AUTO. The wiki says AUTO is ZT706S-only; the firmware offers it on both
@@ -430,12 +433,35 @@ export function parseMeas(text: string): Meas | null {
   };
 }
 
+// A stopped scope repeats its record: measured and counted once. Running, every pass counts (Roll is one
+// growing record: its seq never moves). A setting change restarts the statistics without the record of
+// that pass, which may predate the change; Run/Single/Stop don't restart them.
+const statsOf = { key: '', seq: [NaN, NaN] };
+
+export function resetMeasStats() {
+  scopeData.stats = new Map();
+  statsOf.seq = [NaN, NaN];
+}
+
 // The device's screen readouts over the window just fetched (WAV:STAR/STOP still set, the frame
-// still leased), so the numbers match the device's own footer.
-async function measureLive(chans: (0 | 1)[]) {
-  const replies = await wavRun(chans.flatMap((i) => [`WAV:SOUR CHAN${i + 1}`, 'WAV:MEAS? SCR']), 3000);
-  const meas: (Meas | null)[] = [null, null];
-  chans.forEach((i, k) => (meas[i] = parseMeas(replies[k].text ?? '')));
+// still leased), so the numbers match the device's own footer; older firmware: the browser's.
+async function measureLive(got: Frame[]) {
+  const s = get().scope, key = JSON.stringify({ ...s, sweep: '', xy: get().xy }); // X-Y reads samples, not PEAK pairs
+  const held = get().scopeStatus.stat === 'STOP' && got.every((f) => f.seq === statsOf.seq[f.ch]);
+  if (key === statsOf.key && held) return;
+  const changed = key !== statsOf.key;
+  if (changed) { statsOf.key = key; resetMeasStats(); }
+  const stats = scopeData.stats; // Reset pressed while WAV:MEAS? is out: its replies are of the old run
+  const replies = desktop() ? await wavRun(got.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:MEAS? SCR']), 3000) : [];
+  const meas = scopeData.meas.map((m, i) => (s.ch[i].on ? m : null)); // a channel whose frame failed keeps its last
+  got.forEach((f, k) => {
+    const host = measure(f), dev = parseMeas(replies[k]?.text ?? '');
+    const m = dev ? { ...dev, rise: host.rise } : host;
+    meas[f.ch] = m;
+    if (changed || stats !== scopeData.stats) return; // seq stays NaN: the next pass measures again
+    statsOf.seq[f.ch] = f.seq;
+    addMeas(stats, f.ch, m);
+  });
   scopeData.meas = meas;
 }
 
@@ -447,6 +473,7 @@ type Live = {
 export async function scopeLoop(id: number) {
   scopeData.frames = []; // don't show a previous session's trace as live
   scopeData.meas = [null, null];
+  resetMeasStats();
   scopeData.fft = null;
   scopeData.version++;
   set({ decoder: null });
@@ -488,7 +515,7 @@ async function livePass(st: Live) {
   const complete = got.length > 0 && got.length === chans.length;
   if (complete) publish(got, st); // to the screen before the reads below, which only need the held frame
   // Still inside the held-frame window: device measurements and settings reads are cheap here.
-  if (got.length && desktop() && now() > st.measDue) { await measureLive(chans); st.measDue = now() + MEAS_MS; }
+  if (got.length && now() > st.measDue) { await measureLive(got); st.measDue = now() + MEAS_MS; }
   await readDue();
   await readSpectrum(st, complete ? got : []);
   await readDecode(st, got);
@@ -619,9 +646,9 @@ export function scopeAuto(): Promise<string> {
   return withReadsPaused(async () => {
     const key = () => { const s = get().scope; return JSON.stringify([s.tb, s.ch[0].vdivMv, s.ch[1].vdivMv, s.trig.level]); };
     const before = key();
-    const ok = await ctl(['AUToscale', '*OPC?'], 60000);
+    const err = await ctl(['AUToscale', '*OPC?'], 60000);
     await readScope(true, true, true).catch(() => {});
-    if (!ok) return 'Auto setup failed';
+    if (err) return 'Auto setup failed';
     return key() === before ? 'Auto found no new settings — check the device screen' : 'Auto setup applied';
   });
 }

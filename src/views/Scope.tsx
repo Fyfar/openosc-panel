@@ -1,27 +1,20 @@
 import { clsx } from 'clsx';
-import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Play, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { decidesHigh, fmtStable, fmtTime, fmtVolt, genHalvesScope, HALVED_NOTE, interleaveBlockers, isBand, MEM_DEPTHS, PROBES, TIMEBASES, vdiv, VDIV_MV, XY_TB_MAX } from '../device';
-import { measure, type Frame, type Meas } from '../dsp';
+import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Keyboard, ListChecks, Play, RotateCcw, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, PROBES, TIMEBASES, vdiv, VDIV_MV, XY_TB_MAX } from '../device';
+import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
-import { useDev, type Channel, type CursorMode, type State, type XyStyle } from '../store';
+import { useDev, type Channel, type CursorMode, type ScopeFold, type State } from '../store';
 import { colors } from '../theme';
-import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, strokeGrid, Toggle } from '../ui';
+import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, Toggle } from '../ui';
 import { DecodePanel } from './ScopeDecode';
 import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
 import { TriggerBody, trigText } from './ScopeTrigger';
-import { drawXy, useShown, useXyGuard, XyControls } from './ScopeXy';
+import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
+import { useShown, useXyGuard, XyControls } from './ScopeXy';
+import { draw, hasT, hasV, isRolling, timeWindow, type Cur, type CurLine } from './scopeCanvas';
 
-// Roll runs with Auto sweep from 200 ms/div (wiki: Oscilloscope → Roll mode), Edge trigger only
-// (firmware request.hpp rolling(): a qualified type takes finite records).
-const isRolling = (s: State['scope']) => s.roll && s.sweep === 'AUTO' && TIMEBASES[s.tb] >= 0.2 && s.trig.type === 'EDGE';
-
-// Cursor lines: time a/b and level ya/yb, normalized to the plot (0 = left / top).
-type CurLine = 'a' | 'b' | 'ya' | 'yb';
-type Cur = Record<CurLine, number> & { drag: CurLine | null };
-const hasT = (m: CursorMode) => m === 'T' || m === 'TV';
-const hasV = (m: CursorMode) => m === 'V' || m === 'TV';
-const CURSOR_MODES: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: 'Off' }, { id: 'T', label: 'Time' }, { id: 'V', label: 'Level' }, { id: 'TV', label: 'Both' }];
+const CURSOR_OPTS: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: 'Off' }, { id: 'T', label: 'Time' }, { id: 'V', label: 'Level' }, { id: 'TV', label: 'Both' }];
 const CURSOR_CLASS: Record<CursorMode, string | false> = { OFF: false, T: 'cursor-ew-resize', V: 'cursor-ns-resize', TV: 'cursor-crosshair' };
 
 function nearestLine(c: Cur, mode: CursorMode, x: number, y: number, w: number, h: number): CurLine {
@@ -40,6 +33,7 @@ export function Scope() {
   const patch = useDev((st) => st.patch);
   const { xy, cursors: shownCursors, fft: showFft, decode: showDecode } = useShown();
   const [toast, setToast] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const cur = useRef<Cur>({ a: 0.3, b: 0.7, ya: 0.3, yb: 0.55, drag: null });
   const fftCanvas = useRef<HTMLCanvasElement>(null);
@@ -54,10 +48,12 @@ export function Scope() {
   const stopped = stat === 'STOP';
   const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), ms); };
   const auto = async () => { setToast('Auto setup… (frame reads paused)'); say(await io.scopeAuto(), 4000); };
+  const closePicker = useCallback(() => setPicking(false), []);
   const csv = async () => { setToast('Fetching full record…'); await io.exportScopeCsv(); setToast(null); };
 
   useDrawLoop(canvas, cur);
   useXyGuard();
+  useScopeKeys(say);
 
   const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (shownCursors === 'OFF') return;
@@ -79,10 +75,10 @@ export function Scope() {
     <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
       <div className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Btn tone={stopped ? 'danger' : 'success'} active className="w-24" onClick={() => void (stopped ? io.scopeRun() : io.scopeStop())}>
+          <Btn tone={stopped ? 'danger' : 'success'} active className="w-24" title="Run / Stop (Space)" onClick={() => void (stopped ? io.scopeRun() : io.scopeStop())}>
             {stopped ? <><Square size={12} /> Stopped</> : <><Play size={12} /> Running</>}
           </Btn>
-          <Btn onClick={() => void io.scopeSingle()} active={s.sweep === 'SING'}><StepForward size={13} /> Single</Btn>
+          <Btn onClick={() => void io.scopeSingle()} active={s.sweep === 'SING'} title="Single (S)"><StepForward size={13} /> Single</Btn>
           <Btn onClick={() => void io.scopeForce()} disabled={stat !== 'WAIT'} title="TFORce"><Zap size={13} /> Force</Btn>
           <Btn onClick={() => void auto()}><Sparkles size={13} /> Auto</Btn>
           <span className={clsx('rounded border px-2 py-0.5 font-mono text-xs font-semibold', statClass(stat))}>{stat}</span>
@@ -100,12 +96,13 @@ export function Scope() {
             className={canvasClass(showFft, shownCursors, xy)}
           />
           <ChannelLabels s={s} xy={xy} />
+          {picking && <MeasPicker onClose={closePicker} />}
         </div>
 
         {showFft && <SpectrumPanel canvas={fftCanvas} />}
         {showDecode && <DecodePanel />}
 
-        <Measurements cur={cur} onDrag={onDrag} />
+        <Measurements cur={cur} onDrag={onDrag} onPick={() => setPicking(true)} />
       </div>
 
       <Sidebar s={s} set={set} setCh={setCh} say={say} />
@@ -113,6 +110,50 @@ export function Scope() {
   );
 }
 
+
+const KEYS_HELP = 'Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1/2 pick the channel for ↑/↓';
+
+// Hands on the probes: the keys step the same lists as the sidebar steppers (← → and ↓ ↑ as its ‹ ›).
+// Same guards as the generator's type-to-focus: no modifier key, not typing in a field, no dialog open.
+function useScopeKeys(say: (m: string) => void) {
+  const sel = useRef<0 | 1>(0);
+  const toast = useRef(say);
+  toast.current = say;
+  useEffect(() => {
+    const say = (m: string) => toast.current(m);
+    const onKey = (e: KeyboardEvent) => {
+      const st = useDev.getState();
+      const field = (e.target as Element).matches('input:not([type="range"]), textarea, select');
+      const slider = (e.target as Element).matches('input[type="range"]'); // its own arrow keys
+      const dialog = document.querySelector('[role="dialog"]') !== null; // the Measure picker
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || field || dialog || st.shot || st.lease || st.link !== 'connected') return;
+      const s = st.scope, i = sel.current, arrow = e.key.startsWith('Arrow');
+      if (arrow && slider) return;
+      const step = (k: number, n: number, d: number) => Math.min(n - 1, Math.max(0, k + d));
+      const vdiv = (d: number) => {
+        if (!s.ch[i].on) return say(`CH${i + 1} is off`);
+        const ch = [...s.ch] as [Channel, Channel];
+        ch[i] = { ...ch[i], vdivMv: VDIV_MV[step(VDIV_MV.indexOf(ch[i].vdivMv), VDIV_MV.length, d)] };
+        st.patch('scope', { ch });
+      };
+      const tb = (d: number) => st.patch('scope', { tb: step(s.tb, st.xy ? XY_TB_MAX + 1 : TIMEBASES.length, d) });
+      const once = (f: () => void) => { if (!e.repeat) f(); };
+      const act: Record<string, () => void> = {
+        ' ': () => once(() => void (st.scopeStatus.stat === 'STOP' ? io.scopeRun() : io.scopeStop())),
+        s: () => once(() => void io.scopeSingle()),
+        ArrowLeft: () => tb(-1), ArrowRight: () => tb(1), ArrowDown: () => vdiv(-1), ArrowUp: () => vdiv(1),
+        1: () => { sel.current = 0; say('CH1: ↑/↓ step its Volts/div'); },
+        2: () => { sel.current = 1; say('CH2: ↑/↓ step its Volts/div'); },
+      };
+      const run = act[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+      if (!run) return;
+      e.preventDefault(); // no page scroll, and Space doesn't also click the focused button
+      run();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+}
 
 // A slow record's progress; re-renders with each status poll, which is what moves the seconds.
 const STAT_CLASS: Record<string, string> = {
@@ -159,10 +200,11 @@ function PlotTools({ onCsv, onPng }: { onCsv: () => void; onPng: () => void }) {
     <div className="ml-auto flex flex-wrap items-center gap-2">
       <XyControls />
       {!xy && <>
-        <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_MODES} onChange={(c) => setView({ cursors: c })} /></span>
+        <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
         <Btn active={decode} title="Show the meter's protocol decoder result" onClick={() => setView({ decode: !decode })}><Binary size={13} /> Decode</Btn>
       </>}
+      <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted"><Keyboard size={15} /></span>
       <Btn title="Fetch the full record and save CSV" onClick={onCsv}><Download size={13} /> CSV</Btn>
       <Btn title="Save plot as PNG" onClick={onPng}><ImageDown size={13} /></Btn>
     </div>
@@ -217,16 +259,15 @@ function Fold({ title, summary, open, onToggle, color, lead, tail, children }: {
   );
 }
 
-type FoldId = 'ch0' | 'ch1' | 'hor' | 'trig' | 'acq';
 const SWEEP_LABEL = { AUTO: 'Auto', NORM: 'Normal', SING: 'Single' };
 
 function Sidebar({ s, set, setCh, say }: {
   s: State['scope']; set: (p: Partial<State['scope']>) => void; setCh: (i: 0 | 1, p: Partial<Channel>) => void; say: (m: string) => void;
 }) {
-  const [open, setOpen] = useState<Set<FoldId>>(() => new Set(['ch0', 'hor', 'trig']));
-  const fold = (id: FoldId) => ({
-    open: open.has(id),
-    onToggle: () => setOpen((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; }),
+  const open = useDev((st) => st.scopeFolds);
+  const fold = (id: ScopeFold) => ({
+    open: open.includes(id),
+    onToggle: () => useDev.getState().set({ scopeFolds: open.includes(id) ? open.filter((f) => f !== id) : [...open, id] }),
   });
   const srate = useDev((st) => st.scopeStatus.srate);
   const xy = useDev((st) => st.xy);
@@ -302,43 +343,17 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
 }
 
 
-const SRC_HINT: Record<string, string> = {
-  EDGE: 'device: from edges in the screen window',
-  SPEC: 'device: estimated from the spectrum (fewer than 8 points per period)',
-  CNT: 'device: hardware counter',
-  NONE: 'device: no frequency found',
-  HOST: 'computed in the browser from the live frame',
-};
-
-// The device's readouts (WAV:MEAS?, firmware ≥ 0.21.9) with the browser's rise time; before
-// 0.21.9 everything is computed here and amplitude/top/base stay empty.
-function readouts(f: Frame): Meas {
-  const host = measure(f), dev = io.scopeData.meas[f.ch];
-  return dev ? { ...dev, rise: host.rise } : host;
-}
-
 // A cursor drag re-renders only this panel, not the whole Scope view.
-function Measurements({ cur, onDrag }: { cur: React.RefObject<Cur>; onDrag: React.RefObject<() => void> }) {
+function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDrag: React.RefObject<() => void>; onPick: () => void }) {
   const s = useDev((st) => st.scope);
   const { cursors, fft } = useShown();
-  const st = useDev((x) => x.scopeStatus);
-  const [rows, setRows] = useState<{ ch: 0 | 1; m: Meas }[]>([]);
+  useFrameTick(); // ΔT follows the frame's span
   const [, setDragTick] = useState(0);
   useEffect(() => { onDrag.current = () => setDragTick((t) => t + 1); }, [onDrag]);
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per readout (fmtStable)
-  useEffect(() => {
-    let ver = -1;
-    const id = setInterval(() => {
-      if (io.scopeData.version === ver) return;
-      ver = io.scopeData.version;
-      setRows(io.scopeData.frames.map((f) => ({ ch: f.ch, m: readouts(f) })));
-    }, 300);
-    return () => clearInterval(id);
-  }, []);
   const f0 = io.scopeData.frames[0];
   const c = cur.current;
   const dt = (c.b - c.a) * timeWindow(s, f0).span;
-  const si = (v: number, f: (x: number) => string) => (Number.isFinite(v) ? f(v) : '—');
   const fmt = (key: string, v: number, unit: string, digits: number) => {
     const r = fmtStable(v, unit, digits, exps.current.get(key));
     exps.current.set(key, r.exp);
@@ -347,35 +362,11 @@ function Measurements({ cur, onDrag }: { cur: React.RefObject<Cur>; onDrag: Reac
   return (
     <Panel>
       <div className="grid gap-y-2.5 font-mono text-xs">
-        {!rows.length && <span className="text-muted">No frame yet</span>}
-        {rows.map(({ ch, m }) => {
-          const fc = st.fcnt[ch];
-          const qual = s.trig.src === ch + 1 && st.qual ? ` · ${st.qual}` : '';
-          const hz = (k: string, v: number) => fmt(k, v, 'Hz', 5);
-          const volt = (k: string, v: number) => fmt(`${ch}${k}`, v, 'V', 4);
-          return (
-            <Columns key={ch} head={<>
-              <span className="font-bold" style={{ color: CH_COLOR[ch] }}>CH{ch + 1}</span>
-              <span className={clsx('font-bold text-danger', !m.clipped && 'invisible')} title="The ADC clipped: Vpp, max/min, top and RMS read low">CLIP</span>
-            </>}>
-              <M l="Freq" v={hz(`${ch}f`, m.freq)} hint={SRC_HINT[m.src] ?? m.src} />
-              <M l="Period" v={fmt(`${ch}T`, m.period, 's', 4)} />
-              <M l="FC" v={hz(`${ch}fc`, fc > 0 ? fc : NaN)} hint={`hardware frequency counter${qual}`} />
-              <M l="Vpp" v={volt('pp', m.vpp)} />
-              <M l="Max" v={volt('max', m.max)} />
-              <M l="Min" v={volt('min', m.min)} />
-              <M l="Amp" v={volt('amp', m.amp)} hint="top − base" />
-              <M l="Top" v={volt('top', m.top)} />
-              <M l="Base" v={volt('base', m.base)} />
-              <M l="Mean" v={volt('mean', m.mean)} />
-              <M l="RMS" v={volt('rms', m.rms)} />
-              <M l="AC RMS" v={volt('ac', m.acRms)} />
-              <M l="Duty" v={si(m.duty, (d) => `${d.toFixed(1)} %`)} />
-              <M l="Edges" v={si(m.edges, String)} hint="rising edges in the window" />
-              <M l="Rise" v={fmt(`${ch}rise`, m.rise, 's', 4)} hint="10–90 %, computed in the browser from the live frame (≤ 1024 points)" />
-            </Columns>
-          );
-        })}
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1"><MeasTable /></div>
+          <Btn onClick={onPick} title="Choose the readouts shown here (all of them, with their current values)"><ListChecks size={13} /> Measure</Btn>
+          <Btn onClick={io.resetMeasStats} title="Restart min, max, mean, σ and n (a setting change does it too)"><RotateCcw size={13} /> Reset</Btn>
+        </div>
         {fft && <SpectrumReadout />}
         {cursors !== 'OFF' && (
           <Columns className="border-t border-border pt-1.5 text-accent" head={<span className="font-bold" title="drag the lines on the plot">CUR</span>}>
@@ -404,148 +395,6 @@ function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [ref, cur]);
-}
-
-// xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors).
-function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null) {
-  const dpr = devicePixelRatio || 1;
-  const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
-  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-  const g = c.getContext('2d')!;
-  g.clearRect(0, 0, W, H);
-  drawGrid(g, W, H, dpr);
-  if (xyStyle) {
-    if (!drawXy(g, W, H, s, frames, xyStyle, dpr)) waiting(g, W, H, dpr);
-    return;
-  }
-
-  // io.fetchChannel returns the 10-div screen window (or the whole record when it's shorter).
-  // ponytail: no zoom into the full record yet.
-  const f0 = frames[0], { t0, span } = timeWindow(s, f0);
-  for (const f of frames) drawTrace(g, W, H, f, s.ch[f.ch], t0, span, dpr);
-  drawMarkers(g, W, H, s, dpr);
-  if (!frames.length) waiting(g, W, H, dpr);
-  if (cursors !== 'OFF') drawCursors(g, W, H, cur, cursors, dpr);
-}
-
-function waiting(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {
-  g.fillStyle = colors().muted;
-  g.font = `${13 * dpr}px "Geist Variable", sans-serif`;
-  g.textAlign = 'center';
-  g.fillText('Waiting for a frame…', W / 2, H / 2 - 12 * dpr);
-  g.textAlign = 'start';
-}
-
-// The time span across the plot: the frame's own window. Roll (Auto, ≥ 200 ms/div) fills from the
-// right: a record still shorter than the screen ends at its right edge, at the real timebase, as on the device.
-function timeWindow(s: State['scope'], f0: Frame | undefined) {
-  const screen = 10 * TIMEBASES[s.tb];
-  if (!f0) return { t0: 0, span: screen };
-  const fspan = f0.xinc * f0.volts.length, span = isRolling(s) && fspan < screen ? screen : fspan;
-  return { t0: f0.xorig + fspan - span, span };
-}
-
-function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {
-  const dx = W / 10, dy = H / 8;
-  g.beginPath();
-  for (let i = 1; i < 10; i++) { g.moveTo(i * dx, 0); g.lineTo(i * dx, H); }
-  for (let i = 1; i < 8; i++) { g.moveTo(0, i * dy); g.lineTo(W, i * dy); }
-  strokeGrid(g, dpr);
-  // Centre cross and its ticks: one path, one stroke.
-  g.strokeStyle = colors().axis;
-  g.beginPath();
-  g.moveTo(W / 2, 0); g.lineTo(W / 2, H);
-  g.moveTo(0, H / 2); g.lineTo(W, H / 2);
-  for (let i = 0; i <= 50; i++) { g.moveTo((i * W) / 50, H / 2 - 3 * dpr); g.lineTo((i * W) / 50, H / 2 + 3 * dpr); }
-  for (let i = 0; i <= 40; i++) { g.moveTo(W / 2 - 3 * dpr, (i * H) / 40); g.lineTo(W / 2 + 3 * dpr, (i * H) / 40); }
-  g.stroke();
-}
-
-// Min/max of the samples (or PEAK buckets) falling in each pixel column.
-function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, ch: Channel, t0: number, span: number, dpr: number) {
-  const vd = vdiv(ch), offs = ch.offsetDiv * vd, dy = H / 8;
-  const Y = (v: number) => H / 2 - ((v + offs) / vd) * dy;
-  const lo = f.lo ?? f.volts, hi = f.hi ?? f.volts, n = lo.length;
-  g.strokeStyle = colors().ch[f.ch];
-  g.lineWidth = 1.3 * dpr;
-  g.beginPath();
-  let started = false;
-  for (let x = 0; x < W; x++) {
-    const i0 = Math.max(0, Math.floor((t0 + (x / W) * span - f.xorig) / f.xinc));
-    const i1 = Math.min(n, Math.ceil((t0 + ((x + 1) / W) * span - f.xorig) / f.xinc));
-    if (i1 <= 0 || i0 >= n) continue;
-    let mn = Infinity, mx = -Infinity;
-    for (let i = i0; i < Math.max(i1, i0 + 1) && i < n; i++) { if (lo[i] < mn) mn = lo[i]; if (hi[i] > mx) mx = hi[i]; }
-    const ya = clampY(Y(mn), H), yb = clampY(Y(mx), H);
-    if (started) g.lineTo(x, ya); else { g.moveTo(x, ya); started = true; }
-    g.lineTo(x, yb);
-  }
-  g.stroke();
-}
-
-// tag: 'T' on the level the trigger decides on (the Edge look); a band's other end is dotted, tagged H
-// or L. Dots carry less ink than dashes, so that line is stronger to read alike (owner, bench 0.17.0).
-function levelLine(g: CanvasRenderingContext2D, W: number, y: number, color: string, tag: 'T' | 'H' | 'L', dpr: number) {
-  const decides = tag === 'T';
-  g.strokeStyle = color + (decides ? colors().trigAlpha : 'cc');
-  g.setLineDash(decides ? [6 * dpr, 6 * dpr] : [2 * dpr, 3 * dpr]);
-  g.lineWidth = decides ? 1 : dpr;
-  line(g, 0, y, W, y);
-  g.setLineDash([]);
-  marker(g, W, y, decides ? color : color + 'cc', tag, 'left', dpr);
-}
-
-function drawMarkers(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], dpr: number) {
-  const dy = H / 8;
-  s.ch.forEach((ch, i) => {
-    if (!ch.on) return;
-    const vd = vdiv(ch), offs = ch.offsetDiv * vd;
-    const Y = (v: number) => H / 2 - ((v + offs) / vd) * dy;
-    const color = colors().ch[i];
-    marker(g, 0, clampY(Y(0), H), color, String(i + 1), 'right', dpr);
-    if (s.trig.src !== i + 1) return;
-    const t = s.trig;
-    if (!isBand(t.type)) return levelLine(g, W, clampY(Y(t.level), H), color, 'T', dpr);
-    const high = decidesHigh(t);
-    levelLine(g, W, clampY(Y(t.lvHigh), H), color, high ? 'T' : 'H', dpr);
-    levelLine(g, W, clampY(Y(t.lvLow), H), color, high ? 'L' : 'T', dpr);
-  });
-  const xTrig = (s.trig.pos / 100) * W;
-  g.fillStyle = colors().amber;
-  g.beginPath();
-  g.moveTo(xTrig - 6 * dpr, 0); g.lineTo(xTrig + 6 * dpr, 0); g.lineTo(xTrig, 8 * dpr);
-  g.fill();
-}
-
-function drawCursors(g: CanvasRenderingContext2D, W: number, H: number, cur: Cur, mode: CursorMode, dpr: number) {
-  g.strokeStyle = g.fillStyle = colors().accent;
-  g.lineWidth = 1.5 * dpr;
-  g.font = `${11 * dpr}px "Geist Mono Variable", monospace`;
-  g.setLineDash([5 * dpr, 4 * dpr]);
-  if (hasT(mode)) for (const p of [cur.a, cur.b]) line(g, p * W, 0, p * W, H);
-  if (hasV(mode)) for (const p of [cur.ya, cur.yb]) line(g, 0, p * H, W, p * H);
-  g.setLineDash([]);
-  if (hasT(mode)) { g.fillText('A', cur.a * W + 4 * dpr, 30 * dpr); g.fillText('B', cur.b * W + 4 * dpr, 30 * dpr); }
-  if (hasV(mode)) { g.fillText('a', 22 * dpr, cur.ya * H - 4 * dpr); g.fillText('b', 22 * dpr, cur.yb * H - 4 * dpr); }
-}
-
-const clampY = (y: number, H: number) => Math.min(H + 2, Math.max(-2, y));
-
-function marker(g: CanvasRenderingContext2D, x: number, y: number, color: string, text: string, dir: 'left' | 'right', dpr: number) {
-  const w = 16 * dpr, h = 14 * dpr;
-  const x0 = dir === 'right' ? x : x - w;
-  g.fillStyle = color;
-  g.beginPath();
-  if (dir === 'right') { g.moveTo(x0, y - h / 2); g.lineTo(x0 + w - 5 * dpr, y - h / 2); g.lineTo(x0 + w, y); g.lineTo(x0 + w - 5 * dpr, y + h / 2); g.lineTo(x0, y + h / 2); }
-  else { g.moveTo(x0 + w, y - h / 2); g.lineTo(x0 + 5 * dpr, y - h / 2); g.lineTo(x0, y); g.lineTo(x0 + 5 * dpr, y + h / 2); g.lineTo(x0 + w, y + h / 2); }
-  g.fill();
-  g.fillStyle = colors().onChannel;
-  g.font = `bold ${10 * dpr}px "Geist Mono Variable", monospace`;
-  g.fillText(text, x0 + (dir === 'right' ? 3 : 7) * dpr, y + 3.5 * dpr);
-}
-
-function line(g: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number) {
-  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
 }
 
 function fmtSps(r: number) {
@@ -582,7 +431,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
   ], ' · ', colors().muted);
   s.ch.forEach((c, i) => {
     if (!c.on) return;
-    const f = io.scopeData.frames.find((fr) => fr.ch === i), m = f && readouts(f);
+    const m = io.scopeData.meas[i];
     const parts = [`${xy ? (i ? 'Y ' : 'X ') : ''}CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`];
     if (m) {
       parts.push(`Freq ${m.src === 'SPEC' ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}`, `Vpp ${fmtStable(m.vpp, 'V', 4).text}`);

@@ -2,13 +2,15 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmScale, fmtCharge, fmtStable, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, parseHz, parseSI, scaleFor, startsFreqEntry, VDIV_MV, type TrigType } from '../src/device.ts';
-import { addStat, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame } from '../src/dsp.ts';
+import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, scaleFor, VDIV_MV, type TrigType } from '../src/device.ts';
+import { fmtCharge, fmtStable, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
+import { addMeas, addStat, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
 import { parseDecCsv, parseDecRes, parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
 import { genDiff } from '../src/io/gen.ts';
-import { initialTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
+import { initialTheme, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
+import { parsePrefs } from '../src/prefs.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
 import { tcCelsius, tcEmf } from '../src/thermocouple.ts';
 
@@ -315,6 +317,27 @@ checks += 5;
   near(m.max, 3.3, 1e-6, 'square max');
   near(m.acRms, 3.3 * Math.sqrt(0.3 * 0.7), 0.05, 'square AC RMS');
   near(m.edges, 4, 0, 'square rising edges (4 periods)');
+
+  // A 4-sample ramp off the sample grid: 10–90 % is 3.2 samples. Whole samples read 5.
+  const ramp = frame(0, 400, 1, (t) => Math.min(1, Math.max(0, (t - 0.5) / 4)));
+  near(measure(ramp).rise, 3.2, 0.25, 'rise time interpolated between samples');
+}
+
+// --- addMeas: Welford per channel and readout; a clipped level and a missing value are left out and
+// counted, time readouts stand through a clip ----------------------------------------------------
+{
+  const base = measure(frame(0, 4096, 1e-6, (t) => (((t * 1000) % 1 + 1) % 1 < 0.3 ? 3.3 : 0)));
+  const stats = new Map<string, MeasStat>();
+  for (const vpp of [1, 2, 3, 4]) addMeas(stats, 1, { ...base, vpp });
+  const r = stats.get('1:vpp')!.run;
+  assert.deepEqual([r.n, r.mean, r.min, r.max], [4, 2.5, 1, 4], 'n, mean, min, max of 1…4');
+  near(stdDev(r), Math.sqrt(1.25), 1e-12, 'population σ of 1…4');
+  addMeas(stats, 1, { ...base, vpp: 9, clipped: true });
+  addMeas(stats, 1, { ...base, freq: NaN });
+  assert.deepEqual([stats.get('1:vpp')!.run.max, stats.get('1:vpp')!.skipped], [4, 1], 'a clipped Vpp is left out, counted');
+  assert.deepEqual([stats.get('1:freq')!.run.n, stats.get('1:freq')!.skipped], [5, 1], 'a clip keeps the frequency; NaN is left out, counted');
+  assert.equal(stats.get('0:vpp'), undefined, 'channels apart');
+  checks += 4;
 }
 
 // --- spectrum: every sample, mean removed; a bin-centred 1.5 V sine on 2 V reads 1.5 V ------
@@ -613,7 +636,7 @@ checks += 6;
   const saved = {
     tb: '0.001', hoff: '0', swe: 'NORMal', stat: 'STOP', src: 'CHAN2', d1: '1', d2: '0',
     s1: '0.5', s2: '2', o1: '0.1', o2: '-0.4', p1: '10', p2: '1', c1: 'DC', c2: 'GND', roll: '1', mdep: '2.58048e+5',
-    slope: 'NEG', nrej: '1', lev: '1.44375e+0', mode: 'RUNT',
+    slope: 'NEG', nrej: '1', lev: '1.44375e+0', mode: 'RUNT', pos: '0', int: 'AUTO',
   };
   const restore = scopeRestore(saved);
   // ACQ:MDEP? is the planned length: 258 048 sent back would select 512K (measured), so snap it.
@@ -787,14 +810,79 @@ for (const [s, want, what] of [
   checks++;
 }
 
+// --- dmmLimits: what the meter can read, so a typed trigger or chart value it never shows is refused.
+// Sources: firmware TypeK, DiodeScale, the display counts; the top range from the meter ---
+for (const [args, want] of [
+  [['VDC', 1000, 25000, null, false, false], [-1000, 1000]],
+  [['VAC', 750, 25000, null, false, false], [0, 750]],
+  [['MADC', 0.25, 25000, null, false, false], [-0.25, 0.25]],
+  [['RES', 250e6, 25000, null, false, false], [0, 250e6]],
+  [['RES', null, 25000, null, false, false], [0, Infinity]], // a recorded function: top range not known
+  [['CONT', null, 25000, null, false, false], [0, 250]],
+  [['CONT', null, 66000, null, false, false], [0, 660]],
+  [['DIOD', null, 25000, null, false, false], [0, 3.3]],
+  [['TEMP', null, 25000, null, false, false], [-270, 1372]],
+  [['TEMP', null, 25000, null, true, false], [-454, 2501.6]],
+  [['TEMP', null, 25000, 'J', false, false], [-210, 1200]],
+  [['TEMP', null, 25000, 'B', false, false], [250, 1820]],
+  [['VAC', 750, 25000, null, false, true], [-750, 750]], // REL: a difference either way
+  [['TEMP', null, 25000, null, false, true], [-1642, 1642]],
+] as const) {
+  const got = dmmLimits(...(args as unknown as Parameters<typeof dmmLimits>));
+  assert.ok(Math.abs(got[0] - want[0]) < 1e-9 || got[0] === want[0], `dmmLimits(${args}) lo ${got[0]}`);
+  assert.ok(Math.abs(got[1] - want[1]) < 1e-9 || got[1] === want[1], `dmmLimits(${args}) hi ${got[1]}`);
+  checks++;
+}
+
+// --- prefs: what a reload restores. A value this build doesn't offer (an old build's, a hand edit)
+// is dropped, never handed to a view that would draw or sweep with it ---
+{
+  const good = {
+    cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], trendWin: 600,
+    trendY: { key: 'VDC V', lo: -1, hi: 2.5 }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
+  };
+  assert.deepEqual(parsePrefs(JSON.stringify(good)), { ...good, scopeFolds: ['ch1', 'acq'] }, 'prefs round trip');
+  checks++;
+  for (const raw of [null, '', 'not json', '42', 'null', '[]']) {
+    assert.deepEqual(parsePrefs(raw), {}, `parsePrefs(${raw})`);
+    checks++;
+  }
+  const bad = {
+    cursors: 'X', fftWin: 'KAISER', fftScale: 'dB', fftSpan: 'HALF', scopeFolds: ['math'], trendWin: 30,
+    trendY: { key: 'VDC V', lo: 2, hi: 1 },
+  };
+  assert.deepEqual(parsePrefs(JSON.stringify(bad)), { scopeFolds: [] }, 'values this build does not offer are dropped');
+  checks++;
+  assert.deepEqual(parsePrefs('{"trendY":null}'), { trendY: null }, 'a cleared manual Y stays cleared');
+  checks++;
+  for (const bode of [
+    { ...good.bode, start: 0.5 }, // below 1 Hz
+    { ...good.bode, stop: 25 }, // Start ≥ Stop
+    { ...good.bode, custom: false }, // 25 Hz is no preset Start
+    { ...good.bode, ppd: 7 },
+    { ...good.bode, count: 1000 },
+    { ...good.bode, stop: '40000' },
+  ]) {
+    assert.equal(parsePrefs(JSON.stringify({ bode })).bode, undefined, `bode ${JSON.stringify(bode)}`);
+    checks++;
+  }
+}
+
 // --- themes: a saved choice is trusted only if it names a theme. A token a theme forgets silently
 // shows the default dark colour there, and a literal colour in a component ignores every theme ---
 {
   for (const [saved, id] of [
     ['dark', 'dark'], ['carbon', 'carbon'], ['datasheet', 'datasheet'], ['frontpanel', 'frontpanel'],
-    [null, 'dark'], ['', 'dark'], ['solarized', 'dark'], ['constructor', 'dark'],
+    ['system', 'system'], [null, 'system'], ['', 'system'], ['solarized', 'system'], ['constructor', 'system'],
   ] as const) {
     assert.equal(initialTheme(saved), id, `initialTheme(${saved})`);
+    checks++;
+  }
+  // System follows the OS; an explicit pick ignores it.
+  for (const [choice, osDark, id] of [
+    ['system', true, 'dark'], ['system', false, 'datasheet'], ['carbon', false, 'carbon'], ['datasheet', true, 'datasheet'],
+  ] as const) {
+    assert.equal(resolveTheme(choice, osDark), id, `resolveTheme(${choice}, ${osDark})`);
     checks++;
   }
   const src = new URL('../src/', import.meta.url);

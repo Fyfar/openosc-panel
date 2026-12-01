@@ -1,7 +1,8 @@
 // Device facts for ZT703S / ZT706S on OpenOSC 0.21.x, from the SCPI reference + measurements on a
 // real ZT703S. Pickers use these lists
 // because the firmware rejects off-step V/div (-222) — never offer free entry for them.
-import type { TcType } from './thermocouple';
+import { fmtHz } from './format';
+import { tcRange, type TcType } from './thermocouple';
 
 export type Mode = 'dmm' | 'scope' | 'gen' | 'bode';
 export type Profile = 'DS1052' | 'XDM1041';
@@ -161,6 +162,9 @@ export const bodeSlow = (f: number) => +f.toPrecision(6) <= 10;
 // point). Stop at least 1 % over Start: narrow enough to zoom on a resonance (a 40 kHz transducer),
 // wide enough that the points aren't one frequency. Null when valid.
 const BODE_MIN_HZ = 1;
+export const BODE_STARTS = [1, 10, 100, 1000]; // preset Start (Hz)
+export const BODE_PPD = [5, 10, 20, 50]; // preset points per decade
+export const BODE_COUNTS = [25, 50, 100, 200]; // Custom: points in the range
 const BODE_MIN_SPAN = 1.01;
 export function bodeRangeError(start: number, stop: number): string | null {
   if (start < BODE_MIN_HZ) return `Start can't go below ${fmtHz(BODE_MIN_HZ)}.`;
@@ -213,21 +217,6 @@ export type HoldMode = (typeof HOLD_MODES)[number];
 // A channel's volts per division at the probe tip.
 export const vdiv = (c: { vdivMv: number; probe: number }) => (c.vdivMv * c.probe) / 1000;
 
-export function fmtTime(s: number): string {
-  const a = Math.abs(s);
-  if (a === 0) return '0 s';
-  if (a < 1e-6) return `${+(s * 1e9).toPrecision(4)} ns`;
-  if (a < 1e-3) return `${+(s * 1e6).toPrecision(4)} µs`;
-  if (a < 1) return `${+(s * 1e3).toPrecision(4)} ms`;
-  return `${+s.toPrecision(4)} s`;
-}
-
-export function fmtVolt(v: number): string {
-  const a = Math.abs(v);
-  if (a !== 0 && a < 1) return `${+(v * 1e3).toPrecision(4)} mV`;
-  return `${+v.toPrecision(4)} V`;
-}
-
 // Hazardous live voltage (common touch limits: 60 V DC, 30 V AC rms). OL on the top V range is above
 // 1000 V. The firmware warns about neither (upstream #42).
 const HAZARD = { VDC: { v: 60, text: '60 V DC' }, VAC: { v: 30, text: '30 V AC rms' } } as const;
@@ -237,63 +226,6 @@ export function hazard(func: DmmFunc, v: number | null, over: boolean, topRange:
   if (!h) return null;
   const above = over ? topRange : v !== null && Math.abs(v) > h.v;
   return above ? `Hazardous voltage: above ${h.text}` : null;
-}
-
-// Charge text, signed, never finer than 1 mAh (owner: no sub-mAh digits; the meter shows four
-// significant digits): whole mAh below 1 Ah, Ah with three decimals from there.
-export function fmtCharge(ah: number): string {
-  const mah = Math.sign(ah) * Math.round(Math.abs(ah) * 1000) || 0; // halves away from zero both signs; no "-0"
-  return Math.abs(mah) < 1000 ? `${mah} mAh` : `${(mah / 1000).toFixed(3)} Ah`;
-}
-
-export function fmtHz(f: number, compact = false): string {
-  const [v, u] = f >= 1e6 ? [f / 1e6, 'MHz'] : f >= 1e3 ? [f / 1e3, 'kHz'] : [f, 'Hz'];
-  return `${compact ? +v.toPrecision(3) : v.toPrecision(5)} ${u}`;
-}
-
-const SI_PREFIX = ['p', 'n', 'µ', 'm', '', 'k', 'M', 'G']; // 10^-12 … 10^9
-
-// A live readout that doesn't jump: `digits` significant digits with trailing zeros kept, and a
-// sticky prefix that changes only when the value leaves [0.95, 1000) of the current one, so a
-// reading hovering at an edge (999.8 Hz ↔ 1.0002 kHz) keeps its unit. Pass `exp` back next time.
-export function fmtStable(v: number, unit: string, digits: number, prev?: number): { text: string; exp: number } {
-  if (!Number.isFinite(v)) return { text: '—', exp: prev ?? 0 };
-  const a = Math.abs(v), r = prev === undefined ? NaN : a / 10 ** prev;
-  const natural = a ? Math.floor(Math.log10(a) / 3) * 3 : (prev ?? 0);
-  const exp = Math.min(9, Math.max(-12, (r >= 0.95 && r < 1000) || a === 0 ? (prev ?? natural) : natural));
-  const x = v / 10 ** exp;
-  const dp = x ? Math.min(digits - 1, Math.max(0, digits - 1 - Math.floor(Math.log10(Math.abs(x))))) : digits - 1;
-  const s = x.toFixed(dp);
-  if (Math.abs(+s) >= 1000 && exp < 9) return fmtStable(v, unit, digits, exp + 3); // 999.996 rounds to 1000.0
-  return { text: `${s} ${SI_PREFIX[(exp + 12) / 3]}${unit}`, exp };
-}
-
-// Powers of ten per SI prefix; both micro signs (U+00B5 micro, U+03BC Greek mu) and u.
-const PREFIX_EXP = new Map(Object.entries({ p: -12, n: -9, u: -6, 'µ': -6, 'μ': -6, m: -3, k: 3, K: 3, M: 6, G: 9 }));
-
-// Typed number: "50us", "50 µs", "1.2ms", "2e-6", "10 kHz", "-1.5 V". The unit is optional and
-// matched in any case; m is milli and M is mega (case matters only there). Null when it isn't one.
-export function parseSI(text: string, unit: string): number | null {
-  const m = text.trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:[eE]([+-]?\d+))?\s*(.*)$/);
-  if (!m) return null;
-  let rest = m[3];
-  if (rest.toLowerCase().endsWith(unit.toLowerCase())) rest = rest.slice(0, -unit.length).trim();
-  const p = rest === '' ? 0 : PREFIX_EXP.get(rest);
-  if (p === undefined) return null;
-  // Scaling the decimal exponent, not multiplying: 1.2 m is exactly 0.0012, not 0.0012000000000000001.
-  return parseFloat(`${m[1]}e${Number(m[2] ?? 0) + p}`);
-}
-
-// Typed frequency: "10k", "10 kHz", "2.5MHz", "1e3", "500 mHz". Null when it isn't a positive number.
-export function parseHz(text: string): number | null {
-  const f = parseSI(text, 'Hz');
-  return f !== null && f > 0 ? f : null;
-}
-
-// A keystroke that begins a typed frequency. Modified digits are browser shortcuts; Shift stays
-// allowed because some layouts need it for digits.
-export function startsFreqEntry(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>): boolean {
-  return /^[\d.]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey;
 }
 
 const PREFIX: [number, string][] = [[1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
@@ -306,6 +238,25 @@ const ONE_DECIMAL = [750, 250e6];
 
 // A function as recordings, the CSV and messages name it; an app thermocouple type in brackets.
 export const dmmLabel = (func: DmmFunc, tc?: TcType | null) => DMM_FUNCS.find((x) => x.id === func)!.label + (tc ? ` (type ${tc})` : '');
+
+// What the meter can read in a function, base unit (°F when set), for a typed trigger or chart value.
+// Ranged functions: their top range (SYST:DMM:RANG:LIST?; null = not known, no limit), DC both signs.
+// Diode 0…3.3 V (firmware DiodeScale), type K −270…1372 °C (TypeK), an app type its NIST span,
+// continuity the display's counts at its two decimals. REL shows a difference: ± the whole span.
+export function dmmLimits(func: DmmFunc, top: number | null, counts: number, tc: TcType | null, fahrenheit: boolean, rel: boolean): [number, number] {
+  const [lo, hi] = dmmSpan(func, top ?? Infinity, counts, tc, fahrenheit);
+  return rel ? [lo - hi, hi - lo] : [lo, hi];
+}
+
+function dmmSpan(func: DmmFunc, top: number, counts: number, tc: TcType | null, fahrenheit: boolean): [number, number] {
+  if (func === 'TEMP') {
+    const c = tc ? tcRange(tc) : [-270, 1372];
+    return fahrenheit ? [c[0] * 1.8 + 32, c[1] * 1.8 + 32] : [c[0], c[1]];
+  }
+  if (func === 'DIOD') return [0, 3.3];
+  if (func === 'CONT') return [0, counts / 100];
+  return [func.endsWith('DC') ? -top : 0, top];
+}
 
 // A function's base unit; temperature follows the meter's °C/°F setting.
 export const dmmBase = (func: DmmFunc, fahrenheit: boolean) => (fahrenheit && func === 'TEMP' ? '°F' : DMM_FUNCS.find((x) => x.id === func)!.base);

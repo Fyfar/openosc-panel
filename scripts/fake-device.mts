@@ -2,7 +2,8 @@
 // Each script is its own process (scripts/run-checks.mjs runs them in parallel): own store, own link.
 import assert from 'node:assert/strict';
 import { sleep } from '../src/link.ts';
-import { clearDmmData, dmmCsvParts, dmmRec, stopDmmLog } from '../src/io/dmm.ts';
+import { dmmCsvParts, dmmRec, stopDmmLog } from '../src/dmmlog.ts';
+import { clearDmmData } from '../src/io/dmm.ts';
 
 export const enc = new TextEncoder();
 const dec = new TextDecoder();

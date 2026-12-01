@@ -49,11 +49,14 @@ export function tcEmf(type: TcType, celsius: number): number {
   return mv;
 }
 
+// The span a type converts over, °C.
+export const tcRange = (type: TcType): [number, number] => [FROM[type] ?? NIST[type][0][0], NIST[type].at(-1)![1]];
+
 // °C of a thermocouple whose terminals read `volts` with the cold junction at `junctionC`; null outside the
 // type's range. Bisection: the reference functions are monotonic over [from, to].
 export function tcCelsius(type: TcType, volts: number, junctionC: number): number | null {
   const mv = volts * 1000 + tcEmf(type, junctionC);
-  let lo = FROM[type] ?? NIST[type][0][0], hi = NIST[type].at(-1)![1];
+  let [lo, hi] = tcRange(type);
   if (!(mv >= tcEmf(type, lo) && mv <= tcEmf(type, hi))) return null;
   for (let i = 0; i < 40; i++) {
     const mid = (lo + hi) / 2;

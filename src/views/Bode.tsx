@@ -2,7 +2,8 @@ import { Download, Loader2, Play, Square } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react';
 import uPlot from 'uplot';
-import { bodeEta, bodeMaxHz, bodeRangeError, bodeSlow, bodeSweepPlan, fmtHz, parseHz } from '../device';
+import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeEta, bodeMaxHz, bodeRangeError, bodeSlow, bodeSweepPlan } from '../device';
+import { fmtHz, parseHz } from '../format';
 import { bodeResults, spanAtLeast, unwrapPhase, wrap180, type BodePt, type BodeResults } from '../dsp';
 import * as io from '../io';
 import { axis, Plot, legendIn, legendValue } from '../Plot';
@@ -24,7 +25,7 @@ export function Bode() {
   const res = useMemo(() => bodeResults(pts), [pts]);
 
   const set = (p: Partial<typeof b>) => patch('bode', p);
-  const startOpts = [1, 10, 100, 1000].map((f) => ({ id: f, label: fmtHz(f, true) }));
+  const startOpts = BODE_STARTS.map((f) => ({ id: f, label: fmtHz(f, true) }));
   const stopOpts = stopList(sineMax);
   const [note, setNote] = useState<string | null>(null);
   // Checked live too: on the ZT706S a higher amplitude lowers the ceiling under a custom Stop.
@@ -76,8 +77,8 @@ export function Bode() {
               )}
               {(note ?? rangeError) && <p role="alert" className="text-xs text-danger">{note ?? rangeError}</p>}
               {b.custom
-                ? <Row label="Points"><Select label="Points in the range" value={b.count} options={[25, 50, 100, 200].map((n) => ({ id: n, label: String(n) }))} onChange={(count) => set({ count })} /></Row>
-                : <Row label="Points / decade"><Select label="Points per decade" value={b.ppd} options={[5, 10, 20, 50].map((n) => ({ id: n, label: String(n) }))} onChange={(ppd) => set({ ppd })} /></Row>}
+                ? <Row label="Points"><Select label="Points in the range" value={b.count} options={BODE_COUNTS.map((n) => ({ id: n, label: String(n) }))} onChange={(count) => set({ count })} /></Row>
+                : <Row label="Points / decade"><Select label="Points per decade" value={b.ppd} options={BODE_PPD.map((n) => ({ id: n, label: String(n) }))} onChange={(ppd) => set({ ppd })} /></Row>}
             </fieldset>
             <Row label="Est. time"><span className="font-mono">~{etaText(bodeEta(plan, model))}</span></Row>
             <RunButton running={b.running} stopping={b.stopping} blocked={rangeError !== null} />

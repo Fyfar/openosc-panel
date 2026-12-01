@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { DmmFunc, HoldMode, Mode, Model, Profile, Shape, TrigType, TrigWhen } from './device';
-import { emptyStats, type DmmStats, type FftSpan, type FftWindow } from './dsp';
+import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow } from './dsp';
 import type { TcType } from './thermocouple';
 
 // Colour themes; their colours are in index.css. The first is the default.
@@ -11,7 +11,11 @@ export const THEMES = [
   { id: 'frontpanel', label: 'Front Panel', kind: 'light' },
 ] as const;
 export type Theme = (typeof THEMES)[number]['id'];
-export const initialTheme = (saved: string | null): Theme => THEMES.find((t) => t.id === saved)?.id ?? 'dark';
+// 'system' (the default) follows the OS dark/light setting with Dark or Datasheet.
+export type ThemeChoice = Theme | 'system';
+export const initialTheme = (saved: string | null): ThemeChoice => THEMES.find((t) => t.id === saved)?.id ?? 'system';
+export const resolveTheme = (choice: ThemeChoice, osDark: boolean): Theme =>
+  choice !== 'system' ? choice : osDark ? 'dark' : 'datasheet';
 
 // The meter's decoder (io/scope.ts readDecode): `on` its DEC:STAT?, `res` its DEC:RES? (null: no result),
 // `table` the events of the last revision downloaded. Replaced at most twice a second, never per frame.
@@ -30,12 +34,22 @@ export type ScopeTrig = {
   type: TrigType; src: 1 | 2; slope: 'POS' | 'NEG'; level: number; nrej: boolean; pos: number;
   when: TrigWhen; tLow: number; tUpp: number; lvLow: number; lvHigh: number;
 };
-export type CursorMode = 'OFF' | 'T' | 'V' | 'TV'; // the device's Off / Time / Level / Time+Level
+export const CURSOR_MODES = ['OFF', 'T', 'V', 'TV'] as const; // the device's Off / Time / Level / Time+Level
+export type CursorMode = (typeof CURSOR_MODES)[number];
+export const SCOPE_FOLDS = ['ch0', 'ch1', 'hor', 'trig', 'acq'] as const; // the Scope sidebar sections
+export type ScopeFold = (typeof SCOPE_FOLDS)[number];
+// The Scope readouts on show, `${ch}:${key}` (FC: the channel's hardware counter, not in WAV:MEAS?).
+export const MEAS_PICKS = ([0, 1] as const).flatMap((ch) => ['fc', ...MEAS_KEYS].map((k) => `${ch}:${k}` as const));
+export type MeasPick = (typeof MEAS_PICKS)[number];
+export const MEAS_MAX = 8;
+export const TREND_WINDOWS = [10, 60, 600, 3600, 0] as const; // DMM trend, seconds (0: all)
+type TrendY = { key: string; lo: number; hi: number }; // `key`: the function and unit it was set in
 export type XyStyle = 'dots' | 'lines';
-export type FftScale = 'DBV' | 'DBFS' | 'LIN';
+export const FFT_SCALES = ['DBV', 'DBFS', 'LIN'] as const;
+export type FftScale = (typeof FFT_SCALES)[number];
 export type SaveOff = 'unavailable' | 'full' | 'other-tab' | 'failed'; // why the DMM recording isn't saved
 export type Cond = { above: boolean; v: number }; // a logging trigger condition, `v` in the base unit
-// The logging trigger (io/dmm.ts). `key`: the function and unit the conditions were entered in.
+// The logging trigger (dmmlog.ts). `key`: the function and unit the conditions were entered in.
 export type Trig = { key: string; start: Cond | null; stop: Cond | null; repeat: boolean };
 export const NO_TRIG: Trig = { key: '', start: null, stop: null, repeat: false };
 
@@ -54,11 +68,19 @@ export type State = {
   console: boolean;
   consoleLog: string[];
   shot: boolean;
-  files: boolean; // the Files dialog: the live loop is stopped while it is open
+  // Who holds the link across UI events: the Files dialog or a Bode sweep (up to the end of its restore).
+  // While set, no live loop runs and a mode switch or the other holder is refused.
+  lease: null | 'files' | 'bode';
   stats: string;
   theme: Theme; // set through theme.ts, which also applies and saves it
-  // View-only flags: kept out of the dmm/scope slices so toggling them sends no SCPI.
+  themeChoice: ThemeChoice; // what the picker shows; `theme` is what it resolves to
+  // View-only flags: kept out of the dmm/scope slices so toggling them sends no SCPI. Some survive a
+  // reload (prefs.ts).
   cursors: CursorMode;
+  scopeFolds: ScopeFold[];
+  scopeMeas: MeasPick[];
+  trendWin: number;
+  trendY: TrendY | null;
   fft: boolean;
   fftWin: FftWindow;
   fftScale: FftScale;
@@ -84,7 +106,7 @@ export type State = {
   tcCj: number;
   // `func`/`tc`: what the meter measured it as (`RES?` field 0, the app type), which lags a click by the CONF.
   reading: { v: number | null; over: boolean; blank: boolean; sec: number | null; seq: number; func?: DmmFunc; tc?: TcType | null } | null;
-  recRev: number; // moves on every change of the recording (io/dmm.ts `dmmRec`, kept out of the store)
+  recRev: number; // moves on every change of the recording (dmmlog.ts `dmmRec`, kept out of the store)
   dstats: DmmStats; // of every recorded reading; `n` is the recording's count
   recorded: { func: DmmFunc; fahrenheit: boolean; rangeMax?: number; tc?: TcType } | null; // what the recording holds (no `tc`: type K)
   // A recording found in storage at page load, not restored or discarded yet (io/saved.ts).
@@ -133,11 +155,16 @@ export const useDev = create<State>((set) => ({
   console: false,
   consoleLog: [],
   shot: false,
-  files: false,
+  lease: null,
   update: false,
   stats: '',
   theme: 'dark',
+  themeChoice: 'system',
   cursors: 'OFF',
+  scopeFolds: ['ch0', 'hor', 'trig'],
+  scopeMeas: ['0:freq', '0:amp', '0:vpp', '0:duty', '1:freq', '1:amp', '1:vpp', '1:duty'], // the device's own set
+  trendWin: 60,
+  trendY: null,
   fft: false,
   fftWin: 'HANN',
   fftScale: 'DBV',

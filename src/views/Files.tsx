@@ -1,5 +1,5 @@
 // The device's data folders, read-only (owner rule: no delete, no upload). While it is open the live
-// loop is stopped (io.openFiles); Close restarts it once every file read has finished (io.closeFiles).
+// loop is stopped (io.openFiles, before it opens); Close restarts it once every file read has finished (io.closeFiles).
 import { Download, Loader2, RefreshCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import * as io from '../io';
@@ -31,7 +31,7 @@ export function FilesDialog() {
       setList({ error: message(e) });
     }
   };
-  useEffect(() => { void io.openFiles().then(() => setReady(true)); }, []);
+  useEffect(() => { void io.filesReady().then(() => setReady(true)); }, []);
   useEffect(() => { if (ready) void load(folder); }, [ready, folder]);
 
   const fetchFile = async (f: io.DeviceFile) => {

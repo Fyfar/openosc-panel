@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { sleep } from '../src/link.ts';
 import { link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
-import { dmmLoop, dmmRec, flushDmm, liveReading, logMatches, setDmmFunc, setThermocouple, startDmmLog } from '../src/io/dmm.ts';
+import { dmmRec, liveReading, logMatches, setDmmFunc, setThermocouple, startDmmLog } from '../src/dmmlog.ts';
+import { dmmLoop, flushDmm } from '../src/io/dmm.ts';
 import { useDev } from '../src/store.ts';
 import { check, dmmCsv, fakePort, freshDmm, IDN, passed, recValues, until } from './fake-device.mts';
 
@@ -41,9 +42,9 @@ import { check, dmmCsv, fakePort, freshDmm, IDN, passed, recValues, until } from
 
 // --- Type K hint: set only by a refused CONF:TEMP (no cold junction), cleared by a function change
 {
-  let func = '"VOLT"', err = '0,"No error"';
+  let func = '"VOLT"', err = '0,"No error"', refusal = '-221,"Settings conflict"';
   const dev = fakePort((c) => {
-    if (c === 'CONF:TEMP') err = '-221,"Settings conflict"';
+    if (c === 'CONF:TEMP') err = refusal;
     if (c === '*CLS') err = '0,"No error"';
     const cfg: Record<string, string> = {
       'FUNC?': func, 'SYST:DMM:RANG:LIST?': '3,2.5,25,250', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
@@ -57,6 +58,10 @@ import { check, dmmCsv, fakePort, freshDmm, IDN, passed, recValues, until } from
   assert.equal(useDev.getState().junctionNeeded, false, 'with a manual junction stored, -221 is not about the junction');
   dmmRec.push(1, 1.5);
   dmmRec.push(2, 1.6);
+  refusal = '-200,"Execution error"';
+  await flushDmm(v, { ...v, func: 'TEMP' });
+  assert.equal(useDev.getState().junctionNeeded, false, 'only -221 means no junction, not any failed CONF:TEMP');
+  refusal = '-221,"Settings conflict"';
   const kept = dmmRec.length;
   useDev.setState({ logging: true });
   await flushDmm(v, { ...v, func: 'TEMP' });
@@ -68,7 +73,7 @@ import { check, dmmCsv, fakePort, freshDmm, IDN, passed, recValues, until } from
   assert.equal(useDev.getState().junctionNeeded, false, 'any other function change clears it');
   await link.close();
   await freshDmm();
-  check(5);
+  check(6);
 }
 
 // --- an overload reading: SYST:DMM:RES? sends NAN with status 6 (not MEAS?'s 1E+9) --------

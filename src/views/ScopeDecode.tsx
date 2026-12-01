@@ -1,5 +1,5 @@
 // The meter's own decoder result (read by io/scope.ts readDecode): a status line, then its events.
-import { fmtTime } from '../device';
+import { fmtTime } from '../format';
 import { useDev, type State } from '../store';
 import { Panel } from '../ui';
 
