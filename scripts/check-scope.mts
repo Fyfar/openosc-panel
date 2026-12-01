@@ -13,7 +13,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, short: 0, rail: 128, roll: false, cutField: 0, extraField: false }; // roll: one growing record, its seq fixed
+  const knob = { seqSkew: 0, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false }; // roll: one growing record, its seq fixed
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -54,9 +54,13 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     'DEC:STAT?': () => decoder.stat,
     'DEC:RES?': () => (decoder.stat === '1' ? `done,UART,1,0,0,0,0,10,10,1,${w.seq},1,0,0x0,0x0,1,1,${decoder.rev}` : 'NAN'),
     'DEC:DATA?': () => (decoder.fail || decoder.stat !== '1' ? 'NAN' : block(enc.encode(decoder.csv))),
-    // 0.22.9 grouped reads, from the same answers (knob.cutField: a later firmware drops a field)
+    // 0.22.9 grouped reads, from the same answers (cutField / extraField: a later firmware's list)
     'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, (q) => cfg[q]),
-    'ACQ:SETT?': () => grouped(knob.extraField ? [...ACQ_SETT_FIELDS, 'X'] : ACQ_SETT_FIELDS.slice(0, ACQ_SETT_FIELDS.length - knob.cutField), (q) => cfg[q]),
+    'ACQ:SETT?': () => {
+      if (knob.nanOnce) return (knob.nanOnce = false), 'NAN'; // the query failed this once (busy)
+      const sent = knob.extraField ? [...ACQ_SETT_FIELDS, 'X'] : ACQ_SETT_FIELDS.slice(0, ACQ_SETT_FIELDS.length - knob.cutField);
+      return grouped(sent, (q) => cfg[q]);
+    },
   };
   const dev = tableDevice(setting, wave, cfg);
   return { dev, cfg, reads, knob, decoder };
@@ -156,9 +160,11 @@ async function runScope(fw: string, fft: boolean, samples?: number) {
 }
 
 // --- grouped replies from a later firmware: an appended field is ignored; a missing one drops that read and
-// the connection goes back to single queries (we can't tell which field went). Own fw strings: the fallback
-// lasts for that firmware.
-for (const [fw, knobs, grouped, single] of [['0.22.13', { extraField: true }, true, false], ['0.22.14', { cutField: 1 }, true, true]] as const) {
+// the connection goes back to single queries (we can't tell which field went); a whole NAN (busy, -230) drops
+// only that read. The fallback ends with the connection: the next one reads grouped again.
+for (const [fw, knobs, grouped, single] of [
+  ['0.22.13', { extraField: true }, true, false], ['0.22.14', { cutField: 1 }, true, true], ['0.22.14', {}, true, false], ['0.22.15', { nanOnce: true }, true, false],
+] as const) {
   const { dev, knob } = fakeScope();
   Object.assign(knob, knobs);
   useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft: false });

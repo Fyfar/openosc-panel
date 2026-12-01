@@ -325,14 +325,17 @@ const DMM_0_21_19 = [
 // --- 0.22 level: the meter converts every type (SYST:DMM:TEMP:TYPE) with its own junction; the panel
 // follows a type changed on the meter's keys
 {
-  const m = { func: '"VOLT"', id: 0, type: 'K', cj: '22.5', nan: false };
+  const m = { func: '"VOLT"', id: 0, type: 'K', was: 'K', cj: '22.5', nan: false }; // was: the type the next reading is of
   let seq = 0;
   const dev = fakePort((c) => {
-    if (c.startsWith('SYST:DMM:TEMP:TYPE ')) m.type = c.slice(19);
+    if (c.startsWith('SYST:DMM:TEMP:TYPE ')) m.type = c.slice(19); // the reading after it is still of the old type
     if (c.startsWith('SYST:DMM:TEMP:CJUN ')) m.cj = c.slice(19);
     if (c === 'CONF:TEMP') Object.assign(m, { func: '"TEMP"', id: 12 });
-    const value = m.nan ? 'NAN' : m.id === 12 ? '100' : '0.001';
-    if (c === 'SYST:DMM:RES?') return `${m.id},${value},0,NAN,0,1,1,0,0,${++seq},0`;
+    if (c === 'SYST:DMM:RES?') {
+      const value = m.nan ? 'NAN' : m.id === 12 ? { J: '100', N: '200' }[m.was] ?? '25' : '0.001'; // each type its own °C
+      m.was = m.type;
+      return `${m.id},${value},0,NAN,0,1,1,0,0,${++seq},0`;
+    }
     const cfg: Record<string, string> = {
       'FUNC?': m.func, 'SYST:DMM:RANG:LIST?': '1,1000', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
       'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': m.cj, 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:DMM:TEMP:TYPE?': m.type,
@@ -354,16 +357,24 @@ const DMM_0_21_19 = [
   await until(() => dev.written.includes('SYST:DMM:TEMP:CJUN 22.4'), 'the junction is the meter\'s for type J too');
   startDmmLog();
   await until(() => s().recorded?.tc === 'J', 'logging type J');
+  const seen: string[] = []; // every reading the panel shows: type and value
+  const unseen = useDev.subscribe((st, prev) => { if (st.reading !== prev.reading && st.reading?.v != null) seen.push(`${st.reading.tc}:${st.reading.v}`); });
   m.type = 'N'; // turned on the meter's keys
   await until(() => s().tc === 'N', 'the panel follows a type set on the meter', 4000);
   await until(() => !s().logging, 'a type change stops logging at its first reading, as any function change');
-  assert.equal(s().recorded?.tc, 'J', 'the data holds type J only');
+  const values = recValues().filter(Number.isFinite); // NaN: a break, not a reading
+  assert.ok(s().recorded?.tc === 'J' && values.length > 0 && values.every((v) => v === 100), `the J recording holds no type N reading: ${recValues()}`);
+  // The type picked in the panel: the reading in flight (of the old type) is not shown under the new one.
+  setThermocouple('J');
+  await until(() => liveReading(s())?.v === 100, 'J again from the panel', 4000);
+  assert.ok(!seen.includes('N:100') && !seen.includes('J:200'), `no reading under the other type's name: ${seen.join(' ')}`);
+  unseen();
   m.nan = true; // junction outside the type's window
   await until(() => liveReading(s())?.blank === true, 'no temperature reads blank, not a value', 3000);
   await stopLoop();
   await link.close();
   useDev.setState({ tc: null, link: 'disconnected' });
-  check(5);
+  check(6);
   await freshDmm();
 }
 

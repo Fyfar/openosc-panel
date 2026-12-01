@@ -239,8 +239,6 @@ function useProbeWarning(func: DmmFunc) {
 
 type Scale = ReturnType<typeof dmmScale>;
 
-// Chart and statistics are in the recording's unit and decimals, whatever the meter measures now.
-// The big readout: no reading yet, OL, blank, or the value with its unit.
 function readoutText(reading: State['reading'], sc: Scale, format: DmmFormat): { text: string; unit: string } {
   if (reading === null) return { text: '- - - -', unit: sc.unit };
   if (reading.over) return { text: 'OL', unit: sc.unit };
@@ -248,6 +246,7 @@ function readoutText(reading: State['reading'], sc: Scale, format: DmmFormat): {
   return format(reading.v, sc);
 }
 
+// Chart and statistics are in the recording's unit and decimals, whatever the meter measures now.
 function useRecordedScale(live: Scale): Scale {
   const recorded = useDev((s) => s.recorded);
   return recorded ? dmmScale(recorded.func, recorded.rangeMax, recorded.fahrenheit) : live;

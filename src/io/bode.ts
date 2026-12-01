@@ -176,12 +176,14 @@ async function sweepPoint(f: number, vdiv: number[], probe: number[], prevF?: nu
 // WAV:SEQ? first holds a record, so the reads run in the held-frame window (~1 ms each, ~42 ms without);
 // the setup commands after them release it. With no newer record it waits ≤ 1 s (-230: ctl's *CLS).
 async function readSaved(qual: boolean): Promise<Saved> {
+  let head = ['WAV:SEQ?'];
   if (fwHas(get().idn?.fw, 'v022')) {
-    const r = await readScopeReplies(true, ['WAV:SEQ?']); // grouped: run state is in ACQ:STAT?
+    const r = await readScopeReplies(true, head); // grouped: run state is in ACQ:STAT?
     if (r?.settings) return { ...r.settings, swe: r.status.swe, stat: r.status.stat, mode: r.qual?.type ?? '' };
+    head = []; // that read failed, but its WAV:SEQ? still holds the record; a second would wait ≤ 1 s for a newer one
   }
   const save = Object.values(SAVE_Q);
-  const vals = (await link.texts(['WAV:SEQ?', ...save, ...(qual ? [QUAL_Q.type] : [])])).slice(1);
+  const vals = (await link.texts([...head, ...save, ...(qual ? [QUAL_Q.type] : [])])).slice(head.length);
   return { ...byKey(SAVE_Q, vals), mode: qual ? vals[save.length] : '' };
 }
 

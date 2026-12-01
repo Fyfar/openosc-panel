@@ -13,6 +13,7 @@ import { initialTheme, resolveTheme, THEMES, unsavedData, useDev } from '../src/
 import { parsePrefs } from '../src/prefs.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
 import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
+import { measuredAs } from '../src/dmmlog.ts';
 
 let checks = 0;
 const near = (got: number, want: number, tol: number, what: string) => {
@@ -145,6 +146,14 @@ checks++;
     [dmmValueText, dmmValueText, dmmRangeText, dmmRangeText, dmmRangeText], 'per value only for R and C on the 0.22 level');
   checks += 11;
 }
+
+// --- measuredAs: the panel's type other than K is DC mV below the 0.22 level, the meter's TEMP on it; the
+// other function never carries it (below the level the meter's own TEMP is type K, not the panel's J)
+assert.deepEqual(
+  [measuredAs('MVDC', 'J', false), measuredAs('TEMP', 'J', false), measuredAs('TEMP', 'J', true), measuredAs('MVDC', 'J', true), measuredAs('TEMP', null, true)],
+  [{ func: 'TEMP', tc: 'J' }, { func: 'TEMP', tc: null }, { func: 'TEMP', tc: 'J' }, { func: 'MVDC', tc: null }, { func: 'TEMP', tc: null }],
+);
+checks++;
 
 // --- heldIdx: the point a stepped line draws under the cursor, not the nearest one ---------------
 {

@@ -213,7 +213,6 @@ export async function readScopeReplies(settings: boolean, head: string[] = []): 
 
 const STATUS_N = Object.keys(STATUS_Q).length, SETTINGS_N = Object.keys(SETTINGS_Q).length, QUAL_N = Object.keys(QUAL_Q).length;
 
-// Flat replies in STATUS_Q, SETTINGS_Q, QUAL_Q order.
 function splitReplies(vals: string[], settings: boolean, qual: boolean): ScopeReplies {
   const at = STATUS_N + SETTINGS_N;
   return {
@@ -223,22 +222,20 @@ function splitReplies(vals: string[], settings: boolean, qual: boolean): ScopeRe
   };
 }
 
-// Firmware whose grouped reply came back short: single queries for the rest of that connection.
-let groupedBroken: string | undefined;
-const groupedReads = () => {
-  const fw = get().idn?.fw;
-  return fwHas(fw, 'v022') && fw !== groupedBroken;
-};
+// The connection (`link.opens`) whose grouped reply came back short: single queries until the next one.
+let groupedOff = -1;
+const groupedReads = () => fwHas(get().idn?.fw, 'v022') && link.opens !== groupedOff;
 
 async function readGrouped(settings: boolean, head: string[]): Promise<ScopeReplies | null> {
   const [stat, sett] = (await link.texts([...head, 'ACQ:STAT?', ...(settings ? ['ACQ:SETT?'] : []), '*CLS'])).slice(head.length);
   const status = fields(stat, STATUS_N), rest = settings ? fields(sett, SETTINGS_N + QUAL_N) : [];
-  if (!status || !rest) {
-    groupedBroken = get().idn?.fw;
-    console.warn('[openosc] grouped scope reply too short; back to single queries', { stat, sett });
-    return null;
+  if (status && rest) return splitReplies([...status, ...rest], settings, true); // ACQ:SETT? always carries the qualified fields
+  // A whole NAN is a query that failed this once (busy, -230): drop the read. Too few fields: the format moved.
+  if (stat !== 'NAN' && sett !== 'NAN') {
+    groupedOff = link.opens;
+    console.warn('[openosc] grouped scope reply too short; single queries for this connection', { stat, sett });
   }
-  return splitReplies([...status, ...rest], settings, true); // ACQ:SETT? always carries the qualified fields
+  return null;
 }
 
 // The first `n` fields of a grouped reply; fields a later firmware appends are ignored. Commas stay inside

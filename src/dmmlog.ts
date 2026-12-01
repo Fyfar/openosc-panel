@@ -14,12 +14,14 @@ export const dmmRec = new Recording();
 // Spread into the `set()` of every change to `dmmRec`, or the chart keeps drawing the old one.
 export const recChanged = () => ({ recRev: get().recRev + 1 });
 
-// What a reading of this function id is with the app's type: DC mV becomes that type's temperature.
-// A type other than K: DC mV converted here, or (0.22 level) the meter's own TEMP of that type.
-export const measuredAs = (func: DmmFunc, tc: TcType | null) => (tc && (func === 'MVDC' || func === 'TEMP') ? { func: 'TEMP' as const, tc } : { func, tc: null });
+// What a reading of this function id is with the panel's type other than K: below the 0.22 level DC mV
+// converted here (the meter's own TEMP is then type K), on it the meter's TEMP of that type.
+export const measuredAs = (func: DmmFunc, tc: TcType | null, native: boolean) =>
+  tc && func === (native ? 'TEMP' : 'MVDC') ? { func: 'TEMP' as const, tc } : { func, tc: null };
+export const nativeTc = (s: Pick<State, 'idn'>) => fwHas(s.idn?.fw, 'v022');
 
 // The function the panel shows: the store's, with the app's type (before the meter confirms it too).
-export const shownFunc = (s: State) => measuredAs(s.dmm.func, s.tc);
+export const shownFunc = (s: State) => measuredAs(s.dmm.func, s.tc, nativeTc(s));
 
 // The reading if it is of the function the panel shows: after a click, the old function's last reading
 // would show under the new label (and could raise the voltage warning) until the CONF settles.
@@ -31,7 +33,7 @@ export const liveReading = (s: State) => {
 // One new reading of meter function `id` (`v` null = OL or blank): the trigger and the recording.
 // `range`: the reading's own range index, 1-based, 0 = unknown. `joins`: false under REL or HOLD.
 export function logReading(id: DmmFunc, v: number | null, range: number, joins: boolean) {
-  const { func, tc } = measuredAs(id, get().tc);
+  const { func, tc } = measuredAs(id, get().tc, nativeTc(get()));
   if (!trigFits(get().trig, func, get().fahrenheit, tc)) set({ trig: NO_TRIG, armed: false });
   const { armed, trig } = get();
   if (armed) watchStart(trig.start, v);
@@ -163,7 +165,6 @@ export function setThermocouple(t: 'K' | TcType) {
   set({ tc: t });
 }
 
-// Already on temperature, only the type changes (range, REL and HOLD stay); else the function click's resets.
 function setMeterType(tcType: TcType | null, onTemp: boolean) {
   set({ tc: tcType });
   get().patch('dmm', { func: 'TEMP', tcType, ...(onTemp ? {} : { range: 0, auto: true, rel: false, hold: false }) });

@@ -271,12 +271,12 @@ function dmmSpan(func: DmmFunc, top: number, counts: number, tc: TcType | null, 
 // A function's base unit; temperature follows the meter's °C/°F setting.
 export const dmmBase = (func: DmmFunc, fahrenheit: boolean) => (fahrenheit && func === 'TEMP' ? '°F' : DMM_FUNCS.find((x) => x.id === func)!.base);
 
-// A reading's unit and decimals: the function's fixed layout, else its active range's.
 // How a multimeter value reads: resistance and capacitance with each value's own prefix on the 0.22 level
 // (#168), as the meter's screen shows them; everything else, and older firmware, with the range's.
 export const dmmFormatter = (fw: string | undefined, func: DmmFunc | undefined): DmmFormat =>
   (func === 'RES' || func === 'CAP') && fwHas(fw, 'v022') ? dmmValueText : dmmRangeText;
 
+// A reading's unit and decimals: the function's fixed layout, else its active range's.
 export function dmmScale(func: DmmFunc, rangeMax?: number, fahrenheit = false) {
   const base = dmmBase(func, fahrenheit), { dp } = DMM_FUNCS.find((x) => x.id === func)!;
   return dp === undefined ? scaleFor(rangeMax ?? 1, base) : { div: 1, unit: base, dp, lsd: 10 ** -dp };
