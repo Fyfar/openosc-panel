@@ -426,13 +426,16 @@ function geoKey() {
 // change not yet applied leaves the old record's geometry, e.g. 10 ms/div → 1 s/div).
 const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * TIMEBASES[get().scope.tb]);
 
-// Both channels of one acquisition in one block (firmware ≥ 0.21.9).
-async function fetchFrame(geo: Geo, pts: number, peak: boolean): Promise<Frame[]> {
+// Both channels of one acquisition in one block (firmware ≥ 0.21.9). `view` (0.22.7): WAV:VIEW? sends `pts`
+// min/max pairs in the same format but releases the record once staged, so the meter keeps capturing while
+// the reply is sent; nothing read after it is of that record. It ignores WAV:POIN and WAV:POIN:MODE.
+async function fetchFrame(geo: Geo, pts: number, peak: boolean, view = false): Promise<Frame[]> {
   const w = screenWindow(geo.samples, geo.interval, geo.origin0, get().scope);
   const pk = peak && strideOf(w.end - w.first, pts) > 1;
   const timeout = 1500 + recordMs(geo); // a fresh record: the firmware waits 1 s + its duration
-  const [r] = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${pts}`, ...modeCmd(pk), 'WAV:FRAM?'], timeout);
-  if (!r.bin) throw new Error(`WAV:FRAM? gave "${r.text}"`);
+  const read = view ? [`WAV:VIEW? ${pts}`] : [`WAV:POIN ${pts}`, ...modeCmd(pk), 'WAV:FRAM?'];
+  const [r] = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, ...read], timeout);
+  if (!r.bin) throw new Error(`${read.at(-1)} gave "${r.text}"`);
   const frames = parseFrame(r.bin);
   if (frames.length) geo.origin0 = frames[0].xorig - geo.interval * w.first; // exact preamble: origin0 + interval·first
   return frames.map((f) => ({ ...f, win: { ...w, interval: geo.interval } }));
@@ -508,9 +511,18 @@ async function measureLive(got: Frame[]) {
 }
 
 type Live = {
-  ready: boolean; lastSeq: number; seen: number; missed: number; winN: number; winT: number;
-  geo: Geo | null; measDue: number; how: string; fftCh: number; fftDue: number; decDue: number;
+  ready: boolean; lastSeq: number; seen: number; missed: number; winN: number; winT: number; viewN: number;
+  geo: Geo | null; measDue: number; how: string; preview: boolean; fftCh: number; fftDue: number; decDue: number;
 };
+
+// Does this pass read anything from the record after the trace (readouts, status/settings, FFT window,
+// decoder)? Then it must keep the record (WAV:FRAM?). The decoder needs only the cheap held-record reads.
+function readsDue(st: Live, chans: (0 | 1)[]) {
+  const t = now(), { fft, fftSrc, decode } = get();
+  const fftCh = chans.includes(fftSrc) ? fftSrc : chans[0];
+  return t > st.measDue || t > due.status || t > due.settings
+    || (fft && (t >= st.fftDue || fftCh !== st.fftCh)) || (decode && t >= st.decDue);
+}
 
 export async function scopeLoop(id: number) {
   scopeData.frames = []; // don't show a previous session's trace as live
@@ -520,7 +532,7 @@ export async function scopeLoop(id: number) {
   scopeData.version++;
   set({ decoder: null });
   forgetWav();
-  const st: Live = { ready: false, lastSeq: NaN, seen: 0, missed: 0, winN: 0, winT: now(), geo: null, measDue: 0, how: '', fftCh: -1, fftDue: 0, decDue: 0 };
+  const st: Live = { ready: false, lastSeq: NaN, seen: 0, missed: 0, winN: 0, winT: now(), viewN: 0, geo: null, measDue: 0, how: '', preview: false, fftCh: -1, fftDue: 0, decDue: 0 };
   try {
     while (alive(id)) {
       if (paused) { await sleep(50); continue; }
@@ -533,16 +545,20 @@ export async function scopeLoop(id: number) {
         await readWaiting().catch(() => {});
         await sleep(50); // Single/Normal waiting for a trigger, a slow record, channel just toggled: try again
       }
-      if (now() - st.winT > 1000) {
-        const pct = st.seen ? Math.round((100 * st.seen) / (st.seen + st.missed)) : 100;
-        set({ stats: `CDC · ${((st.winN * 1000) / (now() - st.winT)).toFixed(1)} fps · ${pct}% frames seen · ${st.how} · errors ${get().errors}` });
-        st.winN = 0; st.winT = now();
-      }
+      if (now() - st.winT > 1000) showStats(st);
     }
   } finally {
     // Release the held frame, or the device's capture stays paused (and its AUTO key is refused).
     if (!link.closed) await link.run(['WAV:SNAP']).catch(() => {});
   }
+}
+
+function showStats(st: Live) {
+  const pct = st.seen ? Math.round((100 * st.seen) / (st.seen + st.missed)) : 100;
+  const how = st.viewN ? `VIEW ${LIVE_PTS} pairs/ch · ${Math.round((100 * st.viewN) / st.winN)}% of frames` : st.how;
+  set({ stats: `CDC · ${((st.winN * 1000) / (now() - st.winT)).toFixed(1)} fps · ${pct}% frames seen · ${how} · errors ${get().errors}` });
+  st.winN = st.viewN = 0;
+  st.winT = now();
 }
 
 async function livePass(st: Live) {
@@ -553,26 +569,36 @@ async function livePass(st: Live) {
   }
   const s = get().scope;
   const chans = ([0, 1] as const).filter((i) => s.ch[i].on);
-  const got = chans.length && !paused ? await fetchLive(st, chans) : [];
+  st.preview = false;
+  const got = chans.length && !paused ? await fetchLive(st, chans, readsDue(st, chans)) : [];
   const complete = got.length > 0 && got.length === chans.length;
-  if (complete) publish(got, st); // to the screen before the reads below, which only need the held frame
-  // Still inside the held-frame window: device measurements and settings reads are cheap here.
-  if (got.length && now() > st.measDue) { await measureLive(got); st.measDue = now() + MEAS_MS; }
-  await readDue();
-  await readSpectrum(st, complete ? got : []);
-  await readDecode(st, got);
+  if (complete) { publish(got, st); if (st.preview) st.viewN++; } // to the screen before the reads below
+  // A preview released its record: whatever fell due during it waits for the next pass, which keeps it.
+  if (!st.preview) await readHeld(st, got, complete);
   if (!chans.length) await sleep(300);
   if (get().scopeStatus.stat === 'STOP') await sleep(250); // nothing new is coming
 }
 
+// Still inside the held-frame window: device measurements and settings reads are cheap here, and they
+// describe the record just shown.
+async function readHeld(st: Live, got: Frame[], complete: boolean) {
+  if (got.length && now() > st.measDue) { await measureLive(got); st.measDue = now() + MEAS_MS; }
+  await readDue();
+  await readSpectrum(st, complete ? got : []);
+  await readDecode(st, got);
+}
+
 // PEAK keeps glitches visible in the decimated trace (the FFT reads its own full-rate window). X-Y pairs
 // samples of both channels, so it asks for samples (STR): a bucket's CH1 and CH2 minima are different instants.
-async function fetchLive(st: Live, chans: (0 | 1)[]): Promise<Frame[]> {
+// `keep`: this pass reads from the record afterwards (readsDue), so it never takes the preview (0.22 level).
+async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Frame[]> {
   const xy = get().xy, pts = xy ? XY_PTS : LIVE_PTS, peak = !xy;
-  // A record short of the configured depth isn't this plan's geometry: Roll right after a change grows
-  // from ~800 samples (measured 0.21.9), or it is a capture from before the change.
-  const g = st.geo, key = geoKey(); // the settings this pass reads under, before any edit lands mid-pass
-  if (desktop() && g && g.key === key && g.samples === get().scope.mdepth && recordMs(g) <= FRAME_MAX_MS) {
+  const key = geoKey(), g = frameGeo(st.geo, key); // the settings this pass reads under, before any edit lands mid-pass
+  if (g) {
+    if (!keep && !xy && fwHas(get().idn?.fw, 'v022')) {
+      st.preview = true;
+      return fetchFrame(g, LIVE_PTS, true, true);
+    }
     st.how = `FRAM ${pts} ${peak ? 'peak' : 'pts'}/ch`;
     return fetchFrame(g, pts, peak);
   }
@@ -584,6 +610,13 @@ async function fetchLive(st: Live, chans: (0 | 1)[]): Promise<Frame[]> {
   }
   st.geo = desktop() && lastRecord ? { ...lastRecord, key } : null;
   return got;
+}
+
+// The geometry for a one-acquisition read, if it holds. A record short of the configured depth isn't this
+// plan's geometry: Roll right after a change grows from ~800 samples (measured 0.21.9), or it is a capture
+// from before the change. Records over FRAME_MAX_MS are read per channel.
+function frameGeo(g: Geo | null, key: string) {
+  return desktop() && g?.key === key && g.samples === get().scope.mdepth && recordMs(g) <= FRAME_MAX_MS ? g : null;
 }
 
 function publish(got: Frame[], st: Live) {

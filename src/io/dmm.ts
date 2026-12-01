@@ -31,6 +31,11 @@ export function dmmDiff(a: Dmm, b: Dmm, v022 = false): string[] {
   return c;
 }
 
+// DMM profile commands (not SYST:DMM:) carry DMM: on the 0.22 level (0.22.10, SCPI_DESKTOP.md): it reaches the
+// DMM in either profile, also under SYST:PAR, where a bare AUTO in the scope profile is the scope's Auto Setup.
+const METER_CMD = /^(CONF:|AUTO|RANGe|FUNC|READ\?)/;
+const toMeter = (lines: string[]) => (fwHas(get().idn?.fw, 'v022') ? lines.map((c) => (METER_CMD.test(c) ? `DMM:${c}` : c)) : lines);
+
 const typeCmd = (a: Dmm, b: Dmm, v022: boolean) => (v022 && a.tcType !== b.tcType ? [`SYST:DMM:TEMP:TYPE ${b.tcType ?? 'K'}`] : []);
 
 // dmm::Function, field 0 of SYST:DMM:RES?, in the firmware's order. 13 (Unknown) is none of these.
@@ -54,7 +59,7 @@ export async function flushDmm(a: Dmm, b: Dmm) {
   // CONF waits for the meter chip, up to 8 s. From 0.22.10 a range or AUTO change holds the next reply
   // until done too (SCPI_DESKTOP.md); harmless earlier, where the reply comes at once.
   const slow = conf || c.some((x) => /^(AUTO|RANGe) /.test(x));
-  const err = await ctl(c, slow ? 12000 : 3000).finally(() => { confBusy = false; });
+  const err = await ctl(toMeter(c), slow ? 12000 : 3000).finally(() => { confBusy = false; });
   if (!conf) return;
   // Only an accepted CONF changes the function: a refused one leaves the old readings valid. Set after
   // the reply, so a RES? already in flight can't consume discardNext (Link answers batches in order).
@@ -80,7 +85,7 @@ async function readDmmCfg(force = false) {
   // FUNC2 FREQ: SYST:DMM:RES? reports the secondary (AC Hz) only after it; the flag is off at boot.
   // *CLS: CJUN? queues -230 when no junction is stored; don't leave it for the console to report.
   const v022 = fwHas(get().idn?.fw, 'v022');
-  const [func, list, auto, hold, rel, hmode, cjun, unit, type] = await link.texts(['FUNC2 FREQ', 'FUNC?', 'SYST:DMM:RANG:LIST?', 'AUTO?', 'SYST:DMM:HOLD?', 'SYST:DMM:REL?', 'SYST:DMM:HOLD:MODE?', 'SYST:DMM:TEMP:CJUN?', UNIT_Q, ...(v022 ? [TYPE_Q] : []), '*CLS']);
+  const [func, list, auto, hold, rel, hmode, cjun, unit, type] = await link.texts(toMeter(['FUNC2 FREQ', 'FUNC?', 'SYST:DMM:RANG:LIST?', 'AUTO?', 'SYST:DMM:HOLD?', 'SYST:DMM:REL?', 'SYST:DMM:HOLD:MODE?', 'SYST:DMM:TEMP:CJUN?', UNIT_Q, ...(v022 ? [TYPE_Q] : []), '*CLS']));
   const ranges = list.split(',').slice(1).map(Number).filter(Number.isFinite);
   const f = funcFromDevice(func, ranges);
   const fahrenheit = unit === 'F';
@@ -144,7 +149,7 @@ const waitsForReading = () => typeof document !== 'undefined' && document.hidden
 async function poll(p: Poll): Promise<boolean> {
   if (!p.cfgDue) { await readDmmCfg(true); p.cfgDue = now() + 1500; }
   const wait = waitsForReading(), type = watchesType();
-  const replies = await link.texts([...(wait ? ['READ?', 'SYST:DMM:RES?', '*CLS'] : ['SYST:DMM:RES?']), ...(type ? [TYPE_Q] : [])]);
+  const replies = await link.texts(toMeter([...(wait ? ['READ?', 'SYST:DMM:RES?', '*CLS'] : ['SYST:DMM:RES?']), ...(type ? [TYPE_Q] : [])]));
   // SYST:DMM:RES?: func id, value, status, sec value, sec qty, range idx, range mode, HOLD, REL, seq, ts
   const f = replies[wait ? 1 : 0].split(',');
   if (f.length >= 10) {
@@ -183,7 +188,7 @@ async function take(p: Poll, f: string[]) {
 // Remote ending (MENU hold) or starting from its menu.
 async function readDeviceSide() {
   const temp = shownFunc(get()).func === 'TEMP'; // also an app thermocouple type: °C / °F follows the meter
-  const [func, rem, unit] = await link.texts(['FUNC?', 'SYST:REM?', ...(temp ? [UNIT_Q] : [])]);
+  const [func, rem, unit] = await link.texts(toMeter(['FUNC?', 'SYST:REM?', ...(temp ? [UNIT_Q] : [])]));
   if (rem !== 'NAN' && on(rem) !== get().remote) set({ remote: on(rem) });
   if (func !== lastFunc || (temp && (unit === 'F') !== get().fahrenheit)) await readDmmCfg(true);
 }

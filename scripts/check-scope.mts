@@ -13,7 +13,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false }; // roll: one growing record, its seq fixed
+  const knob = { seqSkew: 0, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0 }; // roll: one growing record, its seq fixed
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -27,17 +27,19 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     const len = String(payload.length).padStart(9, '0');
     return Uint8Array.from([...enc.encode(`#9${len}`), ...payload, 10]);
   };
-  const points = () => {
-    const n = (w.stop || samples) - w.star + 1, stride = w.poin && n > w.poin ? Math.ceil(n / w.poin) : 1;
-    return { n: Math.ceil(n / stride), stride, peak: w.peak && w.poin > 0 };
+  // `buckets`: WAV:VIEW? n, always min/max pairs, WAV:POIN and WAV:POIN:MODE aside (waveform.cpp span()).
+  const points = (buckets = 0) => {
+    const poin = buckets || w.poin, n = (w.stop || samples) - w.star + 1, stride = poin && n > poin ? Math.ceil(n / poin) : 1;
+    return { n: Math.ceil(n / stride), stride, peak: buckets > 0 || (w.peak && w.poin > 0) };
   };
+  const views: { star: number; stop: number }[] = []; // the window each WAV:VIEW? was sent with
   const data = () => {
     const p = points(), bytes = new Uint8Array(p.n * (p.peak ? 2 : 1) - (w.poin ? 0 : knob.short)).fill(128);
     if (!w.poin) { bytes[7] = knob.rail; reads.push({ at: performance.now(), src: w.src, star: w.star, stop: w.stop }); }
     return block(bytes);
   };
-  const frame = () => {
-    const p = points(), pre = `0,${p.peak ? 1 : 0},${p.n},1,${1e-8 * p.stride},${1e-8 * (w.star - 1 - trig)},0,0.01,0,128`;
+  const frame = (buckets = 0) => {
+    const p = points(buckets), pre = `0,${p.peak ? 1 : 0},${p.n},1,${1e-8 * p.stride},${1e-8 * (w.star - 1 - trig)},0,0.01,0,128`;
     const shown = [1, 2].filter((n) => cfg[`CHAN${n}:DISP?`] === '1');
     if (cfg['TRIG:STAT?'] !== 'STOP' && !knob.roll) w.seq++; // a held record keeps its sequence
     const head = enc.encode(`${w.seq},${shown.length}\n${shown.map((n) => `CHAN${n},${pre}\n`).join('')}`);
@@ -50,7 +52,9 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   // The meter's decoder (scpi/decode.cpp): an error query answers NAN and queues its code.
   const decoder = { stat: '1', rev: 5, fail: false, csv: '# protocol=uart\r\nstart_s,kind,data_hex,data_ascii,flags\r\n0.001,uart_data,48,"H",\r\n' };
   const wave: Record<string, () => Answer> = {
-    'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew)), 'WAV:DATA?': data, 'WAV:FRAM?': frame,
+    'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew)), 'WAV:DATA?': data, 'WAV:FRAM?': () => frame(),
+    // 0.22.7: the record is released once staged; -200 (NAN) when the WAV:MEAS? workspace is busy
+    'WAV:VIEW? 1024': () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop }), frame(1024))),
     'DEC:STAT?': () => decoder.stat,
     'DEC:RES?': () => (decoder.stat === '1' ? `done,UART,1,0,0,0,0,10,10,1,${w.seq},1,0,0x0,0x0,1,1,${decoder.rev}` : 'NAN'),
     'DEC:DATA?': () => (decoder.fail || decoder.stat !== '1' ? 'NAN' : block(enc.encode(decoder.csv))),
@@ -63,7 +67,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     },
   };
   const dev = tableDevice(setting, wave, cfg);
-  return { dev, cfg, reads, knob, decoder };
+  return { dev, cfg, reads, knob, decoder, views };
 }
 
 // The firmware rule a second WAV:PRE? on a channel breaks: it releases that channel's record and
@@ -248,6 +252,53 @@ await withScope({ fft: true, decode: true, xy: true }, async (s) => {
 });
 useDev.setState({ xy: false });
 
+// --- 0.22 level: the trace comes from WAV:VIEW? (the record is released once staged) on passes that read
+// nothing else from the record; a pass with readouts, settings, FFT or decoder due keeps it with WAV:FRAM?.
+// Reads after a preview would be of another record: none may follow one before the next held read.
+function readsAfterPreview(sent: string[]) {
+  let preview = false;
+  const bad: string[] = [];
+  for (const c of sent) {
+    if (c === 'WAV:VIEW? 1024') preview = true;
+    else if (c === 'WAV:FRAM?' || c === 'WAV:PRE?' || c === 'WAV:SEQ?') preview = false;
+    else if (preview && /^(WAV:MEAS\?|WAV:DATA\?|ACQ:STAT\?|ACQ:SETT\?|DEC:)/.test(c)) bad.push(c);
+  }
+  return bad;
+}
+const previews = (sent: string[]) => sent.filter((c) => c === 'WAV:VIEW? 1024').length;
+await withScope({ fft: true, decode: true, fw: '0.22.15' }, async (s) => {
+  await sleep(1600);
+  const sent = s.dev.written, frams = sent.filter((c) => c === 'WAV:FRAM?').length;
+  assert.ok(previews(sent) >= 3 && frams >= 2, `previews on idle passes, WAV:FRAM? when reads are due: ${previews(sent)} VIEW?, ${frams} FRAM?`);
+  assert.deepEqual(readsAfterPreview(sent), [], 'readouts, settings, FFT and decoder only read a held record');
+  assert.ok(scopeData.fft && scopeData.meas[0]?.freq === 1000 && useDev.getState().decoder, 'FFT, readouts and decoder still arrive');
+  const n = (q: string) => sent.filter((c) => c === q).length;
+  assert.ok(n('WAV:MEAS? SCR') >= 3 && n('ACQ:STAT?') >= 2 && n('DEC:STAT?') >= 2, `and keep coming: ${n('WAV:MEAS? SCR')} MEAS?, ${n('ACQ:STAT?')} STAT?, ${n('DEC:STAT?')} DEC:STAT?`);
+  assert.ok(s.views.every((v) => v.star === 22769 && v.stop === 42768), `each preview over the screen window: ${JSON.stringify(s.views.slice(0, 2))}`);
+  assert.match(useDev.getState().stats, /VIEW 1024 pairs\/ch · \d+% of frames/, 'status bar names the preview read');
+  check(6);
+});
+for (const [what, setup] of [
+  ['X-Y', { xy: true }], ['0.22.10', { fw: '0.22.10' }], ['Roll record still filling', { samples: 788 }],
+  ['record over 1 s (200 ms/div)', { cfg: { 'TIM:SCAL?': '0.2' } }],
+] as [string, Partial<Setup>][]) {
+  await withScope({ fft: false, fw: '0.22.15', ...setup }, async (s) => {
+    const v = scopeData.version; // counts across loops
+    await until(() => scopeData.version >= v + 4, `${what}: frames`, 4000);
+    assert.equal(previews(s.dev.written), 0, `${what}: no WAV:VIEW?`);
+    check();
+  });
+}
+useDev.setState({ xy: false });
+await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
+  s.knob.viewBusy = 1; // the WAV:MEAS? workspace is busy (another session): NAN, -200
+  await until(() => previews(s.dev.written) >= 3, 'previews again after a busy one', 4000);
+  const v = scopeData.version;
+  await until(() => scopeData.version > v + 2, 'and new traces after it');
+  assert.equal(useDev.getState().error, null, 'a busy preview is no toast');
+  check();
+});
+
 scopeData.fft = { ch: 0, seq: 1, xinc: 1, xorig: 0, volts: new Float32Array(1) };
 await withScope({ fft: true }, async (s) => {
   assert.equal(scopeData.fft, null, 'a new loop forgets the previous spectrum data');
@@ -297,6 +348,16 @@ await withScope({ fft: true, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
   check();
   s.cfg['TIM:SCAL?'] = '1e-5';
   await until(() => scopeData.fft?.volts.length === 10_000, 'stopped, but the window changed: read again');
+});
+
+// 0.22 level: a stopped record read by previews and frames alike still counts once.
+await withScope({ fft: false, fw: '0.22.15', cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
+  const freq = () => scopeData.stats.get('0:freq')?.run;
+  await until(() => freq()?.n === 1, '0.22, stopped: the first record measured');
+  await until(() => previews(s.dev.written) >= 2 && s.dev.written.filter((c) => c === 'WAV:MEAS? SCR').length >= 1, '0.22, stopped: previews of the held record', 4000);
+  await sleep(600); // more FRAM? passes with readouts due
+  assert.equal(freq()?.n, 1, '0.22, stopped: counted once');
+  check();
 });
 
 // --- measurement statistics: a stopped scope repeats its record, counted once; a setting change restarts them

@@ -58,7 +58,7 @@ export function App() {
 
 function Header() {
   const { mode, remote, set, link, profile, idn, model, console: con, lease } = useDev(useShallow((s) => ({
-    mode: s.mode, remote: s.remote, set: s.set, link: s.link, profile: s.profile, idn: s.idn, model: s.model, console: s.console, lease: s.lease,
+    mode: s.mode, remote: s.remote, set: s.set, link: s.link, profile: s.par ? `${s.profile} · parallel` : s.profile, idn: s.idn, model: s.model, console: s.console, lease: s.lease,
   })));
   const gen = useDev((s) => s.gen);
   const [menu, setMenu] = useState(false);
