@@ -44,10 +44,19 @@ export function blockedHeader(line: string): boolean {
 }
 
 type Reply = { text?: string; bin?: Uint8Array };
+
+// A byte pipe to the instrument: the USB serial port, or the Wireless Module's WebSocket.
+type Transport = {
+  kind: 'usb' | 'wifi';
+  readable: ReadableStream<Uint8Array>;
+  writable: WritableStream<Uint8Array>;
+  close: () => Promise<void> | void;
+};
 export type Run = (lines: string[], timeout?: number) => Promise<Reply[]>;
 
 export class Link {
   port: SerialPort | null = null;
+  transport: Transport | null = null;
   closed = true;
   private buf = new Uint8Array(1 << 20);
   private head = 0;
@@ -59,18 +68,31 @@ export class Link {
   onClose: (() => void) | null = null;
   private pumpDone: Promise<void> = Promise.resolve();
 
+  get kind() { return this.transport?.kind ?? 'usb'; }
+  get via() { return this.kind === 'wifi' ? 'Wi-Fi' : 'CDC'; } // the status bar's transport label
+
   async open(port: SerialPort) {
-    this.port = port;
     // Baud is ignored by the device. Never touch DTR: a DTR change resets the SCPI session.
     await port.open({ baudRate: 115200, bufferSize: 65536 });
-    this.writer = port.writable!.getWriter();
-    this.head = this.tail = 0;
-    this.closed = false;
-    this.pumpDone = this.pump();
+    this.port = port;
+    this.attach({ kind: 'usb', readable: port.readable!, writable: port.writable!, close: () => port.close() });
   }
 
-  private async pump() {
-    const r = (this.reader = this.port!.readable!.getReader());
+  openTransport(t: Transport) {
+    this.port = null;
+    this.attach(t);
+  }
+
+  private attach(t: Transport) {
+    this.transport = t;
+    this.writer = t.writable.getWriter();
+    this.head = this.tail = 0;
+    this.closed = false;
+    this.pumpDone = this.pump(t.readable);
+  }
+
+  private async pump(readable: ReadableStream<Uint8Array>) {
+    const r = (this.reader = readable.getReader());
     try {
       for (;;) {
         const { value, done } = await r.read();
@@ -225,8 +247,40 @@ export class Link {
     try { await this.reader?.cancel(); } catch { /* gone */ }
     await this.pumpDone; // port.close() fails while the read loop still holds the stream lock
     try { this.writer?.releaseLock(); } catch { /* gone */ }
-    try { await this.port?.close(); } catch (e) { console.warn('[openosc] port.close failed', e); }
+    try { await this.transport?.close(); } catch (e) { console.warn('[openosc] transport close failed', e); }
   }
+}
+
+// The Wireless Module's SCPI over WebSocket (ESP32-C3 add-on, port 5026, path /scpi). Replies arrive as
+// binary frames; commands go out in frames of at most 1 KiB. An https page may only open wss://, so the
+// module has to sit behind a TLS proxy there.
+export async function wsTransport(url: string): Promise<Transport> {
+  const ws = new WebSocket(url);
+  ws.binaryType = 'arraybuffer';
+  let ctrl: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const end = () => { try { ctrl?.close(); } catch { /* closed */ } ctrl = undefined; };
+  const readable = new ReadableStream<Uint8Array>({ start(c) { ctrl = c; }, cancel() { ctrl = undefined; } });
+  ws.addEventListener('message', (e) => ctrl?.enqueue(typeof e.data === 'string' ? enc.encode(e.data) : new Uint8Array(e.data as ArrayBuffer)));
+  ws.addEventListener('close', end);
+  await new Promise<void>((resolve, reject) => {
+    const fail = () => {
+      clearTimeout(timer);
+      ws.close();
+      end();
+      reject(new Error(`cannot open ${url}. Enable Wi-Fi SCPI in Wireless Module and close any other wireless or USB session`));
+    };
+    const timer = setTimeout(fail, 4000);
+    ws.addEventListener('open', () => { clearTimeout(timer); ws.removeEventListener('close', fail); ws.removeEventListener('error', fail); resolve(); }, { once: true });
+    ws.addEventListener('close', fail, { once: true });
+    ws.addEventListener('error', fail, { once: true });
+  });
+  const writable = new WritableStream<Uint8Array>({
+    write(b) {
+      if (ws.readyState !== WebSocket.OPEN) throw new Error('Wi-Fi SCPI disconnected');
+      for (let i = 0; i < b.length; i += 1024) ws.send(b.slice(i, i + 1024));
+    },
+  });
+  return { kind: 'wifi', readable, writable, close: () => { ws.close(); end(); } };
 }
 
 export const matches = (p: SerialPort) => {

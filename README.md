@@ -148,6 +148,13 @@ The stock firmware has no remote control, so the panel can't connect to it. Two 
 - Each online launch loads the latest version. If a new one comes out while the panel is open,
   it asks first (**Update** / **Later**) and never reloads on its own, so an unsaved log is safe.
 - One device, one tab: the serial port is exclusive.
+- **Wireless Module** (the [ESP32-C3 add-on](https://github.com/bve/OpenOSC/wiki/Mod-ESP32-C3-Wireless-Module)):
+  **Connect** under *Wireless Module* talks Wi-Fi SCPI over the module's WebSocket (`:5026/scpi`)
+  instead of USB. Close any USB session first; it takes priority, and the module takes one
+  wireless client at a time. Over plain http (the copy the module serves) the address is filled in.
+  An https page may only open `wss://`: put a TLS proxy in front of the module that forwards
+  `/scpi` to port 5026 and sets `Origin` to the module's own address, since the module refuses
+  WebSockets from other origins. `VITE_WIFI_SCPI_URL` sets the default address at build time.
 
 Every view, its limits, what to expect from its speed and how to fix common problems are in the
 [user guide](https://github.com/Fyfar/openosc-panel/wiki).

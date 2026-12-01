@@ -107,7 +107,7 @@ export async function dmmLoop(id: number) {
       p.cfgDue = 0; // a query timed out (Link has resynced): re-read the config, keep polling
     }
     if (now() - p.winT > 2000) {
-      set({ stats: `CDC · ${((p.n * 1000) / (now() - p.winT)).toFixed(1)} readings/s · errors ${get().errors}` });
+      set({ stats: `${link.via} · ${((p.n * 1000) / (now() - p.winT)).toFixed(1)} readings/s · errors ${get().errors}` });
       p.n = 0; p.winT = now();
     }
     if (!waited) await sleep(100); // DMM queries cost ~0.5 ms; the meter chip gives ~3 readings/s

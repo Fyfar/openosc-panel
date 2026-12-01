@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import {
   Activity, AudioWaveform, Camera, ChartSpline, Check, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  FolderOpen, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, X,
+  FolderOpen, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -244,6 +244,7 @@ function UpdateToast() {
 function ConnectScreen() {
   const link = useDev((s) => s.link);
   const supported = 'serial' in navigator;
+  const [wifi, setWifi] = useState(io.wifiUrl);
   return (
     <div className="flex min-h-dvh items-center justify-center p-4">
       <div className="w-full max-w-lg space-y-4">
@@ -267,6 +268,16 @@ function ConnectScreen() {
             {link === 'connecting' ? <><Loader2 size={15} className="animate-spin" /> Connecting…</> : <><Usb size={15} /> Connect device</>}
           </Btn>
           {!supported && <p className="mt-2 text-xs text-danger">Web Serial is unavailable in this browser. Use Chrome, Edge, Opera or Firefox 151+ on desktop.</p>}
+        </div>
+        <div className="rounded-lg border border-border bg-panel p-5">
+          <h2 className="font-semibold">Wireless Module</h2>
+          <p className="mt-1 text-sm text-muted">Wi-Fi SCPI on the ESP32-C3 add-on. Enable <b>Wi-Fi SCPI</b> in Wireless Module and close any USB session: it takes priority.</p>
+          <div className="mt-3 flex gap-2">
+            <input className="min-w-0 flex-1 rounded-md border border-border bg-canvas px-2 py-1.5 font-mono text-xs" value={wifi} onChange={(e) => setWifi(e.target.value)} placeholder="wss://host/scpi" spellCheck={false} aria-label="Wi-Fi SCPI WebSocket URL" />
+            <Btn tone="accent" className="px-3 text-sm" onClick={() => void io.connect('wifi', wifi.trim())} disabled={link === 'connecting' || !wifi.trim()}>
+              <Wifi size={15} /> Connect
+            </Btn>
+          </div>
         </div>
       </div>
     </div>

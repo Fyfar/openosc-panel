@@ -498,4 +498,50 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   check(5);
 }
 
+// --- Wi-Fi: the Wireless Module's WebSocket SCPI ---------------------------------------------------
+// The session outlives the instrument's USB re-enumeration: a profile switch waits for *IDN? to name
+// the new profile and never touches Web Serial. *IDN? goes unanswered for 200 ms while it switches.
+{
+  let profile = 'XDM1041', switchingUntil = 0;
+  const sent: string[] = [];
+  class FakeWS extends EventTarget {
+    static OPEN = 1;
+    readyState = 0;
+    binaryType = 'blob';
+    constructor() {
+      super();
+      setTimeout(() => { this.readyState = 1; this.dispatchEvent(new Event('open')); }, 5);
+    }
+    send(b: Uint8Array) {
+      for (const cmd of new TextDecoder().decode(b).split('\n').filter(Boolean)) {
+        sent.push(cmd);
+        if (cmd === 'SYST:MODE SCOPe') { switchingUntil = performance.now() + 200; setTimeout(() => { profile = 'DS1052'; }, 200); continue; }
+        if (!cmd.includes('?') || performance.now() < switchingUntil) continue;
+        const reply = cmd === '*IDN?' ? `OpenOSC,${profile},TEST0001,0.22.10` : cmd === 'SYST:ERR?' ? '-241,"Hardware missing"' : '0';
+        setTimeout(() => this.dispatchEvent(Object.assign(new Event('message'), { data: enc.encode(reply + '\n').buffer })), 1);
+      }
+    }
+    close() { if (this.readyState === 3) return; this.readyState = 3; this.dispatchEvent(new Event('close')); }
+  }
+  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FakeWS });
+  Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => { throw new Error('Web Serial used over Wi-Fi'); } } });
+  const links: string[] = [];
+  const unsub = useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
+  useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: null, error: null });
+  await connect('wifi', 'ws://meter.test:5026/scpi');
+  assert.equal(useDev.getState().link, 'connected', 'connected over Wi-Fi');
+  assert.equal(useDev.getState().profile, 'XDM1041');
+  assert.equal(link.kind, 'wifi');
+  links.length = 0;
+  await setMode('bode');
+  assert.deepEqual(links, ['switching', 'connected'], 'the switch keeps the session');
+  assert.equal(useDev.getState().profile, 'DS1052', 'and reads the new profile');
+  assert.equal(useDev.getState().error, null);
+  await disconnect();
+  assert.equal(useDev.getState().link, 'disconnected');
+  assert.equal(useDev.getState().error, null, 'no toast for Disconnect');
+  unsub();
+  check(9);
+}
+
 passed('check-link');

@@ -466,7 +466,7 @@ export async function scopeLoop(id: number) {
       }
       if (now() - st.winT > 1000) {
         const pct = st.seen ? Math.round((100 * st.seen) / (st.seen + st.missed)) : 100;
-        set({ stats: `CDC · ${((st.winN * 1000) / (now() - st.winT)).toFixed(1)} fps · ${pct}% frames seen · ${st.how} · errors ${get().errors}` });
+        set({ stats: `${link.via} · ${((st.winN * 1000) / (now() - st.winT)).toFixed(1)} fps · ${pct}% frames seen · ${st.how} · errors ${get().errors}` });
         st.winN = 0; st.winT = now();
       }
     }

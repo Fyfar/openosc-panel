@@ -3,7 +3,7 @@
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
 import { fwHas, PROFILE_OF, RECONNECT_MS, type Mode, type Profile } from '../device';
-import { matches, sleep, VID } from '../link';
+import { matches, sleep, VID, wsTransport } from '../link';
 import { useDev, type State } from '../store';
 import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, now, on, runLoop, set, stopLoop } from './core';
 import { dmmLoop, flushDmm, stopDmmLog } from './dmm';
@@ -71,8 +71,12 @@ let skipGranted = false;
 
 // probe: a profile switch keeps the board, so it skips the board probe.
 async function openPort(port: SerialPort, probe = true) {
+  await openWith(() => link.open(port), probe);
+}
+
+async function openWith(open: () => Promise<void>, probe = true) {
   link.onClose = null;
-  await link.open(port);
+  await open();
   const idn = await link.identify();
   if (!idn) { await link.close(); throw new Error('No OpenOSC reply to *IDN?'); }
   link.onClose = onLinkClosed;
@@ -106,7 +110,7 @@ export function answerFw(ok: boolean) {
 function onLinkClosed() {
   answerFw(false); // a cable pulled while the firmware dialog is open: that connect never starts
   if (switching) return;
-  if (!expectClose && get().link === 'connected') return void reconnect();
+  if (!expectClose && get().link === 'connected' && link.kind === 'usb') return void reconnect();
   void stopLoop();
   set({ link: 'disconnected' });
   if (!expectClose) fail('Device disconnected (cable, hub or reboot).');
@@ -128,18 +132,34 @@ async function pickPort() {
   await openPort(await navigator.serial!.requestPort({ filters: [{ usbVendorId: VID }] }));
 }
 
-export async function connect() {
-  if (!navigator.serial) return fail('Web Serial is not available in this browser. Use Chrome, Edge or Firefox 151+.');
+// The Wireless Module's SCPI WebSocket. Served over http (from the module itself) the default is the page's
+// host; an https page may only open wss://, through a TLS proxy in front of the module. VITE_WIFI_SCPI_URL
+// sets the default at build time; the URL typed on the connect screen is remembered.
+const WIFI_KEY = 'openosc.wifiUrl';
+export function wifiUrl() {
+  let saved: string | null = null;
+  try { saved = localStorage.getItem(WIFI_KEY); } catch { /* default */ }
+  return saved || import.meta.env.VITE_WIFI_SCPI_URL || (location.protocol === 'http:' ? `ws://${location.hostname}:5026/scpi` : '');
+}
+
+export async function connect(kind: 'usb' | 'wifi' = 'usb', url?: string) {
+  if (kind === 'usb' && !navigator.serial) return fail('Web Serial is not available in this browser. Use Chrome, Edge or Firefox 151+.');
   set({ link: 'connecting', error: null });
   try {
-    await pickPort();
+    if (kind === 'wifi') {
+      const to = url || wifiUrl();
+      try { localStorage.setItem(WIFI_KEY, to); } catch { /* not remembered */ }
+      await openWith(async () => link.openTransport(await wsTransport(to)));
+    } else await pickPort();
     skipGranted = false;
     if (!(await askFw(get().idn?.fw))) return await closeUnused();
     await afterOpen();
   } catch (e) {
+    if (kind === 'wifi') { link.onClose = null; await link.close(); }
     set({ link: 'disconnected' });
     const m = errText(e);
     if (/No port selected/i.test(m)) return;
+    if (kind === 'wifi') return fail(`Connect failed: ${m}.`);
     fail(skipGranted ? `Connect failed: ${m}.` : `Connect failed: ${m}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.`);
   }
 }
@@ -243,6 +263,12 @@ async function switchProfile(want: Profile) {
   try {
     // The reply is lost: the port drops ~0.12 s later and returns as a new SerialPort ~0.6 s after.
     await link.run([`SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`]);
+    if (link.kind === 'wifi') {
+      await waitProfile(want, gone);
+      if (gone()) return await link.close();
+      set({ link: 'connected' });
+      return;
+    }
     for (const end = now() + 5000; !link.closed && now() < end && !gone();) await sleep(10);
     await link.close();
     await reopen(old, 10000, false, gone);
@@ -250,11 +276,21 @@ async function switchProfile(want: Profile) {
     set({ link: 'connected' });
   } catch (e) {
     if (gone()) return;
+    if (!link.closed) await link.close(); // Wi-Fi: the session is still open
     set({ link: 'disconnected' });
     fail(`Mode switch failed: ${errText(e)}. Reconnect.`);
   } finally {
     switching = false;
   }
+}
+
+// Over Wi-Fi the session outlives the instrument's USB re-enumeration: wait for *IDN? to name the new profile.
+async function waitProfile(want: Profile, gone: () => boolean) {
+  for (const end = now() + 10000; !link.closed && !gone() && now() < end; await sleep(80)) {
+    const [, model, serial, fw] = (await link.identify(1))?.split(',') ?? [];
+    if (model === want) { set({ idn: { model, serial, fw }, profile: want }); return; }
+  }
+  if (!gone()) throw new Error(link.closed ? 'wireless connection dropped' : 'instrument did not switch profile');
 }
 
 export async function setMode(m: Mode) {
@@ -277,7 +313,7 @@ function startLoop() {
   if (files) return; // the Files dialog owns the link until closeFiles()
   if ((mode === 'dmm' || (mode === 'gen' && (logging || armed))) && profile === 'XDM1041') runLoop('dmm', dmmLoop);
   else if (mode === 'scope' && profile === 'DS1052') runLoop('scope', scopeLoop);
-  else set({ stats: `CDC · ${profile} profile · idle` });
+  else set({ stats: `${link.via} · ${profile} profile · idle` });
 }
 
 // ---------------------------------------------------------------- system
