@@ -1,6 +1,9 @@
-// SCPI over Web Serial, ported from openosc-probe (verified on ZT703S / OpenOSC 0.21.4).
+// SCPI over a byte pipe: Web Serial (ported from openosc-probe, verified on ZT703S / OpenOSC 0.21.4) or the
+// Wireless Module's Wi-Fi / Bluetooth (transports.ts).
 // The firmware answers one command at a time from a 256-byte reply buffer, so everything
 // goes through one FIFO chain. Replies are text lines or IEEE 488.2 `#<n><len>` blocks.
+
+import type { LinkKind } from './device';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -43,36 +46,59 @@ export function blockedHeader(line: string): boolean {
   return false;
 }
 
-type Reply = { text?: string; bin?: Uint8Array };
-export type Run = (lines: string[], timeout?: number) => Promise<Reply[]>;
+export type Reply = { text?: string; bin?: Uint8Array };
+
+// A byte pipe to the instrument. The one Link reads and writes it; nothing else may.
+export type Transport = {
+  kind: LinkKind;
+  readable: ReadableStream<Uint8Array>;
+  writable: WritableStream<Uint8Array>;
+  close: () => Promise<void> | void;
+};
+// `each`: called with every reply as it arrives (queued queries draw before the batch ends); it must not throw.
+export type Run = (lines: string[], timeout?: number, each?: (r: Reply) => void) => Promise<Reply[]>;
 
 export class Link {
-  port: SerialPort | null = null;
+  port: SerialPort | null = null; // USB only: the reconnect looks for this port's successor
+  kind: LinkKind = 'usb';
   closed = true;
   opens = 0; // one per open: a long operation tells its own connection from a later one
   private buf = new Uint8Array(1 << 20);
+  private received = 0; // bytes ever pushed: a reply still arriving restarts its timeout
   private head = 0;
   private tail = 0;
   private waiter: (() => void) | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
+  private transport: Transport | null = null;
   onClose: (() => void) | null = null;
   private pumpDone: Promise<void> = Promise.resolve();
 
   async open(port: SerialPort) {
-    this.port = port;
     // Baud is ignored by the device. Never touch DTR: a DTR change resets the SCPI session.
     await port.open({ baudRate: 115200, bufferSize: 65536 });
-    this.writer = port.writable!.getWriter();
+    this.attach({ kind: 'usb', readable: port.readable!, writable: port.writable!, close: () => port.close() });
+    this.port = port;
+  }
+
+  openTransport(t: Transport) {
+    this.attach(t);
+    this.port = null;
+  }
+
+  private attach(t: Transport) {
+    this.transport = t;
+    this.kind = t.kind;
+    this.writer = t.writable.getWriter();
     this.head = this.tail = 0;
     this.closed = false;
     this.opens++;
-    this.pumpDone = this.pump();
+    this.pumpDone = this.pump(t.readable);
   }
 
-  private async pump() {
-    const r = (this.reader = this.port!.readable!.getReader());
+  private async pump(readable: ReadableStream<Uint8Array>) {
+    const r = (this.reader = readable.getReader());
     try {
       for (;;) {
         const { value, done } = await r.read();
@@ -102,6 +128,7 @@ export class Link {
     }
     this.buf.set(chunk, this.tail);
     this.tail += chunk.length;
+    this.received += chunk.length;
     this.waiter?.();
   }
 
@@ -123,13 +150,19 @@ export class Link {
     return { text: dec.decode(b.subarray(h, h + i)).replace(/\r$/, '') };
   }
 
+  // `timeout` counts from the last byte received, not from the call: a large reply over a slow link (a
+  // screenshot over Bluetooth) keeps going while bytes arrive; a silent meter times out as before.
   private next(timeout: number) {
     return new Promise<Reply>((resolve, reject) => {
-      const timer = setTimeout(() => { this.waiter = null; reject(new Error('timeout')); }, timeout);
+      let timer: ReturnType<typeof setTimeout>;
+      const arm = () => { timer = setTimeout(() => { this.waiter = null; reject(new Error('timeout')); }, timeout); };
+      let seen = this.received;
+      arm();
       this.waiter = () => {
         const r = this.take();
         if (r) { clearTimeout(timer); this.waiter = null; resolve(r); }
         else if (this.closed) { clearTimeout(timer); this.waiter = null; reject(new Error('disconnected')); }
+        else if (this.received !== seen) { seen = this.received; clearTimeout(timer); arm(); }
       };
       this.waiter();
     });
@@ -145,7 +178,7 @@ export class Link {
   tx<T>(fn: (run: Run) => Promise<T>): Promise<T> {
     const job = this.chain.then(() => {
       if (this.closed) throw new Error('not connected');
-      return fn((lines, timeout) => this.batch(lines, timeout));
+      return fn((lines, timeout, each) => this.batch(lines, timeout, each));
     });
     this.chain = job.catch(() => {});
     return job;
@@ -160,14 +193,16 @@ export class Link {
   // only once the last reply has gone out, so answers stay in order (scpi/engine.cpp poll). At most
   // IN_FLIGHT lines go out past the last answered query: they all fit its 4-command parser queue, so no
   // line is ever left half-received behind a blocking command (3 s of that resets the parser: -102).
-  private async batch(lines: string[], timeout = 3000): Promise<Reply[]> {
+  private async batch(lines: string[], timeout = 3000, each?: (r: Reply) => void): Promise<Reply[]> {
     if (lines.some(blockedHeader)) throw new Error('blocked: firmware commands are disabled in this panel');
     const out: Reply[] = [], queries: number[] = [];
     let answered = -1, chunk: string[] = [];
     const answer = async () => {
       const at = queries.shift()!;
-      out.push(await this.next(timeout));
+      const r = await this.next(timeout);
+      out.push(r);
       answered = at;
+      each?.(r);
     };
     try {
       for (let i = 0; i < lines.length; i++) {
@@ -227,7 +262,7 @@ export class Link {
     try { await this.reader?.cancel(); } catch { /* gone */ }
     await this.pumpDone; // port.close() fails while the read loop still holds the stream lock
     try { this.writer?.releaseLock(); } catch { /* gone */ }
-    try { await this.port?.close(); } catch (e) { console.warn('[openosc] port.close failed', e); }
+    try { await this.transport?.close(); } catch (e) { console.warn('[openosc] link close failed', e); }
   }
 }
 

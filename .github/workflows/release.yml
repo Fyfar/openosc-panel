@@ -1,6 +1,7 @@
 name: Release asset
 
-# Attach the single-file app (openosc-panel.html, runs from a double-click) to every published release.
+# Attach the single-file app (openosc-panel.html, runs from a double-click) and the Wireless Module's bundle
+# (openosc-panel.html.gz, embedded by the OpenOSC firmware build) to every published release.
 on:
   release:
     types: [published]
@@ -30,11 +31,16 @@ jobs:
       - name: Single-file build
         run: npm run build:single && test "$(ls dist/single)" = openosc-panel.html
 
-      - name: Keep the file for the upload job
+      - name: Module bundle
+        run: npm run build:bundle && test "$(ls dist/bundle)" = openosc-panel.html.gz
+
+      - name: Keep the files for the upload job
         uses: actions/upload-artifact@v7
         with:
-          name: single-file
-          path: dist/single/openosc-panel.html
+          name: release-files
+          path: |
+            dist/single/openosc-panel.html
+            dist/bundle/openosc-panel.html.gz
           if-no-files-found: error
 
   upload:
@@ -45,10 +51,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: single-file
+          name: release-files
 
       - name: Attach to the release
-        run: gh release upload "$TAG" openosc-panel.html --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" single/openosc-panel.html bundle/openosc-panel.html.gz --clobber --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}

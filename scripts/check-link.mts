@@ -94,6 +94,50 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
   await l.close();
 }
 
+// --- any byte pipe (Wi-Fi, Bluetooth), not only a serial port: same framing, same chain ----------------
+{
+  const dev = fakePort((c) => (c === '*IDN?' ? IDN : c === 'A?' ? 'a' : null)); // SLOW? never answers
+  const l = new Link();
+  l.openTransport({ kind: 'wifi', readable: dev.port.readable!, writable: dev.port.writable!, close: () => {} });
+  assert.deepEqual([l.kind, l.port, l.opens], ['wifi', null, 1], 'a transport is a connection of its own kind');
+  assert.equal(await l.q('A?'), 'a');
+  check(2);
+
+  await l.close();
+}
+
+// --- a reply still arriving does not time out; a silent one times out on time -----------------------
+{
+  let out!: ReadableStreamDefaultController<Uint8Array>;
+  const trickle = async (bytes: Uint8Array, piece: number, gap: number) => {
+    for (let i = 0; i < bytes.length; i += piece) { await sleep(gap); out.enqueue(bytes.slice(i, i + piece)); }
+  };
+  const block = enc.encode('#3200' + 'x'.repeat(200) + '\n');
+  const l = new Link();
+  l.openTransport({
+    kind: 'ble',
+    readable: new ReadableStream({ start(c) { out = c; } }),
+    writable: new WritableStream({
+      write(b) {
+        const cmd = new TextDecoder().decode(b).trim();
+        if (cmd === 'BIG?') void trickle(block, 20, 40);
+        if (cmd === '*IDN?') out.enqueue(enc.encode(IDN + '\n')); // the resync after NONE? is quick
+      },
+    }),
+    close: () => {},
+  });
+  const t0 = performance.now();
+  const [big] = await l.run(['BIG?'], 100); // 11 pieces 40 ms apart: ~440 ms, over 4× the timeout
+  assert.ok(performance.now() - t0 > 300 && big.bin?.length === 200, 'a reply that keeps arriving completes');
+  const t1 = performance.now();
+  await assert.rejects(l.tx((run) => run(['NONE?'], 100)), /timeout/);
+  const waited = performance.now() - t1;
+  assert.ok(waited > 90 && waited < 400, `a silent reply times out on time (${Math.round(waited)} ms incl. resync)`);
+  check(2);
+  l.onClose = null;
+  await l.close();
+}
+
 // --- Bode sweep: whole records from a fresh acquisition, slow records waited for, generator stop ---
 // The generator plays 0.1 % above the request; CH2 = CH1 at −6 dB, −45°. Each CH1 WAV:PRE? is a newer
 // record (the firmware's repeated PRE?), CH2's reads the same one. `nanAt`: the first two PRE? after that

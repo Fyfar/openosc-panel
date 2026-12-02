@@ -18,6 +18,12 @@ export const PROFILE_OF: Record<Mode, Profile | null> = {
 export const SWITCH_MS = 760; // measured scope⇄DMM SYST:MODE → *IDN? answered
 export const RECONNECT_MS = 5000; // how long a reconnect waits for the device; it returns in ~SWITCH_MS
 
+export type LinkKind = 'usb' | 'wifi' | 'ble';
+export const LINK_LABEL: Record<LinkKind, string> = { usb: 'USB', wifi: 'Wi-Fi', ble: 'Bluetooth' };
+// The module's WebSocket answers 409 until TCP keepalive drops a half-open client: idle 15 s + 3 × 5 s
+// (OpenOSC src/esp32c3/main/scpi_websocket.cpp).
+export const reconnectMs = (kind: LinkKind) => (kind === 'wifi' ? 35_000 : RECONNECT_MS);
+
 export const TIMEBASES = [
   10e-9, 25e-9, 50e-9, 100e-9, 250e-9, 500e-9,
   1e-6, 2e-6, 5e-6, 10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6,

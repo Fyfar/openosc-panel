@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { DmmFunc, HoldMode, Mode, Model, Profile, Shape, TrigType, TrigWhen } from './device';
+import type { DmmFunc, HoldMode, LinkKind, Mode, Model, Profile, Shape, TrigType, TrigWhen } from './device';
 import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow } from './dsp';
 import type { TcType } from './thermocouple';
 
@@ -63,6 +63,7 @@ export type State = {
   fwWarn: string | null; // firmware below FW.min or unreadable ('' then): connect waits for answerFw
   model: Model; // detected on connect (SOUR:VOLT? exists on ZT706S only)
   profile: Profile;
+  via: LinkKind; // the link the session runs over (set when it opens)
   par: boolean; // SYST:PAR on (0.22 level): the meter serves scope and DMM in this session, whatever `profile`
   mode: Mode;
   remote: boolean;
@@ -152,6 +153,7 @@ export const useDev = create<State>((set) => ({
   fwWarn: null,
   model: 'ZT703S',
   profile: 'DS1052',
+  via: 'usb',
   par: false,
   mode: 'scope',
   remote: false,
