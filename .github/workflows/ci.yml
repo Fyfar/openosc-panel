@@ -64,6 +64,10 @@ jobs:
       - name: Single-file build
         run: npm run build:single && test "$(ls dist/single)" = openosc-panel.html
 
+      # The Wireless Module's copy: fails above its flash budget (scripts/bundle.mjs).
+      - name: Module bundle
+        run: npm run build:bundle && test "$(ls dist/bundle)" = openosc-panel.html.gz
+
       - name: Self-checks
         run: npm run check
 

@@ -1,16 +1,16 @@
 import { clsx } from 'clsx';
 import {
   Activity, AudioWaveform, Camera, ChartSpline, Check, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  FolderOpen, Heart, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, X,
+  Bluetooth, FolderOpen, Heart, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FW, fwHas, RECONNECT_MS, SHAPES, SWITCH_MS, type Mode } from './device';
+import { FW, fwHas, LINK_LABEL, reconnectMs, SHAPES, SWITCH_MS, type LinkKind, type Mode } from './device';
 import { fmtHz } from './format';
 import * as io from './io';
 import { THEMES, unsavedData, useDev } from './store';
 import { setTheme } from './theme';
-import { Btn } from './ui';
+import { Btn, Seg } from './ui';
 import { FilesDialog } from './views/Files';
 import version from '../VERSION?raw';
 import { Dmm } from './views/Dmm';
@@ -178,19 +178,20 @@ function MenuItem({ icon, label, danger, disabled, onClick }: { icon: React.Reac
   );
 }
 
-// reconnecting: the device closed the port itself (a mode switch on its keys); the target isn't known.
+// reconnecting: the device closed the link itself (a mode switch on its keys); the target isn't known.
 function SwitchingOverlay({ reconnecting }: { reconnecting: boolean }) {
   const profile = useDev((s) => s.profile);
+  const via = useDev((s) => s.via);
   return (
     <div className="absolute inset-0 z-10 flex items-center justify-center bg-canvas/70 backdrop-blur-sm">
       <div className="flex items-center gap-3 rounded-lg border border-border bg-panel px-5 py-4 text-sm">
         <Loader2 size={18} className="animate-spin text-accent" />
         <div>
-          <div className="font-semibold">{reconnecting ? 'Device re-enumerated, reconnecting…' : 'Switching instrument profile…'}</div>
+          <div className="font-semibold">{reconnecting ? 'Device link lost, reconnecting…' : 'Switching instrument profile…'}</div>
           <div className="text-xs text-muted">
             {reconnecting
-              ? `Mode changed on the device or it restarted · waiting up to ${RECONNECT_MS / 1000} s`
-              : `${profile} → ${profile === 'DS1052' ? 'XDM1041' : 'DS1052'} · USB re-enumerates, ~${(SWITCH_MS / 1000).toFixed(1)} s`}
+              ? `Mode changed on the device or it restarted · waiting up to ${reconnectMs(via) / 1000} s`
+              : `${profile} → ${profile === 'DS1052' ? 'XDM1041' : 'DS1052'} · ${via === 'usb' ? 'USB re-enumerates' : `over ${LINK_LABEL[via]}`}, ~${(SWITCH_MS / 1000).toFixed(1)} s`}
           </div>
         </div>
       </div>
@@ -202,9 +203,10 @@ function StatusBar() {
   const stats = useDev((s) => s.stats);
   const idn = useDev((s) => s.idn);
   const model = useDev((s) => s.model);
+  const via = useDev((s) => s.via);
   return (
     <footer className="flex items-center justify-between border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
-      <span>{stats || 'CDC'}</span>
+      <span>{stats || LINK_LABEL[via]}</span>
       <span className="flex items-center gap-3">
         <span className="max-sm:hidden">{idn ? `${model} ${idn.serial.slice(-8)}` : ''} · panel v{version.trim()}</span>
         <a href="https://github.com/Fyfar/openosc-panel#support" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-fg">
@@ -237,7 +239,7 @@ function UpdateToast() {
       <RefreshCw size={14} className="mt-0.5 shrink-0 text-accent" />
       <div className="space-y-2">
         <p>
-          A new version is available. Updating reloads the panel and drops the USB connection.
+          A new version is available. Updating reloads the panel and drops the connection.
           {unsaved && <span className="text-amber"> Export your DMM log / Bode result first, it will be lost.</span>}
         </p>
         <div className="flex gap-2">
@@ -249,9 +251,18 @@ function UpdateToast() {
   );
 }
 
+const LINK_ICON = { usb: Usb, ble: Bluetooth, wifi: Wifi } satisfies Record<LinkKind, unknown>;
+const MODULE_PANEL = 'http://openosc.local/panel/';
+const PAGES_PANEL = 'https://fyfar.github.io/openosc-panel/';
+
 function ConnectScreen() {
   const link = useDev((s) => s.link);
-  const supported = 'serial' in navigator;
+  const [place] = useState(io.here); // fixed for the page's life
+  const links = io.linksAt(place);
+  const choices = io.choicesAt(place);
+  const [kind, setKind] = useState<LinkKind | undefined>(choices[0]);
+  const away = kind === 'wifi' && !links.includes('wifi'); // Wi-Fi only from the module's page
+  const Icon = kind && LINK_ICON[kind];
   return (
     <div className="flex min-h-dvh items-center justify-center p-4">
       <div className="w-full max-w-lg space-y-4">
@@ -261,23 +272,67 @@ function ConnectScreen() {
         </div>
         <div className="rounded-lg border border-border bg-panel p-5">
           <h1 className="text-xl font-semibold">Connect your ZT703S or ZT706S</h1>
-          <p className="mt-1 text-sm text-muted">Multimeter, oscilloscope, generator and Bode analysis in the browser, over USB. No drivers.</p>
-          <ul className="mt-4 space-y-2 text-sm">
-            <li className="flex gap-2"><span className="text-success">✓</span> OpenOSC firmware {FW.min} or newer</li>
-            <li className="flex gap-2"><span className="text-success">✓</span> USB enabled: <span className="text-muted">Settings → Files &amp; USB</span></li>
-            <li className="flex gap-2"><span className="text-success">✓</span> Performance profile 200/100 (USB is off in faster profiles)</li>
-          </ul>
-          <div className="mt-4 flex gap-3 rounded-md border border-amber/40 bg-amber/10 p-3 text-sm text-amber">
-            <ShieldAlert size={18} className="shrink-0" />
-            <span>The USB port is <b>not isolated</b>. Probe ground is tied to your computer's ground. Never measure mains while the cable is connected.</span>
-          </div>
-          <Btn tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => void io.connect()} disabled={link === 'connecting' || !supported}>
-            {link === 'connecting' ? <><Loader2 size={15} className="animate-spin" /> Connecting…</> : <><Usb size={15} /> Connect device</>}
-          </Btn>
-          {!supported && <p className="mt-2 text-xs text-danger">Web Serial is unavailable in this browser. Use Chrome, Edge, Opera or Firefox 151+ on desktop.</p>}
+          <p className="mt-1 text-sm text-muted">Multimeter, oscilloscope, generator and Bode analysis in the browser. No drivers.</p>
+          {choices.length > 1 && kind && (
+            <Seg
+              className="mt-4"
+              value={kind}
+              onChange={setKind}
+              options={choices.map((k) => {
+                const I = LINK_ICON[k];
+                return { id: k, label: <span className="flex items-center gap-1.5"><I size={13} /> {LINK_LABEL[k]}</span>, disabled: link === 'connecting' };
+              })}
+            />
+          )}
+          {kind && <Checklist kind={kind} away={away} />}
+          {kind === 'usb' && (
+            <div className="mt-4 flex gap-3 rounded-md border border-amber/40 bg-amber/10 p-3 text-sm text-amber">
+              <ShieldAlert size={18} className="shrink-0" />
+              <span>The USB port is <b>not isolated</b>. Probe ground is tied to your computer's ground. Never measure mains while the cable is connected.</span>
+            </div>
+          )}
+          {kind && Icon && (
+            <Btn tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => (away ? location.assign(MODULE_PANEL) : void io.connect(kind))} disabled={link === 'connecting'}>
+              {link === 'connecting' ? <><Loader2 size={15} className="animate-spin" /> Connecting…</>
+                : <><Icon size={15} /> {away ? 'Open the Wi-Fi panel' : `Connect over ${LINK_LABEL[kind]}`}</>}
+            </Btn>
+          )}
+          {!links.length && (
+            <p className="mt-4 text-xs text-muted">
+              This browser has neither Web Serial nor Web Bluetooth: use Chrome, Edge or Opera on a desktop for USB and Bluetooth.
+            </p>
+          )}
+          {io.onModule(place) && <SecureLinks />}
         </div>
       </div>
     </div>
+  );
+}
+
+function Checklist({ kind, away }: { kind: LinkKind; away: boolean }) {
+  const items = kind === 'usb'
+    ? [<>USB enabled: <span className="text-muted">Settings → Files &amp; USB</span></>, <>Performance profile 200/100 (USB is off in faster profiles)</>]
+    : kind === 'wifi'
+      ? [<>Wireless Module with <b>Wi-Fi SCPI</b> on: <span className="text-muted">Settings → Wireless Module</span></>, <>One wireless client at a time; USB takes priority</>,
+        ...(away ? [<>This opens the panel your Wireless Module serves: <span className="text-muted">{MODULE_PANEL}</span></>] : [])]
+      : [<>Wireless Module with <b>Bluetooth LE</b> on: <span className="text-muted">Settings → Wireless Module</span></>, <>Pair with the PIN the meter shows</>];
+  return (
+    <ul className="mt-4 space-y-2 text-sm">
+      {[<>OpenOSC firmware {FW.min} or newer</>, ...items].map((item, i) => (
+        <li key={i} className="flex gap-2"><span className="text-success">✓</span> <span>{item}</span></li>
+      ))}
+    </ul>
+  );
+}
+
+// On the module's page: where USB and Bluetooth work (browsers decide: transports.ts linksAt).
+function SecureLinks() {
+  const a = 'text-accent underline';
+  return (
+    <p className="mt-4 text-xs text-muted">
+      USB and Bluetooth need a secure page: <a className={a} href="/panel/download" download>download this panel</a> or
+      use the <a className={a} href={PAGES_PANEL}>latest one on GitHub Pages</a>. <a className={a} href="/">Wireless Module settings</a>
+    </p>
   );
 }
 

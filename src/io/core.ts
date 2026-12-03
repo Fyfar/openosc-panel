@@ -26,22 +26,22 @@ export function fail(msg: string) {
 }
 
 // Command batch wrapped in *CLS … SYST:ERR? so failures surface (toast). Returns null on success, else
-// the device's error (`-221,"Settings conflict"`) or why the batch never ran.
+// the device's error (`-221,"Settings conflict"`) or why the batch never ran. `quiet`: the caller reports it.
 // ZT706S generator commands are each followed by *OPC?: every one waits ~0.6 s for the module's
 // acknowledge (up to 6 s), and the firmware queues only 4 parsed commands. The ZT703S's own DAC needs
 // no wait: the next command is dispatched after the setting is applied either way (scpi/engine.cpp).
 const isGen = (c: string) => /^(SOUR|OUTP)/i.test(c) && !c.includes('?');
-export async function ctl(cmds: string[], timeout = 3000): Promise<string | null> {
+export async function ctl(cmds: string[], timeout = 3000, quiet = false): Promise<string | null> {
   if (link.closed) return 'not connected';
   if (cmds.some(isGen)) timeout = Math.max(timeout, 8000);
   const opc = get().model === 'ZT706S';
   try {
     const out = await link.texts(['*CLS', ...cmds.flatMap((c) => (opc && isGen(c) ? [c, '*OPC?'] : [c])), 'SYST:ERR?'], timeout);
     const err = out.at(-1)!;
-    if (!err.startsWith('0,')) { fail(`${cmds.join('; ')} → ${err}`); return err; }
+    if (!err.startsWith('0,')) { if (!quiet) fail(`${cmds.join('; ')} → ${err}`); return err; }
     return null;
   } catch (e) {
-    if (!link.closed) fail(`${cmds.join('; ')} failed: ${errText(e)}`);
+    if (!link.closed && !quiet) fail(`${cmds.join('; ')} failed: ${errText(e)}`);
     return errText(e) || 'failed';
   }
 }

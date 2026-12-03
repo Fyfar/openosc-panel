@@ -32,7 +32,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     const poin = buckets || w.poin, n = (w.stop || samples) - w.star + 1, stride = poin && n > poin ? Math.ceil(n / poin) : 1;
     return { n: Math.ceil(n / stride), stride, peak: buckets > 0 || (w.peak && w.poin > 0) };
   };
-  const views: { star: number; stop: number }[] = []; // the window each WAV:VIEW? was sent with
+  const views: { star: number; stop: number; n: number }[] = []; // the window each WAV:VIEW? was sent with
   const data = () => {
     const p = points(), bytes = new Uint8Array(p.n * (p.peak ? 2 : 1) - (w.poin ? 0 : knob.short)).fill(128);
     if (!w.poin) { bytes[7] = knob.rail; reads.push({ at: performance.now(), src: w.src, star: w.star, stop: w.stop }); }
@@ -54,7 +54,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const wave: Record<string, () => Answer> = {
     'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew)), 'WAV:DATA?': data, 'WAV:FRAM?': () => frame(),
     // 0.22.7: the record is released once staged; -200 (NAN) when the WAV:MEAS? workspace is busy
-    'WAV:VIEW? 1024': () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop }), frame(1024))),
+    ...Object.fromEntries([320, 1024].map((n) => [`WAV:VIEW? ${n}`, () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop, n }), frame(n)))])),
     'DEC:STAT?': () => decoder.stat,
     'DEC:RES?': () => (decoder.stat === '1' ? `done,UART,1,0,0,0,0,10,10,1,${w.seq},1,0,0x0,0x0,1,1,${decoder.rev}` : 'NAN'),
     'DEC:DATA?': () => (decoder.fail || decoder.stat !== '1' ? 'NAN' : block(enc.encode(decoder.csv))),
@@ -259,13 +259,13 @@ function readsAfterPreview(sent: string[]) {
   let preview = false;
   const bad: string[] = [];
   for (const c of sent) {
-    if (c === 'WAV:VIEW? 1024') preview = true;
+    if (c.startsWith('WAV:VIEW? ')) preview = true;
     else if (c === 'WAV:FRAM?' || c === 'WAV:PRE?' || c === 'WAV:SEQ?') preview = false;
     else if (preview && /^(WAV:MEAS\?|WAV:DATA\?|ACQ:STAT\?|ACQ:SETT\?|DEC:)/.test(c)) bad.push(c);
   }
   return bad;
 }
-const previews = (sent: string[]) => sent.filter((c) => c === 'WAV:VIEW? 1024').length;
+const previews = (sent: string[]) => sent.filter((c) => c.startsWith('WAV:VIEW? ')).length;
 await withScope({ fft: true, decode: true, fw: '0.22.15' }, async (s) => {
   await sleep(1600);
   const sent = s.dev.written, frams = sent.filter((c) => c === 'WAV:FRAM?').length;
@@ -274,7 +274,7 @@ await withScope({ fft: true, decode: true, fw: '0.22.15' }, async (s) => {
   assert.ok(scopeData.fft && scopeData.meas[0]?.freq === 1000 && useDev.getState().decoder, 'FFT, readouts and decoder still arrive');
   const n = (q: string) => sent.filter((c) => c === q).length;
   assert.ok(n('WAV:MEAS? SCR') >= 3 && n('ACQ:STAT?') >= 2 && n('DEC:STAT?') >= 2, `and keep coming: ${n('WAV:MEAS? SCR')} MEAS?, ${n('ACQ:STAT?')} STAT?, ${n('DEC:STAT?')} DEC:STAT?`);
-  assert.ok(s.views.every((v) => v.star === 22769 && v.stop === 42768), `each preview over the screen window: ${JSON.stringify(s.views.slice(0, 2))}`);
+  assert.ok(s.views.every((v) => v.star === 22769 && v.stop === 42768 && v.n === 1024), `each preview over the screen window, 1024 pairs over USB: ${JSON.stringify(s.views.slice(0, 2))}`);
   assert.match(useDev.getState().stats, /VIEW 1024 pairs\/ch · \d+% of frames/, 'status bar names the preview read');
   check(6);
 });
@@ -290,6 +290,67 @@ for (const [what, setup] of [
   });
 }
 useDev.setState({ xy: false });
+// Over Wi-Fi / Bluetooth a running trace is 320 pairs; a stopped record is read at 1024 on any link.
+await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
+  link.kind = 'wifi';
+  await until(() => s.views.length >= 3, 'wireless previews', 4000);
+  const frams = s.dev.written.filter((c) => /^WAV:POIN \d/.test(c));
+  assert.ok(s.views.every((v) => v.n === 320) && !frams.includes('WAV:POIN 1024'), `running over Wi-Fi: 320 pairs (${frams.join()})`);
+  await until(() => /^Wi-Fi .*VIEW 320 pairs\/ch/.test(useDev.getState().stats), 'status bar says 320', 3000);
+  s.cfg['TRIG:STAT?'] = 'STOP';
+  const at = s.dev.written.length;
+  await until(() => s.dev.written.slice(at).includes('WAV:POIN 1024'), 'stopped: the held record is read at 1024 pairs', 4000);
+  check(2);
+});
+// Wireless while records flow: three WAV:VIEW? queued a preview pass, each drawn as it arrives; armed (WAIT): one.
+// FFT from the middle 8192 samples of the 20 000-sample window.
+const queued = (writes: string[][]) => Math.max(0, ...writes.map((w) => w.filter((c) => c.startsWith('WAV:VIEW? ')).length));
+await withScope({ fft: true, fw: '0.22.15' }, async (s) => {
+  link.kind = 'wifi';
+  await sleep(300);
+  const v0 = scopeData.version, n0 = s.views.length;
+  await sleep(1500);
+  const drawn = scopeData.version - v0, views = s.views.length - n0;
+  assert.equal(queued(s.dev.writes), 3, 'three previews queued');
+  assert.ok(views > 6 && drawn >= views - 3, `each queued preview drawn: ${drawn} traces for ${views} previews`);
+  const fft = s.reads.map((r) => r.stop - r.star + 1);
+  assert.ok(fft.length && fft.every((n) => n === 8192), `FFT reads 8192 samples: ${fft}`);
+  s.cfg['TRIG:STAT?'] = 'WAIT';
+  await until(() => useDev.getState().scopeStatus.stat === 'WAIT', 'armed', 3000);
+  const at = s.dev.written.length, w = s.dev.writes.length;
+  await until(() => previews(s.dev.written.slice(at)) >= 4, 'previews while armed', 3000);
+  assert.equal(queued(s.dev.writes.slice(w)), 1, 'armed: one preview at a time');
+  check(4);
+});
+// Wireless X-Y while records flow: 1024 samples a channel, three WAV:FRAM? queued and each drawn; stopped: 8192.
+await withScope({ fft: false, xy: true, fw: '0.22.15' }, async (s) => {
+  link.kind = 'wifi';
+  await sleep(300);
+  const v0 = scopeData.version, w0 = s.dev.writes.length;
+  await sleep(1500);
+  const writes = s.dev.writes.slice(w0), sent = writes.flat(), frams = sent.filter((c) => c === 'WAV:FRAM?').length;
+  const poin = s.dev.written.filter((c) => /^WAV:POIN \d/.test(c)); // a session variable: sent when it changes
+  assert.ok(poin.at(-1) === 'WAV:POIN 1024' && !sent.includes('WAV:POIN:MODE PEAK'), `running X-Y over Wi-Fi: 1024 samples (${poin.join()})`);
+  assert.equal(Math.max(0, ...writes.map((w) => w.filter((c) => c === 'WAV:FRAM?').length)), 3, 'three X-Y frames queued');
+  assert.ok(frams > 6 && scopeData.version - v0 >= frams - 3, `each queued X-Y frame drawn: ${scopeData.version - v0} for ${frams}`);
+  s.cfg['TRIG:STAT?'] = 'STOP';
+  const at = s.dev.written.length;
+  await until(() => s.dev.written.slice(at).includes('WAV:POIN 8192'), 'stopped X-Y: 8192 samples', 4000);
+  check(2);
+});
+useDev.setState({ xy: false });
+// Wireless: each held pass carries the readouts and the status, every 500 ms (USB: 300 / 500 ms timers apart).
+await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
+  link.kind = 'wifi';
+  await sleep(300);
+  const at = s.dev.written.length;
+  await sleep(2600);
+  const sent = s.dev.written.slice(at), n = (q: string) => sent.filter((c) => c === q).length;
+  const held = n('WAV:FRAM?'), measured = n('WAV:MEAS? SCR') / 2;
+  assert.ok(held >= 3 && held <= 6 && measured >= held - 1 && n('ACQ:STAT?') >= held - 1,
+    `held passes ${held} in 2.6 s, ${measured} measured, ${n('ACQ:STAT?')} status reads`);
+  check();
+});
 await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
   s.knob.viewBusy = 1; // the WAV:MEAS? workspace is busy (another session): NAN, -200
   await until(() => previews(s.dev.written) >= 3, 'previews again after a busy one', 4000);

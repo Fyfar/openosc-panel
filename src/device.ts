@@ -18,6 +18,12 @@ export const PROFILE_OF: Record<Mode, Profile | null> = {
 export const SWITCH_MS = 760; // measured scope⇄DMM SYST:MODE → *IDN? answered
 export const RECONNECT_MS = 5000; // how long a reconnect waits for the device; it returns in ~SWITCH_MS
 
+export type LinkKind = 'usb' | 'wifi' | 'ble';
+export const LINK_LABEL: Record<LinkKind, string> = { usb: 'USB', wifi: 'Wi-Fi', ble: 'Bluetooth' };
+// The module's WebSocket answers 409 until TCP keepalive drops a half-open client: idle 15 s + 3 × 5 s
+// (OpenOSC src/esp32c3/main/scpi_websocket.cpp).
+export const reconnectMs = (kind: LinkKind) => (kind === 'wifi' ? 35_000 : RECONNECT_MS);
+
 export const TIMEBASES = [
   10e-9, 25e-9, 50e-9, 100e-9, 250e-9, 500e-9,
   1e-6, 2e-6, 5e-6, 10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6,
@@ -159,9 +165,12 @@ export const bodeTimebase = (f: number) => TIMEBASES.find((t) => t * 10 >= 4 / f
 // Estimated sweep time (s), fitted on a ZT703S (0.21.14): per point the settle plus 3 records
 // (r = 10 × the timebase at 32 768 per channel), each arriving every 2r below 1 s and r + ~1.2 s above,
 // at least ~0.5 s of commands and transfer; the ZT706S module adds ~0.6 s per command.
-export const bodeEta = (plan: number[], model: Model) => plan.reduce((s, f) => {
-  const r = 10 * bodeTimebase(f);
-  return s + Math.max(0.5, Math.max(0.08, 5 / f) + 3 * (r + Math.min(r, 1.2))) + (model === 'ZT706S' ? 0.6 : 0);
+// Wi-Fi / Bluetooth (2048-sample points, ZT703S 0.22.20): records about one apart, 2.5 records + 0.2 s after
+// the settle (1 Hz 17.9 s, 13 Hz 1.7, ≥ 80 Hz 0.2–0.4; a 1 s record, 4 Hz, took 6.7 s: the meter's 1 s wait).
+export const bodeEta = (plan: number[], model: Model, via: LinkKind = 'usb') => plan.reduce((s, f) => {
+  const r = 10 * bodeTimebase(f), settle = Math.max(0.08, 5 / f);
+  const point = via === 'usb' ? Math.max(0.5, settle + 3 * (r + Math.min(r, 1.2))) : settle + 2.5 * r + 0.2;
+  return s + point + (model === 'ZT706S' ? 0.6 : 0);
 }, 0);
 
 // The Bode view shows a "slow signal" line on these points (they take ~3.5–24 s). Rounded like the

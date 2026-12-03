@@ -1,5 +1,5 @@
 // Bode: host-side sweep. Generator sine → DUT; CH1 = DUT input, CH2 = DUT output.
-import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, fwHas, genMaxHz, MEM_DEPTHS, TRIG_READ_TYPES, VDIV_MV, type Model } from '../device';
+import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, fwHas, genMaxHz, MEM_DEPTHS, reconnectMs, TRIG_READ_TYPES, VDIV_MV, type Model } from '../device';
 import { bodeTone, extent, type Frame } from '../dsp';
 import { sleep } from '../link';
 import type { State } from '../store';
@@ -95,6 +95,36 @@ const sweeping = () => !get().bode.stopping;
 let opened = 0;
 const ours = () => link.opens === opened && !link.closed;
 
+// Over Wi-Fi / Bluetooth a reply can be lost or held up for seconds (module link stalls of 2–6 s), and the
+// module can drop the socket, after which the panel reconnects to the same meter (reconnect() checks the
+// serial). A sweep rides both out: its commands wait longer, a point is tried again after a lost reply, and
+// after a drop the sweep takes the new connection, sends its setup again and goes on.
+const POINT_TRIES = 3;
+const lost = (e: unknown) => /^(timeout|disconnected|not connected)$/.test(errText(e));
+const wait = () => (link.kind === 'usb' ? 3000 : 8000);
+
+// One of the sweep's command batches: a refusal throws `what` and the device's error, a lost reply as itself.
+async function send(cmds: string[], what: string) {
+  const err = await ctl(cmds, wait(), true);
+  if (err) throw new Error(lost(err) ? err : `${what}: ${err}`);
+}
+
+// After a drop: true once the same meter is connected again. The sweep then holds that connection (the
+// lease went with the old one). False when the panel gave up, or the user disconnected.
+async function rejoin(serial: string | undefined) {
+  for (const end = performance.now() + reconnectMs(link.kind) + 5000; performance.now() < end && get().link !== 'disconnected';) {
+    if (get().link === 'connected' && !link.closed && link.opens !== opened) {
+      if (get().idn?.serial !== serial) return false;
+      opened = link.opens;
+      set({ lease: 'bode' });
+      forgetWav(); // a new session
+      return true;
+    }
+    await sleep(100);
+  }
+  return false;
+}
+
 // Retries `read` while the device has no newer record yet; null once `until` (ms) has passed or the
 // user stopped the sweep (a 1 Hz point can otherwise wait minutes).
 async function untilRecord<T>(until: number, read: (timeout: number) => Promise<T>): Promise<T | null> {
@@ -124,20 +154,30 @@ async function seqAtLeast(until: number, min: number) {
   }
 }
 
+// Over Wi-Fi / Bluetooth (~50 kB/s) two whole 32 768-sample records take ~1.3 s, past freshPair's budget, and
+// points were skipped. 2048 evenly spaced samples still hold 200–500 a period (a record is 4–10 periods);
+// the fit averages 16× fewer samples, so noise moves a point ~4× more (simulated, 8-bit + noise: 3 div ±0.06 dB
+// ±0.4°, 1 div with 3 LSB noise ±0.6 dB ±3°; USB reads keep every sample).
+const WIRELESS_BODE_PTS = 2048;
+const bodePts = () => (link.kind === 'usb' ? 0 : WIRELESS_BODE_PTS);
+
 // A CH1/CH2 pair of whole records, both channels of one acquisition, from a record that started
 // after now: s0 + 1 can still hold the previous setting (1 of 10 on the bench), s0 + 2 can't. Each CH1
-// PRE? after the first waits for the next record, so s0 + 1 is passed without reading its data.
+// PRE? after the first waits for the next record, so s0 + 1 is passed without reading its data. CH2 from
+// another record: CH1 again, until the budget (wireless: 4 s more for the module link's stalls).
 async function freshPair(recordMs: number) {
-  const until = performance.now() + 2000 + 3 * recordMs;
+  const until = performance.now() + (link.kind === 'usb' ? 2000 : 6000) + 3 * recordMs;
   const s0 = await seqAtLeast(until, 0);
   if (s0 === null || (await seqAtLeast(until, s0 + 1)) === null) return null;
-  let a: Frame | null = null;
-  while (!a || a.seq < s0 + 2) {
-    a = await untilRecord(until, (t) => fetchChannel(0, 0, t, true));
-    if (!a) return null;
+  for (;;) {
+    let a: Frame | null = null;
+    while (!a || a.seq < s0 + 2) {
+      a = await untilRecord(until, (t) => fetchChannel(0, bodePts(), t, true));
+      if (!a) return null;
+    }
+    const c = await fetchChannel(1, bodePts(), Math.max(1500, until - performance.now()), true);
+    if (a.seq === c.seq) return [a, c];
   }
-  const c = await fetchChannel(1, 0, Math.max(1500, until - performance.now()), true);
-  return a.seq === c.seq ? [a, c] : null;
 }
 
 // One point. A channel that clips or is tiny is re-ranged and the point retried, up to a walk of the
@@ -150,7 +190,7 @@ async function measurePoint(f: number, tb: number, vdiv: number[], probe: number
     const next = rerange(pair, vdiv, probe);
     const fix = next.flatMap((v, i) => (v !== vdiv[i] ? [`CHAN${i + 1}:SCAL ${v}`] : []));
     if (!fix.length) return bodeTone(pair[0], pair[1], f);
-    if (await ctl(fix)) return null;
+    await send(fix, 'range change refused');
     next.forEach((v, i) => (vdiv[i] = v));
   }
   return null;
@@ -160,16 +200,38 @@ async function measurePoint(f: number, tb: number, vdiv: number[], probe: number
 // the firmware halts the output on a DAC underrun (-240) and the pin then carries something else.
 async function sweepPoint(f: number, vdiv: number[], probe: number[], prevF?: number) {
   const tb = bodeTimebase(f);
-  const err = await ctl(pointCmds(f, tb, prevF && bodeTimebase(prevF)));
-  if (err) throw new Error(`refused at ${Math.round(f)} Hz: ${err}`);
+  await send(pointCmds(f, tb, prevF && bodeTimebase(prevF)), `refused at ${Math.round(f)} Hz`);
   await sleep(Math.max(80, 5000 / f)); // settle: ≥ 5 periods
   if (!ours()) throw new Error('disconnected');
   const p = await measurePoint(f, tb, vdiv, probe);
   // ponytail: from the firmware source (output.cpp halt() clears what OUTP? reports); no underrun was seen
   // on 0.21.14 to confirm it on hardware.
-  const [out] = await link.texts(['OUTP?']);
+  const [out] = await link.texts(['OUTP?'], wait());
   if (!on(out)) throw new Error('the generator output turned off (DAC underrun?)');
   return p;
+}
+
+// A point, tried again after a lost reply or a drop (POINT_TRIES), the timebase sent again; after a drop
+// the setup first (the meter may have restarted).
+async function steadyPoint(f: number, vdiv: number[], probe: number[], prevF: number | undefined, setup: () => string[], serial?: string) {
+  let resend = false;
+  for (let tries = 1; ; tries++) {
+    try {
+      if (resend) await send(setup(), 'setup refused after reconnecting');
+      return await sweepPoint(f, vdiv, probe, tries === 1 ? prevF : undefined);
+    } catch (e) {
+      const dropped = !ours();
+      if (!(await again(e, tries, serial))) throw e;
+      resend ||= dropped;
+    }
+  }
+}
+
+// Whether a failed point is tried again: only a lost reply or link, while tries are left and not stopped;
+// after a drop once the same meter is back.
+async function again(e: unknown, tries: number, serial?: string) {
+  if (!lost(e) || tries >= POINT_TRIES || !sweeping()) return false;
+  return ours() || rejoin(serial);
 }
 
 // What the sweep changes, read before it starts; the trigger type only where the firmware has it.
@@ -208,6 +270,7 @@ export async function bodeSweep() {
   get().patch('bode', { running: true, progress: 0, at: null, points: [] });
   let restore: string[] = [];
   let skipped = 0;
+  const serial = get().idn?.serial;
   try {
     await filesIdle(); // Files just closed: a listing may still page
     const qual = fwHas(get().idn?.fw, 'qualTrig');
@@ -219,10 +282,11 @@ export async function bodeSweep() {
     const probe = [num(saved.p1) || 1, num(saved.p2) || 1];
     const vdiv = probe.map((p) => nearest(VDIV_MV.map((m) => (m * p) / 1000), p));
     forgetWav();
-    if (await ctl([`SOUR:FREQ ${freqs[0]}`, 'SOUR:FUNC SINusoid', 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`])) return;
+    const setup = () => [`SOUR:FREQ ${freqs[0]}`, 'SOUR:FUNC SINusoid', 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`];
+    await send(setup(), 'setup refused');
     for (let k = 0; k < freqs.length && sweeping(); k++) {
       get().patch('bode', { at: freqs[k] });
-      const p = await sweepPoint(freqs[k], vdiv, probe, freqs[k - 1]);
+      const p = await steadyPoint(freqs[k], vdiv, probe, freqs[k - 1], setup, serial);
       if (p) get().patch('bode', { points: [...get().bode.points, p] });
       else if (sweeping()) skipped++;
       get().patch('bode', { progress: (k + 1) / freqs.length });
@@ -230,17 +294,19 @@ export async function bodeSweep() {
   } catch (e) {
     if (ours()) fail(`Bode sweep stopped: ${errText(e)}`);
   } finally {
-    await endSweep(g0, model, restore);
+    await endSweep(g0, model, restore, serial);
   }
   if (skipped && ours()) fail(`Bode: ${skipped} point(s) skipped: no clean CH1/CH2 frame pair, or the range never settled.`);
 }
 
-// Puts the device back (only on the sweep's own connection), then lets go of the panel and the lease.
-async function endSweep(g0: State['gen'], model: Model, restore: string[]) {
+// Puts the device back (on the sweep's connection, or after a drop the same meter's next one), then lets go
+// of the panel and the lease.
+async function endSweep(g0: State['gen'], model: Model, restore: string[], serial?: string) {
   get().patch('bode', { at: null });
+  if (!ours()) await rejoin(serial);
   if (ours()) {
-    await link.run(['WAV:SNAP']).catch(() => {});
-    await ctl([...genRestore(g0, model), ...restore]);
+    await link.run(['WAV:SNAP'], wait()).catch(() => {});
+    await ctl([...genRestore(g0, model), ...restore], wait());
     await readGen(true);
   }
   get().patch('bode', { running: false, stopping: false });

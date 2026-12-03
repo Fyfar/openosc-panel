@@ -94,13 +94,57 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
   await l.close();
 }
 
+// --- any byte pipe (Wi-Fi, Bluetooth), not only a serial port: same framing, same chain ----------------
+{
+  const dev = fakePort((c) => (c === '*IDN?' ? IDN : c === 'A?' ? 'a' : null)); // SLOW? never answers
+  const l = new Link();
+  l.openTransport({ kind: 'wifi', readable: dev.port.readable!, writable: dev.port.writable!, close: () => {} });
+  assert.deepEqual([l.kind, l.port, l.opens], ['wifi', null, 1], 'a transport is a connection of its own kind');
+  assert.equal(await l.q('A?'), 'a');
+  check(2);
+
+  await l.close();
+}
+
+// --- a reply still arriving does not time out; a silent one times out on time -----------------------
+{
+  let out!: ReadableStreamDefaultController<Uint8Array>;
+  const trickle = async (bytes: Uint8Array, piece: number, gap: number) => {
+    for (let i = 0; i < bytes.length; i += piece) { await sleep(gap); out.enqueue(bytes.slice(i, i + piece)); }
+  };
+  const block = enc.encode('#3200' + 'x'.repeat(200) + '\n');
+  const l = new Link();
+  l.openTransport({
+    kind: 'ble',
+    readable: new ReadableStream({ start(c) { out = c; } }),
+    writable: new WritableStream({
+      write(b) {
+        const cmd = new TextDecoder().decode(b).trim();
+        if (cmd === 'BIG?') void trickle(block, 20, 40);
+        if (cmd === '*IDN?') out.enqueue(enc.encode(IDN + '\n')); // the resync after NONE? is quick
+      },
+    }),
+    close: () => {},
+  });
+  const t0 = performance.now();
+  const [big] = await l.run(['BIG?'], 100); // 11 pieces 40 ms apart: ~440 ms, over 4× the timeout
+  assert.ok(performance.now() - t0 > 300 && big.bin?.length === 200, 'a reply that keeps arriving completes');
+  const t1 = performance.now();
+  await assert.rejects(l.tx((run) => run(['NONE?'], 100)), /timeout/);
+  const waited = performance.now() - t1;
+  assert.ok(waited > 90 && waited < 400, `a silent reply times out on time (${Math.round(waited)} ms incl. resync)`);
+  check(2);
+  l.onClose = null;
+  await l.close();
+}
+
 // --- Bode sweep: whole records from a fresh acquisition, slow records waited for, generator stop ---
 // The generator plays 0.1 % above the request; CH2 = CH1 at −6 dB, −45°. Each CH1 WAV:PRE? is a newer
 // record (the firmware's repeated PRE?), CH2's reads the same one. `nanAt`: the first two PRE? after that
-// frequency set answer NAN; `stuckAt`: all of them; `outOffAt`: that OUTP? query reads 0; `amp`: volts
+// frequency set answer NAN; `stuckAt`: all of them; `outOffAt`: that OUTP? query reads 0, `muteAt`: never answers; `pairMissAt`: that CH2 read is of the next record; `amp`: volts
 // peak per channel; `saved`: the V/div CHAN1:SCAL? reports before the sweep.
 function fakeBode() {
-  const st = { mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, outQ: 0, freqSets: 0, star: [] as string[] };
+  const st = { mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, poin: 0, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, muteAt: 0, outQ: 0, ch2Seq: 0, pairMissAt: 0, freqSets: 0, star: [] as string[] };
   const xinc = () => (20 * st.tb) / 65536;
   const cfg: Record<string, string> = {
     '*IDN?': 'OpenOSC,DS1052,T,0.21.14', '*OPC?': '1', 'SYST:ERR?': '0,"No error"', 'TIM:SCAL?': '0.001', 'TIM:OFFS?': '0',
@@ -111,13 +155,15 @@ function fakeBode() {
   };
   const data = () => {
     const f = st.freq * 1.001, ch = st.src, yinc = st.vd[ch - 1] / 25, amp = st.amp[ch - 1], ph = ch === 1 ? 0 : -Math.PI / 4;
-    const b = Uint8Array.from({ length: 65536 }, (_, i) => Math.max(0, Math.min(255, 128 + Math.round((amp * Math.cos(2 * Math.PI * f * i * xinc() + ph)) / yinc))));
-    return Uint8Array.from([...enc.encode('#565536'), ...b, 10]);
+    const stride = st.poin && 65536 > st.poin ? Math.ceil(65536 / st.poin) : 1; // WAV:POIN n: every stride-th sample (STR)
+    const b = Uint8Array.from({ length: Math.ceil(65536 / stride) }, (_, k) => Math.max(0, Math.min(255, 128 + Math.round((amp * Math.cos(2 * Math.PI * f * k * stride * xinc() + ph)) / yinc))));
+    const len = String(b.length);
+    return Uint8Array.from([...enc.encode(`#${len.length}${len}`), ...b, 10]);
   };
   const setting: Record<string, (arg: string) => void> = {
     'SOUR:FREQ': (a) => { st.freq = +a; if (++st.freqSets === st.nanAt) st.nan = 2; },
     'TIM:SCAL': (a) => (st.tb = +a), 'CHAN1:SCAL': (a) => (st.vd[0] = +a), 'CHAN2:SCAL': (a) => (st.vd[1] = +a),
-    'WAV:SOUR': (a) => (st.src = +a.slice(4)), 'WAV:STAR': (a) => st.star.push(a),
+    'WAV:SOUR': (a) => (st.src = +a.slice(4)), 'WAV:STAR': (a) => st.star.push(a), 'WAV:POIN': (a) => (st.poin = +a),
   };
   const pre = () => {
     if (st.freqSets === st.stuckAt || st.nan-- > 0) return 'NAN';
@@ -126,14 +172,14 @@ function fakeBode() {
   };
   const wave: Record<string, () => Answer> = {
     'CHAN1:SCAL?': () => st.saved, 'TRIG:MODE?': () => st.mode, 'WAV:PRE?': pre,
-    'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, ask), 'ACQ:SETT?': () => grouped(ACQ_SETT_FIELDS.slice(st.shortSett ? 1 : 0), ask), 'WAV:SEQ?': () => String(st.seq), 'WAV:DATA?': data, 'OUTP?': () => (++st.outQ === st.outOffAt ? '0' : '1'),
+    'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, ask), 'ACQ:SETT?': () => grouped(ACQ_SETT_FIELDS.slice(st.shortSett ? 1 : 0), ask), 'WAV:SEQ?': () => String(st.seq + (st.src === 2 && ++st.ch2Seq === st.pairMissAt ? 1 : 0)), 'WAV:DATA?': data, 'OUTP?': () => (++st.outQ === st.outOffAt ? '0' : st.outQ === st.muteAt ? null : '1'),
   };
   const ask = (q: string) => (q === 'CHAN1:SCAL?' ? st.saved : q === 'TRIG:MODE?' ? st.mode : cfg[q]);
   const dev = tableDevice(setting, wave, cfg);
   return { dev, st };
 }
 const near = (got: number, want: number, tol: number, what: string) => assert.ok(Math.abs(got - want) <= tol, `${what}: got ${got}, want ${want} ± ${tol}`);
-async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 15, fw = '0.21.14') {
+async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 15, fw = '0.21.14', kind: 'usb' | 'wifi' = 'usb') {
   const { dev, st } = fakeBode();
   setup(st);
   useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, model: 'ZT703S', profile: 'DS1052', error: null });
@@ -142,10 +188,20 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   const ats: (number | null)[] = []; // every frequency the view was told is being measured
   const unsub = useDev.subscribe((s, prev) => void (s.bode.at !== prev.bode.at && ats.push(s.bode.at)));
   await link.open(dev.port);
+  link.kind = kind;
   await bodeSweep();
   await link.close();
   unsub();
   return { sent: dev.written, st, ats, points: useDev.getState().bode.points, error: useDev.getState().error };
+}
+// Over Wi-Fi / Bluetooth a point reads 2048 evenly spaced samples a channel, and still fits the same tone.
+{
+  const r = await runBode(() => {}, 15, '0.21.14', 'wifi');
+  assert.equal(r.points.length, 3, `Wi-Fi points: ${JSON.stringify(r.points)} ${r.error}`);
+  for (const p of r.points) { near(p.db, -6.02, 0.1, 'Wi-Fi Bode gain'); near(p.ph, -45, 0.5, 'Wi-Fi Bode phase'); }
+  const reads = r.sent.flatMap((c, i) => (c === 'WAV:DATA?' ? [r.sent.slice(0, i).findLast((x) => /^WAV:POIN \d/.test(x))] : []));
+  assert.ok(reads.length >= 6 && reads.every((x) => x === 'WAV:POIN 2048'), `every Wi-Fi Bode read is 2048 samples: ${[...new Set(reads)]}`);
+  check(4);
 }
 {
   const r = await runBode((st) => (st.nanAt = 2)); // the 2nd point's first two PRE? answer NAN
@@ -253,10 +309,9 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.equal(again.points.length, 3, `a stop does not carry into the next sweep: ${again.points.length} points`);
   check(9);
 }
-{
-  // The link drops while a point settles (10 Hz: 0.5 s with no link call) and a device is back before it
-  // ends: the lease goes with the connection, so the reconnect's loop may start, and the old sweep sends
-  // the new session nothing (no point, no restore).
+// The link drops while a point settles (10 Hz: 0.5 s with no link call). The lease goes with the connection;
+// `back` decides what the panel's reconnect brings: the same meter, another one, or nothing.
+async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   const old = fakeBode();
   useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.14' }, model: 'ZT703S', profile: 'DS1052', error: null });
   useDev.getState().patch('bode', { start: 10, stop: 100, ppd: 2 });
@@ -268,14 +323,53 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   useDev.setState({ link: 'reconnecting' });
   const released = useDev.getState().lease;
   await link.close();
-  const back = fakeBode();
-  await link.open(back.dev.port);
+  if (stop) bodeStop();
+  const next = fakeBode();
+  if (back === 'none') useDev.setState({ link: 'disconnected' });
+  else {
+    await link.open(next.dev.port);
+    useDev.setState({ link: 'connected', idn: { model: 'DS1052', serial: back === 'same' ? 'T' : 'U', fw: '0.21.14' } });
+  }
+  const t0 = performance.now();
   await sweep;
-  assert.equal(released, null, 'losing the link releases the Bode lease');
-  assert.deepEqual(back.dev.written, [], 'the old sweep sends the new session nothing');
-  assert.equal(useDev.getState().bode.running, false, 'and ends');
+  const r = { released, sent: next.dev.written, ms: performance.now() - t0, points: useDev.getState().bode.points, error: useDev.getState().error, running: useDev.getState().bode.running, lease: useDev.getState().lease };
   await link.close();
   useDev.setState({ link: 'disconnected', lease: null });
+  return r;
+}
+{
+  // The same meter back: the sweep takes the new connection, sends its setup again, measures every point and
+  // puts the meter back there (the generator off again).
+  const r = await dropMidSweep('same');
+  assert.equal(r.released, null, 'losing the link releases the Bode lease');
+  assert.ok(r.sent.includes('OUTP ON') && r.sent.indexOf('OUTP ON') < r.sent.indexOf('WAV:DATA?'), 'the setup again before the first read');
+  assert.equal(r.points.length, 3, `every point after the drop: ${r.points.length}, ${r.error}`);
+  const lastRead = r.sent.lastIndexOf('WAV:DATA?'), genBack = r.sent.findLastIndex((c) => /^OUTP (ON|OFF)$/.test(c));
+  assert.ok(r.sent.lastIndexOf('ACQ:MDEP 262144') > lastRead && genBack > lastRead, `restored on the new connection: ${r.sent.slice(-30).join(' ')}`);
+  assert.deepEqual([r.error, r.running, r.lease], [null, false, null], 'no toast, ended, lease released');
+  // Stop during the drop: no more points, but the meter is still put back once it is reconnected.
+  const s = await dropMidSweep('same', true);
+  assert.ok(!s.sent.includes('WAV:DATA?') && s.sent.includes('ACQ:MDEP 262144'), `stopped while dropped: restored, nothing measured: ${s.sent.join(' ')}`);
+  // Another meter, or none: the old sweep sends nothing and ends without waiting out the reconnect.
+  for (const back of ['other', 'none'] as const) {
+    const o = await dropMidSweep(back);
+    assert.deepEqual([o.sent, o.running], [[], false], `${back}: nothing sent to the next session, ended`);
+    assert.ok(o.ms < 1000, `${back}: ends at once (${Math.round(o.ms)} ms)`);
+  }
+  check(10);
+}
+// CH2 read from another record than CH1: the pair is read again, the point not skipped.
+{
+  const r = await runBode((st) => (st.pairMissAt = 2));
+  assert.deepEqual([r.points.length, r.error], [3, null], `a mismatched pair read again: ${r.points.length} points, ${r.error}`);
+  check();
+}
+// A lost reply (one OUTP? never answered): the point is measured again, the sweep goes on, no toast.
+{
+  const r = await runBode((st) => (st.muteAt = 2));
+  assert.equal(r.points.length, 3, `points after a lost reply: ${r.points.length}, ${r.error}`);
+  assert.equal(r.error, null, 'a lost reply is no toast');
+  assert.ok(r.st.outQ >= 4, `the point was checked again: ${r.st.outQ} OUTP?`);
   check(3);
 }
 {
@@ -289,11 +383,35 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   check(3);
 }
 
+// --- board probe: SOUR:VOLT? and SYST:ERR? must agree. A ZT703S answers NAN, -241; a ZT706S a number, 0. ---
+{
+  // `stale`: one reply left over from the module's previous client lands in front of the probe's.
+  const probe = async (volt: string, err: string, stale: boolean) => {
+    let left = stale;
+    const dev = fakePort((c) => {
+      if (c === '*IDN?') return 'OpenOSC,DS1052,TEST0001,0.22.20';
+      if (c === '*CLS' && left) { left = false; return '0'; }
+      return c === 'SOUR:VOLT?' ? volt : c === 'SYST:ERR?' ? err : c.includes('?') ? '0' : null;
+    });
+    fakeSerial(dev.port);
+    useDev.setState({ link: 'disconnected', mode: 'gen', model: 'ZT703S', error: null });
+    await connect();
+    const model = useDev.getState().model;
+    await disconnect();
+    return model;
+  };
+  assert.equal(await probe('NAN', '-241,"Hardware missing"', false), 'ZT703S', 'ZT703S');
+  assert.equal(await probe('3e+0', '0,"No error"', false), 'ZT706S', 'ZT706S');
+  assert.equal(await probe('NAN', '-241,"Hardware missing"', true), 'ZT703S', 'a ZT703S behind a leftover reply stays a ZT703S');
+  assert.equal(await probe('3e+0', '0,"No error"', true), 'ZT706S', 'a ZT706S behind a leftover reply is still found');
+  check(4);
+}
+
 // --- firmware below FW.min or unreadable: nothing after identification until the user answers -----
 {
   const ID_BATCH = ['*IDN?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?'];
   const meter = (fw: string) => {
-    const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null));
+    const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
     (dev.port as unknown as { getInfo: () => SerialPortInfo }).getInfo = () => ({ usbVendorId: 0x0483, usbProductId: 0x572a });
     Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => [dev.port], requestPort: async () => dev.port } });
     return dev;
@@ -403,7 +521,7 @@ const CONNECT_0_21_19 = [
 {
   // profile: the instrument *IDN? names; serial/fw: what the new port reports.
   const device = (profile: 'DS1052' | 'XDM1041', serial = 'TEST0001', fw = '0.21.19') =>
-    fakePort((c) => (c === '*IDN?' ? `OpenOSC,${profile},${serial},${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null));
+    fakePort((c) => (c === '*IDN?' ? `OpenOSC,${profile},${serial},${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
   const links: string[] = [];
   useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   const waitFor = async (f: () => boolean, what: string, ms = 3000) => {
@@ -482,7 +600,7 @@ const CONNECT_0_21_19 = [
     let ports: SerialPort[] = [];
     const meterDev = fakePort((c) => {
       if (c === 'SYST:MODE SCOPe') setTimeout(() => { meterDev.drop(); setTimeout(() => ports.push(scope.port), 300); }, 100);
-      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
     });
     ports = fakeSerial(meterDev.port);
     useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
@@ -499,7 +617,7 @@ const CONNECT_0_21_19 = [
     const scope2 = device('DS1052');
     const meter2 = fakePort((c) => {
       if (c === 'SYST:MODE SCOPe') setTimeout(() => { meter2.drop(); setTimeout(() => ports.push(scope2.port), 300); }, 100);
-      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
     });
     ports = fakeSerial(meter2.port);
     useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
@@ -521,7 +639,7 @@ const CONNECT_0_21_19 = [
     let gone = false, back = false;
     const meter3 = fakePort((c) => {
       if (c === 'SYST:MODE SCOPe') gone = true, setTimeout(() => { meter3.drop(); setTimeout(() => { back = true; }, 300); }, 100);
-      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
     });
     let cur = meter3.port;
     const same = {
@@ -574,7 +692,7 @@ const CONNECT_0_21_19 = [
     const slow = fakePort((c) => {
       if (c === '*IDN?') return 'OpenOSC,XDM1041,TEST0001,0.21.19';
       if (c.startsWith('MMEM:CAT? ')) return { after: 200, reply: pages[c.slice(10)] };
-      return c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+      return c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
     });
     fakeSerial(slow.port);
     useDev.setState({ link: 'disconnected', mode: 'dmm', error: null });
@@ -625,7 +743,7 @@ const CONNECT_0_21_19 = [
 // identify, board probe, Remote state and the generator read; no loop runs there), and 0.22.15 the same: no
 // SYST:PAR? at connect
 for (const fw of ['0.21.19', '0.22.15']) {
-  const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null));
+  const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
   fakeSerial(dev.port);
   useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: null, error: null });
   await connect();

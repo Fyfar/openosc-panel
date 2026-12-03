@@ -1,7 +1,7 @@
 # OpenOSC Panel
 
 **Your ZOYI ZT703S on OpenOSC firmware, driven from the browser.** Oscilloscope, signal
-generator, Bode plotter and multimeter on a big screen, over one USB cable. No drivers, no
+generator, Bode plotter and multimeter on a big screen, over USB or Wi-Fi. No drivers, no
 install, no backend. Your data never leaves your machine.
 
 [![Build](https://img.shields.io/github/actions/workflow/status/Fyfar/openosc-panel/ci.yml?branch=main&label=build)](https://github.com/Fyfar/openosc-panel/actions/workflows/ci.yml)
@@ -21,8 +21,8 @@ install, no backend. Your data never leaves your machine.
 
 ## How to run it
 
-Use **Chrome, Edge, Opera or Firefox 151+** on a desktop. Plug the device in over USB, then
-pick one:
+**Over USB** use **Chrome, Edge, Opera or Firefox 151+** on a desktop (not Safari). Plug the
+device in, then pick one:
 
 1. **Open the [live app](https://fyfar.github.io/openosc-panel/).** Nothing to install. Optional:
    install it from the address bar and it gets its own window and icon, works offline, and
@@ -34,6 +34,19 @@ pick one:
    version.
 
 Then click **Connect device** and choose the meter's serial port.
+
+**Over Wi-Fi** any browser works, Safari and every browser on iPhone and iPad included. You need
+the ZT703S / ZT706S Wireless Module with **Wi-Fi SCPI** on (*Settings → Wireless Module*). Pick
+**Wi-Fi** in the panel and it opens the panel your module serves,
+[`http://openosc.local/panel/`](http://openosc.local/panel/), which connects over Wi-Fi. One
+wireless client at a time; USB takes priority.
+
+**Bluetooth** doesn't work yet: it waits on a fix in the Wireless Module firmware.
+
+> [!NOTE]
+> Wireless is slower and less precise than USB because of the protocol's limits. Expect roughly
+> 70% of USB's speed, sometimes less, and coarser scope traces, FFT and Bode points. USB still
+> gives the full speed and accuracy the hardware has.
 
 ## Features
 
@@ -122,7 +135,9 @@ Then click **Connect device** and choose the meter's serial port.
   itself. Older firmware still works, with measurements computed in the browser.
 - On the device: USB on in *Settings → Files & USB*, and performance profile 200/100 (faster
   profiles switch USB off).
-- **Chrome, Edge, Opera or Firefox 151+ on desktop.** Safari and iOS have no Web Serial.
+- **USB:** Chrome, Edge, Opera or Firefox 151+ on desktop. Safari and iOS have no Web Serial.
+- **Wi-Fi:** the Wireless Module and **OpenOSC 0.22.19 or newer** on both the meter and the
+  module. Any browser, phones and tablets included.
 
 > [!CAUTION]
 > **The USB port is not isolated.** Probe ground is tied to your computer's ground. Never

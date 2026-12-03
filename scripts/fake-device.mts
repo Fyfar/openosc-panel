@@ -17,6 +17,7 @@ export function fakePort(answer: (cmd: string) => Answer) {
   let busy = Promise.resolve();
   let pending = '', answered = -1;
   const written: string[] = [];
+  const writes: string[][] = []; // the lines of each write: one batch, up to IN_FLIGHT ahead
   const seen = { ahead: 0 };
   const emit = (b: Uint8Array) => { try { out.enqueue(b); } catch { /* port closed */ } };
   const port = {
@@ -24,6 +25,7 @@ export function fakePort(answer: (cmd: string) => Answer) {
     writable: new WritableStream<Uint8Array>({
       write(chunk) {
         pending += dec.decode(chunk);
+        writes.push(pending.split('\n').slice(0, -1));
         for (let i = pending.indexOf('\n'); i >= 0; i = pending.indexOf('\n')) {
           const cmd = pending.slice(0, i), at = written.length;
           pending = pending.slice(i + 1);
@@ -46,7 +48,7 @@ export function fakePort(answer: (cmd: string) => Answer) {
     getInfo: () => ({ usbVendorId: 0x0483, usbProductId: 0x572a }), // OpenOSC's, so io's `matches` takes it
   };
   // drop: the cable is pulled (the reader errors, as Web Serial's does).
-  return { port: port as unknown as SerialPort, written, seen, drop: () => out.error(new Error('device lost')) };
+  return { port: port as unknown as SerialPort, written, writes, seen, drop: () => out.error(new Error('device lost')) };
 }
 
 // navigator.serial over ports the check can change: a re-enumeration drops the old port (`drop()`)
@@ -145,10 +147,12 @@ export const recValues = () => Array.from({ length: dmmRec.length }, (_, i) => d
 export const lastValue = () => dmmRec.v(dmmRec.length - 1);
 
 // A fake from three tables: set-commands change state, `wave` queries are computed, `cfg` are fixed.
+// A `wave` answer of null is a reply that never comes (a lost one); an unknown query answers NAN.
 export function tableDevice(setting: Record<string, (arg: string) => void>, wave: Record<string, () => Answer>, cfg: Record<string, string>) {
   return fakePort((c) => {
     const [cmd, arg] = c.split(' ');
     setting[cmd]?.(arg);
-    return wave[c]?.() ?? cfg[c] ?? (c.includes('?') ? 'NAN' : null);
+    if (c in wave) return wave[c]();
+    return cfg[c] ?? (c.includes('?') ? 'NAN' : null);
   });
 }
