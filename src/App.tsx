@@ -259,7 +259,9 @@ function ConnectScreen() {
   const link = useDev((s) => s.link);
   const [place] = useState(io.here); // fixed for the page's life
   const links = io.linksAt(place);
-  const [kind, setKind] = useState<LinkKind | undefined>(links[0]);
+  const choices = io.choicesAt(place);
+  const [kind, setKind] = useState<LinkKind | undefined>(choices[0]);
+  const away = kind === 'wifi' && !links.includes('wifi'); // Wi-Fi only from the module's page
   const Icon = kind && LINK_ICON[kind];
   return (
     <div className="flex min-h-dvh items-center justify-center p-4">
@@ -271,18 +273,18 @@ function ConnectScreen() {
         <div className="rounded-lg border border-border bg-panel p-5">
           <h1 className="text-xl font-semibold">Connect your ZT703S or ZT706S</h1>
           <p className="mt-1 text-sm text-muted">Multimeter, oscilloscope, generator and Bode analysis in the browser. No drivers.</p>
-          {links.length > 1 && kind && (
+          {choices.length > 1 && kind && (
             <Seg
               className="mt-4"
               value={kind}
               onChange={setKind}
-              options={links.map((k) => {
+              options={choices.map((k) => {
                 const I = LINK_ICON[k];
                 return { id: k, label: <span className="flex items-center gap-1.5"><I size={13} /> {LINK_LABEL[k]}</span>, disabled: link === 'connecting' };
               })}
             />
           )}
-          {kind && <Checklist kind={kind} />}
+          {kind && <Checklist kind={kind} away={away} />}
           {kind === 'usb' && (
             <div className="mt-4 flex gap-3 rounded-md border border-amber/40 bg-amber/10 p-3 text-sm text-amber">
               <ShieldAlert size={18} className="shrink-0" />
@@ -290,27 +292,29 @@ function ConnectScreen() {
             </div>
           )}
           {kind && Icon && (
-            <Btn tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => void io.connect(kind)} disabled={link === 'connecting'}>
-              {link === 'connecting' ? <><Loader2 size={15} className="animate-spin" /> Connecting…</> : <><Icon size={15} /> Connect over {LINK_LABEL[kind]}</>}
+            <Btn tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => (away ? location.assign(MODULE_PANEL) : void io.connect(kind))} disabled={link === 'connecting'}>
+              {link === 'connecting' ? <><Loader2 size={15} className="animate-spin" /> Connecting…</>
+                : <><Icon size={15} /> {away ? 'Open the Wi-Fi panel' : `Connect over ${LINK_LABEL[kind]}`}</>}
             </Btn>
           )}
           {!links.length && (
-            <p className="mt-4 text-sm text-danger">
-              This browser has neither Web Serial nor Web Bluetooth. Use Chrome or Edge for USB and Bluetooth, or Wi-Fi from the panel your Wireless Module serves.
+            <p className="mt-4 text-xs text-muted">
+              This browser has neither Web Serial nor Web Bluetooth: use Chrome, Edge or Opera on a desktop for USB and Bluetooth.
             </p>
           )}
-          <OtherLinks place={place} links={links} />
+          {io.onModule(place) && <SecureLinks />}
         </div>
       </div>
     </div>
   );
 }
 
-function Checklist({ kind }: { kind: LinkKind }) {
+function Checklist({ kind, away }: { kind: LinkKind; away: boolean }) {
   const items = kind === 'usb'
     ? [<>USB enabled: <span className="text-muted">Settings → Files &amp; USB</span></>, <>Performance profile 200/100 (USB is off in faster profiles)</>]
     : kind === 'wifi'
-      ? [<>Wireless Module with <b>Wi-Fi SCPI</b> on: <span className="text-muted">Settings → Wireless Module</span></>, <>One wireless client at a time; USB takes priority</>]
+      ? [<>Wireless Module with <b>Wi-Fi SCPI</b> on: <span className="text-muted">Settings → Wireless Module</span></>, <>One wireless client at a time; USB takes priority</>,
+        ...(away ? [<>This opens the panel your Wireless Module serves: <span className="text-muted">{MODULE_PANEL}</span></>] : [])]
       : [<>Wireless Module with <b>Bluetooth LE</b> on: <span className="text-muted">Settings → Wireless Module</span></>, <>Pair with the PIN the meter shows</>];
   return (
     <ul className="mt-4 space-y-2 text-sm">
@@ -321,21 +325,13 @@ function Checklist({ kind }: { kind: LinkKind }) {
   );
 }
 
-// Where the links this page can't use work (browsers decide: transports.ts linksAt).
-function OtherLinks({ place, links }: { place: io.Place; links: LinkKind[] }) {
+// On the module's page: where USB and Bluetooth work (browsers decide: transports.ts linksAt).
+function SecureLinks() {
   const a = 'text-accent underline';
-  if (io.onModule(place)) {
-    return (
-      <p className="mt-4 text-xs text-muted">
-        USB and Bluetooth need a secure page: <a className={a} href="/panel/download" download>download this panel</a> or
-        use the <a className={a} href={PAGES_PANEL}>latest one on GitHub Pages</a>. <a className={a} href="/">Wireless Module settings</a>
-      </p>
-    );
-  }
-  if (links.includes('wifi')) return null;
   return (
     <p className="mt-4 text-xs text-muted">
-      Wi-Fi: open the panel your Wireless Module serves, <a className={a} href={MODULE_PANEL}>{MODULE_PANEL}</a> (Wi-Fi SCPI on).
+      USB and Bluetooth need a secure page: <a className={a} href="/panel/download" download>download this panel</a> or
+      use the <a className={a} href={PAGES_PANEL}>latest one on GitHub Pages</a>. <a className={a} href="/">Wireless Module settings</a>
     </p>
   );
 }

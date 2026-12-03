@@ -20,7 +20,7 @@ export { discardSaved, restoreSaved } from './saved';
 export { exportScopeCsv, resetMeasStats, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
 export { bodeStop, bodeSweep } from './bode';
 export { downloadFile, FOLDERS, listFolder, type DeviceFile, type Folder } from './files';
-export { here, linksAt, onModule, type Place } from '../transports';
+export { choicesAt, here, linksAt, onModule } from '../transports';
 
 // ---------------------------------------------------------------- sync: store edits → SCPI
 const timers: Partial<Record<Key, ReturnType<typeof setTimeout>>> = {};

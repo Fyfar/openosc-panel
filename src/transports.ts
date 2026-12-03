@@ -33,6 +33,12 @@ export function linksAt(p: Place): LinkKind[] {
   return links;
 }
 
+// The connect card's choices: Wi-Fi on any other page opens the module's own (top-level http navigation is allowed).
+export const choicesAt = (p: Place): LinkKind[] => {
+  const links = linksAt(p);
+  return links.includes('wifi') ? links : [...links, 'wifi'];
+};
+
 // The module serves the page and the socket on one host; `npm run dev` proxies /scpi to a module.
 export const wifiUrl = () => (DEV ? `ws://${location.host}/scpi` : `ws://${location.hostname}:5026/scpi`);
 

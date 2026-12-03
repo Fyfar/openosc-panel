@@ -2,7 +2,7 @@
 // and a fake GATT device. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { Link, sleep } from '../src/link.ts';
-import { blePipe, linksAt, type Place, wsPipe } from '../src/transports.ts';
+import { blePipe, choicesAt, linksAt, type Place, wsPipe } from '../src/transports.ts';
 import { link } from '../src/io/core.ts';
 import { connect, disconnect, setMode } from '../src/io/index.ts';
 import { useDev } from '../src/store.ts';
@@ -167,7 +167,11 @@ function fakeBle() {
   assert.deepEqual(at({ secure: true, serial: true }), ['usb'], 'downloaded file in Firefox');
   assert.deepEqual(at({ secure: true }), [], 'GitHub Pages in Safari');
   assert.deepEqual(at({ secure: true, http: true, dev: true, serial: true, bluetooth: true }), ['usb', 'ble', 'wifi'], 'npm run dev');
-  check(6);
+  const choices = (p: Partial<Place>) => choicesAt({ secure: false, http: false, dev: false, serial: false, bluetooth: false, ...p });
+  assert.deepEqual(choices({ secure: true, serial: true, bluetooth: true }), ['usb', 'ble', 'wifi'], 'GitHub Pages in Chrome: Wi-Fi opens the module page');
+  assert.deepEqual(choices({ secure: true }), ['wifi'], 'GitHub Pages in Safari: Wi-Fi only');
+  assert.deepEqual(choices({ http: true }), ['wifi'], 'the module page: Wi-Fi once');
+  check(9);
 }
 
 // --- a meter behind the module: profile switches keep the socket, a key-press switch is followed ---------
