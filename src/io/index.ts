@@ -107,10 +107,18 @@ function identity(idn: string) {
 }
 
 // *IDN? names only the emulated instrument. SOUR:VOLT (module amplitude) exists on the ZT706S
-// only; the ZT703S answers -241 "Hardware missing". Generator commands work in both profiles.
+// only: it answers a number and no error, the ZT703S NAN and -241 "Hardware missing". Generator commands
+// work in both profiles. Both replies must agree: one reply left over from the module's previous client
+// shifts them, and a NAN read as the error made a ZT703S a ZT706S (Bode offered 10 MHz). Otherwise
+// resync and ask again; never clear, the ZT703S, whose limits are the lower ones.
 async function probeBoard() {
-  const [, err] = await link.texts(['*CLS', 'SOUR:VOLT?', 'SYST:ERR?']).catch(() => ['', '-241']); // one reply per query
-  set({ model: err.startsWith('-241') ? 'ZT703S' : 'ZT706S' });
+  for (let i = 0; i < 3; i++) {
+    const [volt, err] = await link.texts(['*CLS', 'SOUR:VOLT?', 'SYST:ERR?']).catch(() => ['', '']);
+    const amplitude = Number.isFinite(parseFloat(volt));
+    if (amplitude ? err.startsWith('0,') : err.startsWith('-241')) return set({ model: amplitude ? 'ZT706S' : 'ZT703S' });
+    await link.identify(3).catch(() => null);
+  }
+  set({ model: 'ZT703S' });
 }
 
 // Below FW.min or an unreadable version: the user decides before anything polls the meter.

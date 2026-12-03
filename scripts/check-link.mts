@@ -383,11 +383,35 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   check(3);
 }
 
+// --- board probe: SOUR:VOLT? and SYST:ERR? must agree. A ZT703S answers NAN, -241; a ZT706S a number, 0. ---
+{
+  // `stale`: one reply left over from the module's previous client lands in front of the probe's.
+  const probe = async (volt: string, err: string, stale: boolean) => {
+    let left = stale;
+    const dev = fakePort((c) => {
+      if (c === '*IDN?') return 'OpenOSC,DS1052,TEST0001,0.22.20';
+      if (c === '*CLS' && left) { left = false; return '0'; }
+      return c === 'SOUR:VOLT?' ? volt : c === 'SYST:ERR?' ? err : c.includes('?') ? '0' : null;
+    });
+    fakeSerial(dev.port);
+    useDev.setState({ link: 'disconnected', mode: 'gen', model: 'ZT703S', error: null });
+    await connect();
+    const model = useDev.getState().model;
+    await disconnect();
+    return model;
+  };
+  assert.equal(await probe('NAN', '-241,"Hardware missing"', false), 'ZT703S', 'ZT703S');
+  assert.equal(await probe('3e+0', '0,"No error"', false), 'ZT706S', 'ZT706S');
+  assert.equal(await probe('NAN', '-241,"Hardware missing"', true), 'ZT703S', 'a ZT703S behind a leftover reply stays a ZT703S');
+  assert.equal(await probe('3e+0', '0,"No error"', true), 'ZT706S', 'a ZT706S behind a leftover reply is still found');
+  check(4);
+}
+
 // --- firmware below FW.min or unreadable: nothing after identification until the user answers -----
 {
   const ID_BATCH = ['*IDN?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?'];
   const meter = (fw: string) => {
-    const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null));
+    const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
     (dev.port as unknown as { getInfo: () => SerialPortInfo }).getInfo = () => ({ usbVendorId: 0x0483, usbProductId: 0x572a });
     Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => [dev.port], requestPort: async () => dev.port } });
     return dev;
@@ -497,7 +521,7 @@ const CONNECT_0_21_19 = [
 {
   // profile: the instrument *IDN? names; serial/fw: what the new port reports.
   const device = (profile: 'DS1052' | 'XDM1041', serial = 'TEST0001', fw = '0.21.19') =>
-    fakePort((c) => (c === '*IDN?' ? `OpenOSC,${profile},${serial},${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null));
+    fakePort((c) => (c === '*IDN?' ? `OpenOSC,${profile},${serial},${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
   const links: string[] = [];
   useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   const waitFor = async (f: () => boolean, what: string, ms = 3000) => {
@@ -576,7 +600,7 @@ const CONNECT_0_21_19 = [
     let ports: SerialPort[] = [];
     const meterDev = fakePort((c) => {
       if (c === 'SYST:MODE SCOPe') setTimeout(() => { meterDev.drop(); setTimeout(() => ports.push(scope.port), 300); }, 100);
-      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
     });
     ports = fakeSerial(meterDev.port);
     useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
@@ -593,7 +617,7 @@ const CONNECT_0_21_19 = [
     const scope2 = device('DS1052');
     const meter2 = fakePort((c) => {
       if (c === 'SYST:MODE SCOPe') setTimeout(() => { meter2.drop(); setTimeout(() => ports.push(scope2.port), 300); }, 100);
-      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
     });
     ports = fakeSerial(meter2.port);
     useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
@@ -615,7 +639,7 @@ const CONNECT_0_21_19 = [
     let gone = false, back = false;
     const meter3 = fakePort((c) => {
       if (c === 'SYST:MODE SCOPe') gone = true, setTimeout(() => { meter3.drop(); setTimeout(() => { back = true; }, 300); }, 100);
-      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
     });
     let cur = meter3.port;
     const same = {
@@ -668,7 +692,7 @@ const CONNECT_0_21_19 = [
     const slow = fakePort((c) => {
       if (c === '*IDN?') return 'OpenOSC,XDM1041,TEST0001,0.21.19';
       if (c.startsWith('MMEM:CAT? ')) return { after: 200, reply: pages[c.slice(10)] };
-      return c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null;
+      return c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
     });
     fakeSerial(slow.port);
     useDev.setState({ link: 'disconnected', mode: 'dmm', error: null });
@@ -719,7 +743,7 @@ const CONNECT_0_21_19 = [
 // identify, board probe, Remote state and the generator read; no loop runs there), and 0.22.15 the same: no
 // SYST:PAR? at connect
 for (const fw of ['0.21.19', '0.22.15']) {
-  const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c.includes('?') ? '0' : null));
+  const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
   fakeSerial(dev.port);
   useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: null, error: null });
   await connect();

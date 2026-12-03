@@ -188,7 +188,7 @@ FakeWS.meter = (cmd) => {
   if (!cmd.includes('?') || performance.now() < meter.busyUntil) return null;
   if (cmd === '*IDN?') return meterIdn();
   if (!EITHER.test(cmd) && (meter.profile === 'XDM1041') !== DMM_Q.test(cmd)) return 'NAN';
-  return cmd === 'SYST:ERR?' ? '-241,"Hardware missing"' : '0';
+  return cmd === 'SYST:ERR?' ? '-241,"Hardware missing"' : cmd === 'SOUR:VOLT?' ? 'NAN' : '0';
 };
 Object.assign(globalThis, { isSecureContext: false, location: { protocol: 'http:', hostname: 'openosc.local', host: 'openosc.local' } });
 Object.defineProperty(navigator, 'serial', { configurable: true, get() { throw new Error('Web Serial touched over Wi-Fi'); } });
