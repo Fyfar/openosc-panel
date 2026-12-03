@@ -100,7 +100,7 @@ class FakeChar extends EventTarget {
   value: DataView | null = null;
   writes: Uint8Array[] = [];
   async startNotifications() { return this as unknown as BluetoothRemoteGATTCharacteristic; }
-  async writeValueWithoutResponse(v: Uint8Array) { this.writes.push(v); }
+  async writeValueWithResponse(v: Uint8Array) { this.writes.push(v); }
   notify(bytes: Uint8Array) {
     this.value = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     this.dispatchEvent(new Event('characteristicvaluechanged'));

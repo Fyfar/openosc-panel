@@ -135,10 +135,10 @@ export async function blePipe(device: BluetoothDevice): Promise<Transport> {
     tx.addEventListener('characteristicvaluechanged', received);
     await tx.startNotifications();
     const writable = new WritableStream<Uint8Array>({
-      // ponytail: writes without response have no flow control; if the bench shows lost bytes (timeouts +
-      // resync on long batches), switch to writeValueWithResponse.
+      // The module's RX takes acknowledged writes only (no write-without-response property). The first one
+      // is refused for missing authentication, which is what makes the OS ask for the PIN.
       async write(chunk) {
-        for (let i = 0; i < chunk.length; i += piece) await rx.writeValueWithoutResponse(chunk.slice(i, i + piece));
+        for (let i = 0; i < chunk.length; i += piece) await rx.writeValueWithResponse(chunk.slice(i, i + piece));
       },
     });
     return { kind: 'ble', readable: box.readable, writable, close: () => { release(); gatt.disconnect(); } };

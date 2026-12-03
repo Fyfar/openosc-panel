@@ -2,7 +2,7 @@
 interface BluetoothRemoteGATTCharacteristic extends EventTarget {
   readonly value: DataView | null;
   startNotifications(): Promise<BluetoothRemoteGATTCharacteristic>;
-  writeValueWithoutResponse(value: BufferSource): Promise<void>;
+  writeValueWithResponse(value: BufferSource): Promise<void>;
 }
 
 interface BluetoothRemoteGATTService {
