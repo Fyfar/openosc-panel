@@ -322,6 +322,23 @@ await withScope({ fft: true, fw: '0.22.15' }, async (s) => {
   assert.equal(queued(s.dev.writes.slice(w)), 1, 'armed: one preview at a time');
   check(4);
 });
+// Wireless X-Y while records flow: 1024 samples a channel, three WAV:FRAM? queued and each drawn; stopped: 8192.
+await withScope({ fft: false, xy: true, fw: '0.22.15' }, async (s) => {
+  link.kind = 'wifi';
+  await sleep(300);
+  const v0 = scopeData.version, w0 = s.dev.writes.length;
+  await sleep(1500);
+  const writes = s.dev.writes.slice(w0), sent = writes.flat(), frams = sent.filter((c) => c === 'WAV:FRAM?').length;
+  const poin = s.dev.written.filter((c) => /^WAV:POIN \d/.test(c)); // a session variable: sent when it changes
+  assert.ok(poin.at(-1) === 'WAV:POIN 1024' && !sent.includes('WAV:POIN:MODE PEAK'), `running X-Y over Wi-Fi: 1024 samples (${poin.join()})`);
+  assert.equal(Math.max(0, ...writes.map((w) => w.filter((c) => c === 'WAV:FRAM?').length)), 3, 'three X-Y frames queued');
+  assert.ok(frams > 6 && scopeData.version - v0 >= frams - 3, `each queued X-Y frame drawn: ${scopeData.version - v0} for ${frams}`);
+  s.cfg['TRIG:STAT?'] = 'STOP';
+  const at = s.dev.written.length;
+  await until(() => s.dev.written.slice(at).includes('WAV:POIN 8192'), 'stopped X-Y: 8192 samples', 4000);
+  check(2);
+});
+useDev.setState({ xy: false });
 // Wireless: each held pass carries the readouts and the status, every 500 ms (USB: 300 / 500 ms timers apart).
 await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
   link.kind = 'wifi';

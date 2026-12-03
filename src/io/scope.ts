@@ -33,9 +33,13 @@ const MEAS_MS = 300;
 // - Readouts every 500 ms, and a status/settings read due before the next one rides on that held pass: each is a
 //   WAV:FRAM? (one frame) where a preview pass draws three, and drifting 300/500 ms timers made ~3 a second.
 // - FFT from the middle 8192 samples: 62 500 took ~1 s a spectrum and the trace fell to 1 fps. Coarser bins (fs / 8192).
-const WIRELESS_PTS = 320, WIRELESS_VIEWS = 3, WIRELESS_MEAS_MS = 500, WIRELESS_FFT_MAX = 8192;
+// - X-Y while running: 1024 samples a channel, WIRELESS_VIEWS WAV:FRAM? queued like the previews (2 ch: 8192 →
+//   3.2 fps, 2048 → 11.6, 1024 → 20.5 queued). A figure with many periods on screen gets visibly polygonal.
+const WIRELESS_PTS = 320, WIRELESS_VIEWS = 3, WIRELESS_MEAS_MS = 500, WIRELESS_FFT_MAX = 8192, WIRELESS_XY_PTS = 1024;
 const wireless = () => link.kind !== 'usb';
-const livePts = () => (wireless() && get().scopeStatus.stat !== 'STOP' ? WIRELESS_PTS : LIVE_PTS);
+const running = () => wireless() && get().scopeStatus.stat !== 'STOP';
+const livePts = () => (running() ? WIRELESS_PTS : LIVE_PTS);
+const xyPts = () => (running() ? WIRELESS_XY_PTS : XY_PTS);
 const queueViews = () => wireless() && /^(TD|AUTO)$/.test(get().scopeStatus.stat);
 const measMs = () => (wireless() ? WIRELESS_MEAS_MS : MEAS_MS);
 const DEC_MS = 500, DEC_DATA_MS = 5000; // a long capture's CSV is hundreds of KB
@@ -427,7 +431,7 @@ export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = fals
     const rec = parsePre(pre.text ?? '');
     lastRecord = { samples: rec.points, interval: rec.xinc, origin0: rec.xorig };
     const w = full ? { first: 0, end: rec.points, start: 0, len: rec.points } : screenWindow(rec.points, rec.xinc, rec.xorig, get().scope);
-    const n = full ? 0 : pts, stride = strideOf(w.end - w.first, n), pk = peak && desktop() && stride > 1;
+    const n = pts, stride = strideOf(w.end - w.first, n), pk = peak && desktop() && stride > 1;
     const [data, seq] = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${n}`, ...modeCmd(pk), 'WAV:DATA?', 'WAV:SEQ?'], timeout, run);
     if (!data.bin) throw new Error(`WAV:DATA? gave "${data.text}"`);
     const p = { ...rec, type: pk ? 1 : 0, xinc: rec.xinc * stride, xorig: rec.xorig + rec.xinc * w.first };
@@ -459,8 +463,8 @@ async function fetchFrame(geo: Geo, pts: number, peak: boolean, view = false, ea
   const w = screenWindow(geo.samples, geo.interval, geo.origin0, get().scope);
   const pk = peak && strideOf(w.end - w.first, pts) > 1;
   const timeout = 1500 + recordMs(geo); // a fresh record: the firmware waits 1 s + its duration
-  const n = view && early ? WIRELESS_VIEWS : 1;
-  const read = view ? Array<string>(n).fill(`WAV:VIEW? ${pts}`) : [`WAV:POIN ${pts}`, ...modeCmd(pk), 'WAV:FRAM?'];
+  const n = early ? WIRELESS_VIEWS : 1;
+  const read = view ? Array<string>(n).fill(`WAV:VIEW? ${pts}`) : [`WAV:POIN ${pts}`, ...modeCmd(pk), ...Array<string>(n).fill('WAV:FRAM?')];
   // The geometry is the record's, not the settings': a Single after a stopped record shown at another
   // timebase keeps the key but samples at another rate (bench 0.30.0: 620 → 40 ns). Read it again (livePass).
   const xinc = geo.interval * strideOf(w.end - w.first, pts);
@@ -633,13 +637,9 @@ async function readHeld(st: Live, got: Frame[], complete: boolean, readUnder: st
 // samples of both channels, so it asks for samples (STR): a bucket's CH1 and CH2 minima are different instants.
 // `keep`: this pass reads from the record afterwards (readsDue), so it never takes the preview (0.22 level).
 async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Frame[]> {
-  const xy = get().xy, pts = xy ? XY_PTS : livePts(), peak = !xy;
+  const xy = get().xy, pts = xy ? xyPts() : livePts(), peak = !xy;
   const key = geoKey(), g = frameGeo(st.geo, key); // the settings this pass reads under, before any edit lands mid-pass
-  if (g) {
-    if (!keep && !xy && fwHas(get().idn?.fw, 'v022')) return fetchPreview(st, g, chans, pts);
-    st.how = `FRAM ${pts} ${peak ? 'peak' : 'pts'}/ch`;
-    return fetchFrame(g, pts, peak);
-  }
+  if (g) return fetchAcquisition(st, g, chans, keep, pts);
   st.how = `${pts} ${desktop() && peak ? 'peak' : 'pts'}/ch`;
   const got: Frame[] = [];
   for (const i of chans) {
@@ -650,11 +650,22 @@ async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Fra
   return got;
 }
 
-// WAV:VIEW? releases the record; over wireless, while records flow, queued reads are drawn as they arrive.
+// Both channels of one acquisition: a preview (0.22: nothing is read after it) or a held WAV:FRAM?.
+function fetchAcquisition(st: Live, g: Geo, chans: (0 | 1)[], keep: boolean, pts: number) {
+  const xy = get().xy;
+  if (!keep && !xy && fwHas(get().idn?.fw, 'v022')) return fetchPreview(st, g, chans, pts);
+  st.how = `FRAM ${pts} ${xy ? 'pts' : 'peak'}/ch`;
+  return fetchFrame(g, pts, !xy, false, xy && !keep ? drawQueued(st, chans) : undefined); // X-Y queues like a preview
+}
+
+// WAV:VIEW? releases the record.
 function fetchPreview(st: Live, g: Geo, chans: (0 | 1)[], pts: number) {
   st.preview = true;
-  return fetchFrame(g, pts, true, true, queueViews() ? (f) => show(f, chans, st) : undefined);
+  return fetchFrame(g, pts, true, true, drawQueued(st, chans));
 }
+
+// Over wireless, while records flow, queued reads are drawn as they arrive.
+const drawQueued = (st: Live, chans: (0 | 1)[]) => (queueViews() ? (f: Frame[]) => show(f, chans, st) : undefined);
 
 // The geometry for a one-acquisition read, if it holds. A record short of the configured depth isn't this
 // plan's geometry: Roll right after a change grows from ~800 samples (measured 0.21.9), or it is a capture

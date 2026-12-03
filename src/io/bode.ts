@@ -124,6 +124,13 @@ async function seqAtLeast(until: number, min: number) {
   }
 }
 
+// Over Wi-Fi / Bluetooth (~50 kB/s) two whole 32 768-sample records take ~1.3 s, past freshPair's budget, and
+// points were skipped. 2048 evenly spaced samples still hold 200–500 a period (a record is 4–10 periods);
+// the fit averages 16× fewer samples, so noise moves a point ~4× more (simulated, 8-bit + noise: 3 div ±0.06 dB
+// ±0.4°, 1 div with 3 LSB noise ±0.6 dB ±3°; USB reads keep every sample).
+const WIRELESS_BODE_PTS = 2048;
+const bodePts = () => (link.kind === 'usb' ? 0 : WIRELESS_BODE_PTS);
+
 // A CH1/CH2 pair of whole records, both channels of one acquisition, from a record that started
 // after now: s0 + 1 can still hold the previous setting (1 of 10 on the bench), s0 + 2 can't. Each CH1
 // PRE? after the first waits for the next record, so s0 + 1 is passed without reading its data.
@@ -133,10 +140,10 @@ async function freshPair(recordMs: number) {
   if (s0 === null || (await seqAtLeast(until, s0 + 1)) === null) return null;
   let a: Frame | null = null;
   while (!a || a.seq < s0 + 2) {
-    a = await untilRecord(until, (t) => fetchChannel(0, 0, t, true));
+    a = await untilRecord(until, (t) => fetchChannel(0, bodePts(), t, true));
     if (!a) return null;
   }
-  const c = await fetchChannel(1, 0, Math.max(1500, until - performance.now()), true);
+  const c = await fetchChannel(1, bodePts(), Math.max(1500, until - performance.now()), true);
   return a.seq === c.seq ? [a, c] : null;
 }
 

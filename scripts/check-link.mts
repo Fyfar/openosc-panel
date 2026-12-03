@@ -144,7 +144,7 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 // frequency set answer NAN; `stuckAt`: all of them; `outOffAt`: that OUTP? query reads 0; `amp`: volts
 // peak per channel; `saved`: the V/div CHAN1:SCAL? reports before the sweep.
 function fakeBode() {
-  const st = { mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, outQ: 0, freqSets: 0, star: [] as string[] };
+  const st = { mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, poin: 0, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, outQ: 0, freqSets: 0, star: [] as string[] };
   const xinc = () => (20 * st.tb) / 65536;
   const cfg: Record<string, string> = {
     '*IDN?': 'OpenOSC,DS1052,T,0.21.14', '*OPC?': '1', 'SYST:ERR?': '0,"No error"', 'TIM:SCAL?': '0.001', 'TIM:OFFS?': '0',
@@ -155,13 +155,15 @@ function fakeBode() {
   };
   const data = () => {
     const f = st.freq * 1.001, ch = st.src, yinc = st.vd[ch - 1] / 25, amp = st.amp[ch - 1], ph = ch === 1 ? 0 : -Math.PI / 4;
-    const b = Uint8Array.from({ length: 65536 }, (_, i) => Math.max(0, Math.min(255, 128 + Math.round((amp * Math.cos(2 * Math.PI * f * i * xinc() + ph)) / yinc))));
-    return Uint8Array.from([...enc.encode('#565536'), ...b, 10]);
+    const stride = st.poin && 65536 > st.poin ? Math.ceil(65536 / st.poin) : 1; // WAV:POIN n: every stride-th sample (STR)
+    const b = Uint8Array.from({ length: Math.ceil(65536 / stride) }, (_, k) => Math.max(0, Math.min(255, 128 + Math.round((amp * Math.cos(2 * Math.PI * f * k * stride * xinc() + ph)) / yinc))));
+    const len = String(b.length);
+    return Uint8Array.from([...enc.encode(`#${len.length}${len}`), ...b, 10]);
   };
   const setting: Record<string, (arg: string) => void> = {
     'SOUR:FREQ': (a) => { st.freq = +a; if (++st.freqSets === st.nanAt) st.nan = 2; },
     'TIM:SCAL': (a) => (st.tb = +a), 'CHAN1:SCAL': (a) => (st.vd[0] = +a), 'CHAN2:SCAL': (a) => (st.vd[1] = +a),
-    'WAV:SOUR': (a) => (st.src = +a.slice(4)), 'WAV:STAR': (a) => st.star.push(a),
+    'WAV:SOUR': (a) => (st.src = +a.slice(4)), 'WAV:STAR': (a) => st.star.push(a), 'WAV:POIN': (a) => (st.poin = +a),
   };
   const pre = () => {
     if (st.freqSets === st.stuckAt || st.nan-- > 0) return 'NAN';
@@ -177,7 +179,7 @@ function fakeBode() {
   return { dev, st };
 }
 const near = (got: number, want: number, tol: number, what: string) => assert.ok(Math.abs(got - want) <= tol, `${what}: got ${got}, want ${want} ± ${tol}`);
-async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 15, fw = '0.21.14') {
+async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 15, fw = '0.21.14', kind: 'usb' | 'wifi' = 'usb') {
   const { dev, st } = fakeBode();
   setup(st);
   useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, model: 'ZT703S', profile: 'DS1052', error: null });
@@ -186,10 +188,20 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   const ats: (number | null)[] = []; // every frequency the view was told is being measured
   const unsub = useDev.subscribe((s, prev) => void (s.bode.at !== prev.bode.at && ats.push(s.bode.at)));
   await link.open(dev.port);
+  link.kind = kind;
   await bodeSweep();
   await link.close();
   unsub();
   return { sent: dev.written, st, ats, points: useDev.getState().bode.points, error: useDev.getState().error };
+}
+// Over Wi-Fi / Bluetooth a point reads 2048 evenly spaced samples a channel, and still fits the same tone.
+{
+  const r = await runBode(() => {}, 15, '0.21.14', 'wifi');
+  assert.equal(r.points.length, 3, `Wi-Fi points: ${JSON.stringify(r.points)} ${r.error}`);
+  for (const p of r.points) { near(p.db, -6.02, 0.1, 'Wi-Fi Bode gain'); near(p.ph, -45, 0.5, 'Wi-Fi Bode phase'); }
+  const reads = r.sent.flatMap((c, i) => (c === 'WAV:DATA?' ? [r.sent.slice(0, i).findLast((x) => /^WAV:POIN \d/.test(x))] : []));
+  assert.ok(reads.length >= 6 && reads.every((x) => x === 'WAV:POIN 2048'), `every Wi-Fi Bode read is 2048 samples: ${[...new Set(reads)]}`);
+  check(4);
 }
 {
   const r = await runBode((st) => (st.nanAt = 2)); // the 2nd point's first two PRE? answer NAN
