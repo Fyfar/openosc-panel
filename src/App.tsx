@@ -207,7 +207,7 @@ function StatusBar() {
       <span>{stats || 'CDC'}</span>
       <span className="flex items-center gap-3">
         <span className="max-sm:hidden">{idn ? `${model} ${idn.serial.slice(-8)}` : ''} · panel v{version.trim()}</span>
-        <a href="https://ko-fi.com/fyfar" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-fg">
+        <a href="https://github.com/Fyfar/openosc-panel#support" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-fg">
           <Heart size={11} /> Support
         </a>
       </span>
