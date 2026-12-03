@@ -184,10 +184,25 @@ Issues and pull requests are welcome, ZT706S reports most of all. Before sending
 ## Support
 
 OpenOSC Panel is free and will stay free. I build it in my spare time, on my own meter. If it
-saved you some time at the bench, or you just want to say thanks, you can buy me a coffee on
-Ko-fi. It's entirely optional and unlocks nothing; a bug report or a ZT706S test helps too.
+saved you some time at the bench, or you just want to say thanks, you can chip in. It's entirely
+optional and unlocks nothing.
 
-[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/fyfar)
+Ko-fi doesn't work in my country, so these are the options that do:
+
+| Method | How |
+|---|---|
+| PayPal | Send to `github@fyfar.uk` |
+| Card, Apple Pay, Google Pay | [Monobank jar](https://send.monobank.ua/jar/3AkjJ2Sdzm). Any Visa or Mastercard from any bank works. The jar is in Ukrainian hryvnia and your bank converts it: 200 UAH is about $5, 400 UAH about $10, 600 UAH about $15 |
+| USDT | `TJRxeLnhz9HVtbNYGnABvd7nodz2A7381f` on the TRON network (TRC-20 only; other networks will lose the funds) |
+
+If none of these work for you, that's fine. Money isn't the only way to help:
+
+- Tell me what broke. A bug report with your meter model and firmware version is worth more than a coffee.
+- Try it on a ZT706S or on firmware I haven't tested. My bench only has a ZT703S.
+- Tell other owners of these meters that it exists.
+- Send a small pull request: a typo, a doc fix, anything.
+
+Thanks for using it either way.
 
 ## License
 
