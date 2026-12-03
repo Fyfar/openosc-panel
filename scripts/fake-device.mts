@@ -147,10 +147,12 @@ export const recValues = () => Array.from({ length: dmmRec.length }, (_, i) => d
 export const lastValue = () => dmmRec.v(dmmRec.length - 1);
 
 // A fake from three tables: set-commands change state, `wave` queries are computed, `cfg` are fixed.
+// A `wave` answer of null is a reply that never comes (a lost one); an unknown query answers NAN.
 export function tableDevice(setting: Record<string, (arg: string) => void>, wave: Record<string, () => Answer>, cfg: Record<string, string>) {
   return fakePort((c) => {
     const [cmd, arg] = c.split(' ');
     setting[cmd]?.(arg);
-    return wave[c]?.() ?? cfg[c] ?? (c.includes('?') ? 'NAN' : null);
+    if (c in wave) return wave[c]();
+    return cfg[c] ?? (c.includes('?') ? 'NAN' : null);
   });
 }

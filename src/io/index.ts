@@ -59,7 +59,7 @@ async function flush<K extends Key>(k: K) {
 
 // Nothing reads the meter once the link leaves 'connected' (profile switch, disconnect, lost cable):
 // a log stops there and keeps its data. A lease belongs to its connection: left set, it would keep the
-// next session's loop from starting (startLoop); a Bode sweep then leaves the new session alone.
+// next session's loop from starting (startLoop). A Bode sweep takes it again once the same meter is back.
 useDev.subscribe((s, prev) => {
   if (s.lease === 'files' && s.link !== 'connected') set({ lease: null });
   if (prev.link === 'connected' && s.link !== 'connected') {
