@@ -15,6 +15,7 @@ export function Bode() {
   const b = useDev((s) => s.bode);
   const patch = useDev((s) => s.patch);
   const model = useDev((s) => s.model);
+  const via = useDev((s) => s.via);
   const amp = useDev((s) => s.gen.amp);
   const pts = useMemo(() => continuous(b.points), [b.points]);
   const fw = useDev((s) => s.idn?.fw);
@@ -80,7 +81,7 @@ export function Bode() {
                 ? <Row label="Points"><Select label="Points in the range" value={b.count} options={BODE_COUNTS.map((n) => ({ id: n, label: String(n) }))} onChange={(count) => set({ count })} /></Row>
                 : <Row label="Points / decade"><Select label="Points per decade" value={b.ppd} options={BODE_PPD.map((n) => ({ id: n, label: String(n) }))} onChange={(ppd) => set({ ppd })} /></Row>}
             </fieldset>
-            <Row label="Est. time"><span className="font-mono">~{etaText(bodeEta(plan, model))}</span></Row>
+            <Row label="Est. time"><span className="font-mono">~{etaText(bodeEta(plan, model, via))}</span></Row>
             <RunButton running={b.running} stopping={b.stopping} blocked={rangeError !== null} />
             <Btn className="w-full" disabled={!pts.length || b.running} onClick={() => exportCsv(pts)}><Download size={13} /> Export CSV</Btn>
           </div>
@@ -190,6 +191,7 @@ function ResponseChart({ pts, res, progress, slow }: { pts: Point[]; res: BodeRe
 // Keyed on the frequency, so each point counts from 0.
 function SlowPoint({ f }: { f: number }) {
   const model = useDev((s) => s.model);
+  const via = useDev((s) => s.via);
   const [t0] = useState(() => performance.now());
   const [, tick] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
@@ -199,7 +201,7 @@ function SlowPoint({ f }: { f: number }) {
   return (
     <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
       <Loader2 size={12} className="animate-spin" />
-      Measuring {fmtHz(f, true)} · slow signal: {Math.floor((performance.now() - t0) / 1000)} s of ~{etaText(bodeEta([f], model))}
+      Measuring {fmtHz(f, true)} · slow signal: {Math.floor((performance.now() - t0) / 1000)} s of ~{etaText(bodeEta([f], model, via))}
     </p>
   );
 }
