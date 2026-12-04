@@ -11,7 +11,7 @@ import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, REC_MAX, type Trace } from '../recording';
 import { useDev, type Cond, type SaveOff, type State } from '../store';
 import { colors } from '../theme';
-import { Btn, Panel, Seg, Stat, Toggle } from '../ui';
+import { Btn, Panel, Row, Seg, Stat, Toggle } from '../ui';
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
 // the mA jack). A pair is one button: clicking it again flips DC ⇄ AC.
@@ -616,7 +616,7 @@ function LogPanel({ sc }: { sc: Scale }) {
   return (
     <Panel title="Logging">
       <div className="space-y-2">
-        <Row2 label="Logged rows" value={logged.toLocaleString('en')} />
+        <Row label="Logged rows"><span className="font-mono">{logged.toLocaleString('en')}</span></Row>
         <SaveStatus />
         <TriggerRows sc={sc} />
         <StartButton blocked={blocked || null} />
@@ -686,7 +686,7 @@ const NOT_SAVED: Record<SaveOff, string> = { unavailable: 'storage unavailable',
 // Whether the recording would survive a reload.
 function SaveStatus() {
   const st = useDev((s) => s.saveState);
-  if (st.kind !== 'off') return <Row2 label="Saved" value={st.kind === 'saved' ? CLOCK(new Date(st.at)) : '—'} />;
+  if (st.kind !== 'off') return <Row label="Saved"><span className="font-mono">{st.kind === 'saved' ? CLOCK(new Date(st.at)) : '—'}</span></Row>;
   return <p className="text-[11px] text-amber">Not saved: {NOT_SAVED[st.why]}. A reload loses this recording.</p>;
 }
 
@@ -727,8 +727,4 @@ function Badge({ tone, pulse, children }: { tone: 'muted' | 'accent' | 'amber' |
 
 function Meta({ label, value }: { label: string; value: string }) {
   return <span><span className="text-muted">{label}: </span><span className="font-medium">{value}</span></span>;
-}
-
-function Row2({ label, value }: { label: string; value: string }) {
-  return <div className="flex justify-between text-xs"><span className="text-muted">{label}</span><span className="font-mono">{value}</span></div>;
 }
