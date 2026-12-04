@@ -171,17 +171,19 @@ export function bodeResults(pts: BodePt[]): BodeResults {
   return { centre: { f: pts[c].f, db: pts[c].db, notch }, ref, f1, f2, bw: f1 !== null && f2 !== null ? f2 - f1 : null, gm, pm, slope };
 }
 
-// The device's readout set (WAV:MEAS? order, SCPI_DESKTOP.md) plus rise time, which only the
-// browser computes. NaN = not measured. src: EDGE/SPEC/CNT/CNT? from the device, HOST when computed here.
+// The device's readout set (WAV:MEAS? order, SCPI_DESKTOP.md) plus rise time and pulse widths, which only
+// the browser computes. NaN = not measured. pt: the measured frame's time per point, what a width is
+// precise to (a PEAK column holding an edge reads 50 % wherever in it the edge is). src: EDGE/SPEC/CNT/CNT? from the device, HOST when computed here.
 export type Meas = {
   freq: number; period: number; vpp: number; amp: number; top: number; base: number; max: number; min: number;
-  mean: number; rms: number; acRms: number; duty: number; edges: number; rise: number; clipped: boolean; src: string;
+  mean: number; rms: number; acRms: number; duty: number; edges: number; rise: number; pwid: number; nwid: number;
+  pt: number; clipped: boolean; src: string;
 };
 
 // SPEC: estimated from the spectrum; CNT?: an approximate hardware count (0.22.0, upstream #171). CNT is exact.
 export const approxFreq = (src: string) => src === 'SPEC' || src === 'CNT?';
 
-export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise'] as const;
+export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise', 'pwid', 'nwid'] as const;
 export type MeasKey = (typeof MEAS_KEYS)[number];
 
 // Statistics per `${ch}:${key}`. `skipped`: readings left out, not measured (NaN) or read while the ADC
@@ -219,6 +221,42 @@ function riseSamples(v: Float32Array, a: number, lo: number, hi: number): number
   return at(i1 - 1, hi) - at(i0, lo);
 }
 
+// Where the trace crossed `mid` before sample i, interpolated: back to the last sample on the other side
+// (bounded by the sample that set the previous level).
+function crossing(v: Float32Array, i: number, mid: number, up: boolean): number {
+  let j = i;
+  while (up ? v[j - 1] > mid : v[j - 1] < mid) j--;
+  return j - 1 + (mid - v[j - 1]) / (v[j] - v[j - 1]);
+}
+
+// Mean +Width and −Width in samples between `mid` crossings, complete pulses only: a level counts once the
+// trace leaves the hysteresis band, so a pulse cut by the frame edge has no opening crossing. Index 1 = high
+// (last rise, +Width), 0 = low (last fall, −Width).
+function pulseWidths(v: Float32Array, mid: number, hyst: number) {
+  const since = [NaN, NaN], sum = [0, 0], count = [0, 0];
+  let level = -1; // not yet out of the band
+  for (let i = 0; i < v.length; i++) {
+    const now = v[i] > mid + hyst ? 1 : v[i] < mid - hyst ? 0 : level;
+    if (now === level) continue;
+    if (level >= 0) {
+      const x = crossing(v, i, mid, now === 1);
+      if (!Number.isNaN(since[level])) { sum[level] += x - since[level]; count[level]++; }
+      since[now] = x;
+    }
+    level = now;
+  }
+  return { pos: sum[1] / count[1], neg: sum[0] / count[0] }; // 0/0 = NaN: none complete
+}
+
+// Widths at 50 % of the real envelope: a PEAK column holding a pulse narrower than itself reads that 50 %,
+// so it never counts as high (the midpoints' own extent would make it the top). 12 ADC counts: a flat
+// line's noise (±3 counts) never makes pulses.
+function frameWidths(f: Frame, mn: number, mx: number) {
+  const lo = f.lo ? extent(f.lo).mn : mn, hi = f.hi ? extent(f.hi).mx : mx, span = hi - lo;
+  if (!(span > Math.max(1e-6, 12 * (f.scale?.yinc ?? 0)))) return { pos: NaN, neg: NaN };
+  return pulseWidths(f.volts, (lo + hi) / 2, span * 0.1);
+}
+
 export function measure(f: Frame): Meas {
   const v = f.volts, n = v.length, { mn, mx } = extent(v), span = mx - mn, mid = (mn + mx) / 2;
   let s = 0, s2 = 0;
@@ -234,10 +272,12 @@ export function measure(f: Frame): Meas {
     for (let i = a; i < b; i++) if (v[i] > mid) high++;
     duty = (100 * high) / (b - a);
   }
+  const widths = frameWidths(f, mn, mx);
   const mean = s / n, rms = Math.sqrt(s2 / n);
   return {
     freq, period: 1 / freq, vpp: span, amp: NaN, top: NaN, base: NaN, max: mx, min: mn, mean, rms,
-    acRms: Math.sqrt(Math.max(0, rms * rms - mean * mean)), duty, edges: rises.length, rise, clipped: false, src: 'HOST',
+    acRms: Math.sqrt(Math.max(0, rms * rms - mean * mean)), duty, edges: rises.length, rise,
+    pwid: widths.pos * f.xinc, nwid: widths.neg * f.xinc, pt: f.xinc, clipped: false, src: 'HOST',
   };
 }
 

@@ -371,6 +371,58 @@ checks += 5;
   near(measure(ramp).rise, 3.2, 0.25, 'rise time interpolated between samples');
 }
 
+// --- measure: pulse widths at 50 %, interpolated, complete pulses only, noise is not a pulse --------
+{
+  const at = (vals: number[], yinc?: number): Frame =>
+    ({ ch: 0, seq: 1, xinc: 1e-6, xorig: 0, volts: Float32Array.from(vals), ...(yinc ? { scale: { yinc, zero: 0, yref: 128 } } : {}) });
+  const clamp = (x: number) => Math.min(1, Math.max(0, x));
+  const len = (n: number, fn: (i: number) => number) => Array.from({ length: n }, (_, i) => fn(i));
+  // 4-sample ramps off the grid: 50 % at 50.3 and 120.7, so 70.4 samples high.
+  const pulse = len(200, (i) => clamp((i - 48.3) / 4) - clamp((i - 118.7) / 4));
+  let m = measure(at(pulse));
+  near(m.pwid / 1e-6, 70.4, 0.01, '+Width of one pulse, crossings interpolated');
+  near(m.pt, 1e-6, 0, 'time per point of the measured frame, for the "≈" mark');
+  assert.ok(Number.isNaN(m.nwid), `−Width with no complete low pulse: ${m.nwid}`);
+  m = measure(at(pulse.map((v) => 1 - v)));
+  near(m.nwid / 1e-6, 70.4, 0.01, '−Width of one low pulse');
+  assert.ok(Number.isNaN(m.pwid), `+Width with no complete high pulse: ${m.pwid}`);
+  checks += 2;
+  // Cut by the screen edge: high from the start, or still high at the end.
+  for (const cut of [len(200, (i) => (i < 60 ? 1 : 0)), len(200, (i) => (i >= 150 ? 1 : 0))]) {
+    m = measure(at(cut));
+    assert.ok(Number.isNaN(m.pwid) && Number.isNaN(m.nwid), `a cut pulse is not measured: ${m.pwid}, ${m.nwid}`);
+    checks++;
+  }
+  // PWM, high 20, 30, 40 samples, low 30 between: means 30 and 30.
+  const highs = [[20, 40], [70, 100], [130, 170]];
+  m = measure(at(len(200, (i) => (highs.some(([r, f]) => i >= r && i < f) ? 1 : 0))));
+  near(m.pwid / 1e-6, 30, 0.01, '+Width mean over three pulses');
+  near(m.nwid / 1e-6, 30, 0.01, '−Width mean over the two complete low pulses');
+  m = measure(at(len(200, () => 0.5)));
+  assert.ok(Number.isNaN(m.pwid) && Number.isNaN(m.nwid), 'flat trace has no widths');
+  // ±3 counts of noise (yinc 10 mV) spans 6 counts: under the 12-count guard. A 32-count (1 div) pulse with
+  // the same noise is measured.
+  const noise = (i: number) => (((i * 7919) % 7) - 3) * 0.01;
+  m = measure(at(len(200, (i) => 0.5 + noise(i)), 0.01));
+  assert.ok(Number.isNaN(m.pwid) && Number.isNaN(m.nwid), `noise read as pulses: ${m.pwid}, ${m.nwid}`);
+  m = measure(at(len(200, (i) => (i >= 50 && i < 100 ? 0.32 : 0) + noise(i)), 0.01));
+  near(m.pwid / 1e-6, 50, 1, '+Width of a 1-div pulse in noise');
+  checks += 2;
+  // PEAK columns: one holding an edge reads 50 % of the real envelope wherever the edge is. A pulse inside
+  // two columns (no column wholly high) is narrower than the trace can show: "—", not two columns (bench:
+  // 93.5 µs read ≈ 417 µs at 10 ms/div). One with whole high columns is still measured.
+  const peakAt = (cols: (0 | 0.5 | 1)[]): Frame => {
+    const lo = Float32Array.from(cols, (c) => (c === 1 ? 3.1 : -0.2)), hi = Float32Array.from(cols, (c) => (c ? 3.1 : -0.2));
+    return { ch: 0, seq: 1, xinc: 1e-6, xorig: 0, volts: lo.map((l, i) => (l + hi[i]) / 2), lo, hi, scale: { yinc: 0.0375, zero: 0, yref: 128 } };
+  };
+  const cols = (edge: number[], full: number[]) => len(100, (i) => (full.includes(i) ? 1 : edge.includes(i) ? 0.5 : 0));
+  m = measure(peakAt(cols([50, 51], [])));
+  assert.ok(Number.isNaN(m.pwid), `a pulse narrower than a column is not measured: ${m.pwid}`);
+  m = measure(peakAt(cols([39, 61], len(21, (i) => 40 + i))));
+  near(m.pwid / 1e-6, 22, 1, '+Width of a PEAK pulse with whole high columns');
+  checks++;
+}
+
 // --- addMeas: Welford per channel and readout; a clipped level and a missing value are left out and
 // counted, time readouts stand through a clip ----------------------------------------------------
 {
