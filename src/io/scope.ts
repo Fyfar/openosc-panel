@@ -1,5 +1,5 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
-import { fwHas, isBand, LINK_LABEL, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, type TrigWhen } from '../device';
+import { fwHas, isBand, LINK_LABEL, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
 import { addMeas, measure, type Frame, type Meas, type MeasStat, type RecordWindow } from '../dsp';
 import { sleep, type Reply, type Run } from '../link';
 import type { DecEvent, Decoder, DecRes, DecTable, State } from '../store';
@@ -9,7 +9,7 @@ type Scope = State['scope'];
 type Status = State['scopeStatus'];
 
 // meas: the readouts per channel (null: off), the device's own (WAV:MEAS?, firmware ≥ 0.21.9) with the
-// browser's rise time, all the browser's before that. stats: theirs since the last reset (dsp addMeas).
+// browser's rise time and pulse widths, all the browser's before that. stats: theirs since the last reset (dsp addMeas).
 // fft: every sample of one channel's screen window, for the spectrum; null with FFT off.
 export const scopeData = {
   frames: [] as Frame[], meas: [null, null] as (Meas | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
@@ -95,7 +95,7 @@ export function wavRun(lines: string[], timeout: number, run?: Run, each?: (r: R
 function scopeDiff(a: Scope, b: Scope): string[] {
   const c: string[] = [];
   b.ch.forEach((B, i) => {
-    const A = a.ch[i], n = `CHAN${i + 1}`, vd = (B.vdivMv * B.probe) / 1000;
+    const A = a.ch[i], n = `CHAN${i + 1}`, vd = vdiv(B);
     if (A.on !== B.on) c.push(`${n}:DISP ${onOff(B.on)}`);
     if (A.coup !== B.coup) c.push(`${n}:COUP ${B.coup}`);
     if (A.probe !== B.probe) c.push(`${n}:PROB ${B.probe}`);

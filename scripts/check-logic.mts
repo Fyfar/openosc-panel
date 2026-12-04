@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, TIMEBASES, VDIV_MV, type TrigType } from '../src/device.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
+import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
 import { parseDecCsv, parseDecRes, parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
@@ -166,15 +166,6 @@ checks++;
   assert.equal(heldIdx(t, 0, -1), null, 'before the line starts');
   assert.equal(heldIdx(t, 4, 31), null, 'past its end');
   checks += 7;
-}
-
-// --- yFloor: ±20-count floor on a steady reading, real spread kept as is --------------------
-{
-  const [lo, hi] = yFloor(1.2345, 1.2346, 1e-4);
-  near(hi - lo, 40e-4, 1e-12, 'yFloor on a steady reading');
-  assert.deepEqual(yFloor(0, 1, 1e-4), [0, 1], 'yFloor keeps a real spread');
-  assert.deepEqual(yFloor(Infinity, -Infinity, 1e-4), [-20e-4, 20e-4], 'yFloor with no data');
-  checks += 3;
 }
 
 // --- windowExtent: what a stepped trend draws inside the window, including the value held into it ---
@@ -345,7 +336,7 @@ assert.deepEqual(unwrapPhase([]), []);
 assert.deepEqual(unwrapPhase([42]), [42]);
 checks += 5;
 
-// --- spanAtLeast: Bode axes never magnify noise, never cut data ---------------------------
+// --- spanAtLeast: Bode and DMM axes never magnify noise, never cut data --------------------------
 {
   const [lo, hi] = spanAtLeast(-0.12, -0.03, 6);
   assert.ok(hi - lo >= 6 - 1e-9 && lo <= -0.12 && hi >= -0.03, `flat gain axis ${lo}…${hi}`);

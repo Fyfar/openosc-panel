@@ -496,20 +496,12 @@ export function histogram(counts: Map<number, number>, width: number, center = 0
   return bins;
 }
 
-// Axis range: the data extent widened about its middle to at least `span` (Bode: a flat 0.1 dB
-// spread must not fill the plot). No data → centred on 0.
+// Axis range: the data extent widened about its middle to at least `span`, so a flat 0.1 dB Bode spread or a
+// steady DMM reading's ±1-count dither doesn't fill the plot. No data → centred on 0.
 export function spanAtLeast(min: number, max: number, span: number): [number, number] {
   if (!(Number.isFinite(min) && Number.isFinite(max))) return [-span / 2, span / 2];
   const pad = Math.max(0, span - (max - min)) / 2;
   return [min - pad, max + pad];
-}
-
-// Auto Y floor: the data extent, never narrower than ±20 counts around its middle, so a steady
-// reading's ±1-count dither doesn't fill the plot. Real spread still widens it.
-export function yFloor(min: number, max: number, lsd: number): [number, number] {
-  if (!Number.isFinite(min) || !Number.isFinite(max)) return [-20 * lsd, 20 * lsd];
-  const mid = (min + max) / 2, half = Math.max(20 * lsd, (max - min) / 2);
-  return [mid - half, mid + half];
 }
 
 // Min/max of what a stepped trend draws inside [x0, x1]: the readings taken there and the one still held
