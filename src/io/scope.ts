@@ -21,7 +21,7 @@ const XY_PTS = 8192;
 // A full-window read takes 44–115 ms; one per frame cut 26 fps to 8 (ZT703S, 0.21.14).
 const FFT_MS = 500;
 // ponytail: a longer screen window ("Higher sample rate" memory) uses its middle: all of 512K takes ~0.9 s a read.
-const FFT_MAX = 65536;
+export const FFT_MAX = 65536;
 const MEAS_MS = 300;
 
 // Wi-Fi / Bluetooth (Wireless Module, 0.22.20, 2 ch at 1 ms/div: 5–7.6 fps → 24): ~70 kB/s and ~13 ms a round trip.
@@ -35,7 +35,8 @@ const MEAS_MS = 300;
 // - FFT from the middle 8192 samples: 62 500 took ~1 s a spectrum and the trace fell to 1 fps. Coarser bins (fs / 8192).
 // - X-Y while running: 1024 samples a channel, WIRELESS_VIEWS WAV:FRAM? queued like the previews (2 ch: 8192 →
 //   3.2 fps, 2048 → 11.6, 1024 → 20.5 queued). A figure with many periods on screen gets visibly polygonal.
-const WIRELESS_PTS = 320, WIRELESS_VIEWS = 3, WIRELESS_MEAS_MS = 500, WIRELESS_FFT_MAX = 8192, WIRELESS_XY_PTS = 1024;
+const WIRELESS_PTS = 320, WIRELESS_VIEWS = 3, WIRELESS_MEAS_MS = 500, WIRELESS_XY_PTS = 1024;
+export const WIRELESS_FFT_MAX = 8192;
 const wireless = () => link.kind !== 'usb';
 const running = () => wireless() && get().scopeStatus.stat !== 'STOP';
 const livePts = () => (running() ? WIRELESS_PTS : LIVE_PTS);
@@ -92,7 +93,7 @@ export function wavRun(lines: string[], timeout: number, run?: Run, each?: (r: R
   return run ? go(run) : link.tx(go);
 }
 
-function scopeDiff(a: Scope, b: Scope): string[] {
+export function scopeDiff(a: Scope, b: Scope): string[] {
   const c: string[] = [];
   b.ch.forEach((B, i) => {
     const A = a.ch[i], n = `CHAN${i + 1}`, vd = vdiv(B);
@@ -110,7 +111,9 @@ function scopeDiff(a: Scope, b: Scope): string[] {
   if (a.sweep !== b.sweep && b.sweep !== 'SING') c.push(`TRIG:SWE ${b.sweep}`);
   if (a.mdepth !== b.mdepth) c.push(`ACQ:MDEP ${b.mdepth}`);
   if (a.roll !== b.roll) c.push(`ACQ:ROLL ${onOff(b.roll)}`);
-  if (a.interleave !== b.interleave) c.push(`ACQ:INT ${b.interleave}`);
+  // ACQ:INT doesn't release the held record as the other settings do (Engine::apply), and the meter refuses
+  // it (-221, 'Cannot change interleave now') while one is held (0.23.10 scope.cpp / FrameStore::drop).
+  if (a.interleave !== b.interleave) c.push('WAV:SNAP', `ACQ:INT ${b.interleave}`);
   return c;
 }
 
@@ -503,7 +506,7 @@ export function parseDecCsv(text: string): DecEvent[] {
     const c = cells(line);
     if (!col) { col = new Map(c.map((name, i) => [name, i])); continue; }
     const head = col, at = (name: string) => c[head.get(name) ?? -1] ?? '';
-    events.push({ start: parseFloat(at('start_s')), kind: at('kind'), hex: at('data_hex'), ascii: at('data_ascii'), flags: at('flags') });
+    events.push({ start: parseFloat(at('start_s')), kind: at('kind'), id: at('id_hex'), hex: at('data_hex'), ascii: at('data_ascii'), flags: at('flags') });
   }
   return events;
 }

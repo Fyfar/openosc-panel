@@ -397,17 +397,20 @@ export function findPeak(s: Spectrum, vdiv: number, win: FftWindow): Peak {
 }
 
 // Why the spectrum may mislead, as ids in the order the panel lists them (the view holds the text).
-// samples: analysed; screen: samples across the screen; swing and vdiv in volts.
+// samples: analysed; screen: samples across the screen; swing and vdiv in volts. wireless: the read was cut
+// to the link's limit (io/scope.ts WIRELESS_FFT_MAX), not the FFT_MAX a longer record setting would lift.
 export const MIN_FFT_SAMPLES = 64;
 type FftState = {
   samples: number; screen: number; clipped: boolean; swing: number; vdiv: number; peak: Peak | null; spanHz: number;
+  wireless: boolean;
 };
-export type FftNote = 'partial' | 'clipped' | 'small' | 'few' | 'low' | 'limit' | 'periods' | 'rect' | 'beyond';
+export type FftNote = 'partial' | 'partialLink' | 'clipped' | 'small' | 'few' | 'low' | 'limit' | 'periods' | 'rect' | 'beyond';
 
 export function fftNotes(s: FftState): FftNote[] {
   const p = s.peak;
   const active: Record<FftNote, boolean> = {
-    partial: s.screen > s.samples,
+    partial: s.screen > s.samples && !s.wireless,
+    partialLink: s.screen > s.samples && s.wireless,
     clipped: s.clipped,
     small: s.swing < s.vdiv,
     few: s.samples < MIN_FFT_SAMPLES,

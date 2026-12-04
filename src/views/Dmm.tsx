@@ -234,10 +234,12 @@ const PROBE_WARN_MS = 2000;
 // Hazardous voltage while it lasts; the probe reminder for 2 s after leaving A / mA (panel or meter keys).
 function Warnings() {
   const func = useDev((s) => s.dmm.func);
+  const showing = useRef(false); // the meter's 95 % hold needs the last outcome
   const danger = useDev((s) => {
     const r = io.liveReading(s);
-    return r && hazard(s.dmm.func, r.v, r.over, s.dmm.range === s.ranges.length - 1);
+    return r && hazard(s.dmm.func, r.v, r.over, s.dmm.range === s.ranges.length - 1, s.voltWarn, showing.current);
   });
+  showing.current = !!danger;
   const probes = useProbeWarning(func);
   if (!danger && !probes) return null;
   const banner = 'mb-3 flex items-center justify-center gap-2 rounded-md border px-3 py-1.5 text-sm font-semibold';

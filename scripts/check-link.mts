@@ -383,27 +383,49 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   check(3);
 }
 
+// A USB connect to a meter on `fw` that answers `answer` (undefined: '0' to a query, nothing otherwise).
+async function connectBoard(fw: string, answer: (c: string) => string | undefined) {
+  const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : answer(c) ?? (c.includes('?') ? '0' : null)));
+  fakeSerial(dev.port);
+  useDev.setState({ link: 'disconnected', mode: 'gen', model: 'ZT703S', error: null });
+  await connect();
+  const model = useDev.getState().model, sent = [...dev.written];
+  await disconnect();
+  return { model, sent };
+}
+
 // --- board probe: SOUR:VOLT? and SYST:ERR? must agree. A ZT703S answers NAN, -241; a ZT706S a number, 0. ---
 {
   // `stale`: one reply left over from the module's previous client lands in front of the probe's.
   const probe = async (volt: string, err: string, stale: boolean) => {
     let left = stale;
-    const dev = fakePort((c) => {
-      if (c === '*IDN?') return 'OpenOSC,DS1052,TEST0001,0.22.20';
+    return (await connectBoard('0.22.20', (c) => {
       if (c === '*CLS' && left) { left = false; return '0'; }
-      return c === 'SOUR:VOLT?' ? volt : c === 'SYST:ERR?' ? err : c.includes('?') ? '0' : null;
-    });
-    fakeSerial(dev.port);
-    useDev.setState({ link: 'disconnected', mode: 'gen', model: 'ZT703S', error: null });
-    await connect();
-    const model = useDev.getState().model;
-    await disconnect();
-    return model;
+      return c === 'SOUR:VOLT?' ? volt : c === 'SYST:ERR?' ? err : undefined;
+    })).model;
   };
   assert.equal(await probe('NAN', '-241,"Hardware missing"', false), 'ZT703S', 'ZT703S');
   assert.equal(await probe('3e+0', '0,"No error"', false), 'ZT706S', 'ZT706S');
   assert.equal(await probe('NAN', '-241,"Hardware missing"', true), 'ZT703S', 'a ZT703S behind a leftover reply stays a ZT703S');
   assert.equal(await probe('3e+0', '0,"No error"', true), 'ZT706S', 'a ZT706S behind a leftover reply is still found');
+  check(4);
+}
+
+// --- board from SYST:CAP? on the 0.23 level; the SOUR:VOLT? probe below it, or when CAP names no known board ---
+{
+  const probe = async (fw: string, cap: string, stale = false) => {
+    let left = stale;
+    const { model, sent } = await connectBoard(fw, (c) => {
+      if (c === 'SYST:CAP?' && left) { left = false; return '0'; } // the previous client's reply arrives first
+      if (c === 'SYST:CAP?') return cap;
+      return c === 'SOUR:VOLT?' ? '3e+0' : c === 'SYST:ERR?' ? '0,"No error"' : undefined;
+    });
+    return { model, cap: sent.includes('SYST:CAP?'), volt: sent.includes('SOUR:VOLT?') };
+  };
+  assert.deepEqual(await probe('0.23.10', 'MODEL=ZT706S,FW=0.23.10,CHAN=2'), { model: 'ZT706S', cap: true, volt: false }, 'CAP names the board');
+  assert.deepEqual(await probe('0.23.10', 'FW=0.23.10,CHAN=2'), { model: 'ZT706S', cap: true, volt: true }, 'no MODEL: the old probe decides');
+  assert.deepEqual((await probe('0.23.10', 'MODEL=ZT706S,CHAN=2', true)).model, 'ZT706S', 'a leftover reply in front of CAP still ends on the right board');
+  assert.deepEqual(await probe('0.23.6', 'MODEL=ZT706S,CHAN=2'), { model: 'ZT706S', cap: false, volt: true }, 'below the 0.23 level: no SYST:CAP?');
   check(4);
 }
 

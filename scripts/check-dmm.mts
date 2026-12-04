@@ -397,4 +397,33 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await freshDmm();
 }
 
+// --- 0.23 level: the meter's Voltage warning settings (on/off, DC and AC threshold) are read with the config and
+// followed when changed on its keys; an unreadable one leaves the panel's fixed 60 V DC / 30 V AC
+{
+  let seq = 0;
+  const w = { on: '1,"On"', dc: '24', ac: '30' };
+  const { meter } = dmmPrefix();
+  const dev = fakePort((sent) => {
+    const c = meter(sent);
+    if (c === 'SYST:DMM:RES?') return `1,1.234,0,NAN,0,1,1,0,0,${++seq},0`;
+    const cfg = dmmCfg({ 'SYST:DMM:RANG:LIST?': '1,1000', 'SYST:DMM:TEMP:TYPE?': 'K', 'SYST:DMM:CONT? WARNING': w.on, 'SYST:DMM:CONT? WARNDC': w.dc, 'SYST:DMM:CONT? WARNAC': w.ac });
+    return cfg[c] ?? null;
+  });
+  const s = () => useDev.getState();
+  useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.23.10' }, tc: null, voltWarn: null });
+  remote('dmm', { func: 'VDC' }, true);
+  await link.open(dev.port);
+  runLoop('dmm', dmmLoop);
+  await until(() => s().voltWarn !== null, '0.23.10: the warning settings are read', 4000);
+  assert.deepEqual(s().voltWarn, { on: true, dc: 24, ac: 30 });
+  Object.assign(w, { on: '0,"Off"', dc: '48' }); // changed on the meter's keys
+  await until(() => s().voltWarn?.on === false && s().voltWarn?.dc === 48, 'a change on the meter is followed', 4000);
+  w.dc = '-113,"Undefined header"';
+  await until(() => s().voltWarn === null, 'an unreadable setting: the fixed thresholds', 4000);
+  await stopLoop();
+  await link.close();
+  check(3);
+  await freshDmm();
+}
+
 passed('check-dmm');
