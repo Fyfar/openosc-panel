@@ -59,7 +59,9 @@ function inbox() {
 
 // ---------------------------------------------------------------- Wi-Fi: SCPI over WebSocket
 const WS_FRAME = 1024; // the module's input buffer: a larger frame closes the socket (1009)
-const WS_OPEN_MS = 4000;
+// The module's mDNS answers A but never AAAA: macOS waits 5 s for it on `openosc.local` (Chrome asks for both,
+// Safari connects on the A record), so the open must outlast that.
+const WS_OPEN_MS = 8000;
 
 // The page must be the module's own (or the dev proxy): any other Origin gets 403, a second client 409.
 export async function wsPipe(url: string): Promise<Transport> {

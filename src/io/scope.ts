@@ -516,7 +516,7 @@ export function parseMeas(text: string): Meas | null {
   const n = f.map(num);
   return {
     freq: n[0], vpp: n[1], rms: n[2], period: n[3], mean: n[4], min: n[5], max: n[6], acRms: n[7], duty: n[8],
-    edges: n[9], amp: n[12], top: n[13], base: n[14], rise: NaN, clipped: f[15] === '1', src: f[16].trim(),
+    edges: n[9], amp: n[12], top: n[13], base: n[14], rise: NaN, pwid: NaN, nwid: NaN, pt: NaN, clipped: f[15] === '1', src: f[16].trim(),
   };
 }
 
@@ -533,7 +533,8 @@ export function resetMeasStats() {
 }
 
 // The device's screen readouts over the window just fetched (WAV:STAR/STOP still set, the frame
-// still leased), so the numbers match the device's own footer; older firmware: the browser's.
+// still leased), so the numbers match the device's own footer, with the browser's rise time and pulse
+// widths; older firmware: all the browser's.
 // `readUnder`: statsKey() when the frames were fetched.
 async function measureLive(got: Frame[], readUnder: string) {
   const s = get().scope, key = statsKey(), stopped = get().scopeStatus.stat === 'STOP';
@@ -546,7 +547,7 @@ async function measureLive(got: Frame[], readUnder: string) {
   const meas = scopeData.meas.map((m, i) => (s.ch[i].on ? m : null)); // a channel whose frame failed keeps its last
   got.forEach((f, k) => {
     const host = measure(f), dev = parseMeas(replies[k]?.text ?? '');
-    const m = dev ? { ...dev, rise: host.rise } : host;
+    const m = dev ? { ...dev, rise: host.rise, pwid: host.pwid, nwid: host.nwid, pt: host.pt } : host;
     meas[f.ch] = m;
     if (skip || stats !== scopeData.stats) return; // seq stays NaN: the next pass measures again
     statsOf.seq[f.ch] = f.seq;
