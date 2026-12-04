@@ -214,7 +214,7 @@ export type DmmFunc =
 
 // Ranges come from the device (SYST:DMM:RANG:LIST?). `dp`: a function it lists none for shows one
 // layout, base unit and that many decimals (measured on the ZT703S; diode also OpenOSC dmm/scale.hpp).
-export const DMM_FUNCS: { id: DmmFunc; label: string; short: string; base: string; dp?: number }[] = [
+const DMM_FUNCS: { id: DmmFunc; label: string; short: string; base: string; dp?: number }[] = [
   { id: 'VDC', label: 'DC Voltage', short: 'V⎓', base: 'V' },
   { id: 'VAC', label: 'AC Voltage', short: 'V~', base: 'V' },
   { id: 'MVDC', label: 'DC Millivolts', short: 'mV⎓', base: 'V' },
@@ -229,6 +229,7 @@ export const DMM_FUNCS: { id: DmmFunc; label: string; short: string; base: strin
   { id: 'CAP', label: 'Capacitance', short: '⊣⊢', base: 'F' },
   { id: 'TEMP', label: 'Temperature', short: '°C', base: '°C', dp: 1 },
 ];
+export const funcInfo = (id: DmmFunc) => DMM_FUNCS.find((x) => x.id === id)!;
 
 export const HOLD_MODES = ['MAN', 'DEL', 'STAB', 'AUTO'] as const;
 export type HoldMode = (typeof HOLD_MODES)[number];
@@ -256,7 +257,7 @@ const DIGITS = 5;
 const ONE_DECIMAL = [750, 250e6];
 
 // A function as recordings, the CSV and messages name it; an app thermocouple type in brackets.
-export const dmmLabel = (func: DmmFunc, tc?: TcType | null) => DMM_FUNCS.find((x) => x.id === func)!.label + (tc ? ` (type ${tc})` : '');
+export const dmmLabel = (func: DmmFunc, tc?: TcType | null) => funcInfo(func).label + (tc ? ` (type ${tc})` : '');
 
 // What the meter can read in a function, base unit (°F when set), for a typed trigger or chart value.
 // Ranged functions: their top range (SYST:DMM:RANG:LIST?; null = not known, no limit), DC both signs.
@@ -278,7 +279,7 @@ function dmmSpan(func: DmmFunc, top: number, counts: number, tc: TcType | null, 
 }
 
 // A function's base unit; temperature follows the meter's °C/°F setting.
-export const dmmBase = (func: DmmFunc, fahrenheit: boolean) => (fahrenheit && func === 'TEMP' ? '°F' : DMM_FUNCS.find((x) => x.id === func)!.base);
+export const dmmBase = (func: DmmFunc, fahrenheit: boolean) => (fahrenheit && func === 'TEMP' ? '°F' : funcInfo(func).base);
 
 // How a multimeter value reads: resistance and capacitance with each value's own prefix on the 0.22 level
 // (#168), as the meter's screen shows them; everything else, and older firmware, with the range's.
@@ -287,7 +288,7 @@ export const dmmFormatter = (fw: string | undefined, func: DmmFunc | undefined):
 
 // A reading's unit and decimals: the function's fixed layout, else its active range's.
 export function dmmScale(func: DmmFunc, rangeMax?: number, fahrenheit = false) {
-  const base = dmmBase(func, fahrenheit), { dp } = DMM_FUNCS.find((x) => x.id === func)!;
+  const base = dmmBase(func, fahrenheit), { dp } = funcInfo(func);
   return dp === undefined ? scaleFor(rangeMax ?? 1, base) : { div: 1, unit: base, dp, lsd: 10 ** -dp };
 }
 
