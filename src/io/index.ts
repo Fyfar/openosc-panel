@@ -19,7 +19,7 @@ export { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setTher
 export { clearDmmData, exportDmmLog, exportTestCsv } from './dmm';
 export { exportDecCsv } from './decoder';
 export { discardSaved, restoreSaved } from './saved';
-export { exportScopeCsv, FFT_MAX, resetMeasStats, WIRELESS_FFT_MAX, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
+export { exportScope, FFT_MAX, resetMeasStats, WIRELESS_FFT_MAX, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
 export { bodeStop, bodeSweep } from './bode';
 export { downloadFile, FOLDERS, listFolder, type DeviceFile, type Folder } from './files';
 export { choicesAt, here, linksAt, onModule } from '../transports';

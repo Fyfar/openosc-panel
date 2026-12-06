@@ -2,6 +2,7 @@
 import { fwHas, isBand, LINK_LABEL, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
 import { addMeas, measure, type Frame, type Meas, type MeasStat, type RecordWindow } from '../dsp';
 import { sleep, type Reply, type Run } from '../link';
+import { sigrokSession } from '../srzip';
 import type { State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
 import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, onOff, remote, set } from './core';
@@ -425,11 +426,12 @@ const strideOf = (n: number, pts: number) => (pts && n > pts ? Math.ceil(n / pts
 const modeCmd = (peak: boolean) => (desktop() ? [`WAV:POIN:MODE ${peak ? 'PEAK' : 'STR'}`] : []);
 
 // Reads the whole-record preamble (WAV:POIN 0), cuts the screen window with WAV:STAR/STOP and fetches
-// at most `pts` points of it; `full` fetches the whole record (CSV). `peak` asks for min/max pairs
+// at most `pts` points of it; `full` fetches the whole record (exports). `peak` asks for min/max pairs
 // when the window is decimated (firmware ≥ 0.21.9), so narrow pulses survive.
-// One transaction: a command slipped in between (WAV:SOUR, CHAN:SCAL) would mislabel the frame.
-export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = false, peak = false): Promise<Frame> {
-  return link.tx(async (run) => {
+// One transaction: a command slipped in between (WAV:SOUR, CHAN:SCAL) would mislabel the frame. `tx`: the
+// caller's, when it reads more inside one.
+export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = false, peak = false, tx?: Run): Promise<Frame> {
+  const go = async (run: Run) => {
     const [pre] = await wavRun([`WAV:SOUR CHAN${i + 1}`, 'WAV:POIN 0', 'WAV:PRE?'], timeout, run);
     const rec = parsePre(pre.text ?? '');
     lastRecord = { samples: rec.points, interval: rec.xinc, origin0: rec.xorig };
@@ -439,7 +441,8 @@ export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = fals
     if (!data.bin) throw new Error(`WAV:DATA? gave "${data.text}"`);
     const p = { ...rec, type: pk ? 1 : 0, xinc: rec.xinc * stride, xorig: rec.xorig + rec.xinc * w.first };
     return { ...toFrame(i, +(seq.text ?? 0), p, data.bin), win: { ...w, interval: rec.xinc } };
-  });
+  };
+  return tx ? go(tx) : link.tx(go);
 }
 
 // Record geometry for WAV:FRAM?, which describes only the points it sends. Taken from the whole-record
@@ -772,21 +775,45 @@ export function scopeAuto(): Promise<string> {
   });
 }
 
-export function exportScopeCsv() {
+// Every enabled channel in one transaction, from one held record. In RUN the firmware serves this session only
+// a record it hasn't read yet, and a repeated WAV:PRE? waits ≤ 1 s for one (NAN for slower records): so a
+// running scope is stopped for the read, then started again as it was (Single re-armed). Stopped, every read is
+// of the record on hold, so CH1 and CH2 match; a mismatch means the record changed on the device itself.
+function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
+  return link.tx(async (run) => {
+    const [stat] = await run(['TRIG:STAT?'], 1500);
+    const wasRunning = ['RUN', 'AUTO', 'TD', 'WAIT'].includes(stat.text ?? ''); // unknown: left as it is
+    if (wasRunning) await run(['STOP'], 1500);
+    try {
+      const got: Frame[] = [];
+      for (const i of chans) got.push(await fetchChannel(i, 0, 30000, true, false, run));
+      if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error('channels came from different frames');
+      return got;
+    } finally {
+      if (wasRunning) await run([get().scope.sweep === 'SING' ? 'SING' : 'RUN'], 1500).catch(() => {});
+    }
+  });
+}
+
+function scopeCsv(got: Frame[]) {
+  const n = Math.min(...got.map((f) => f.volts.length)), f0 = got[0];
+  const head = ['time_s', ...got.map((f) => `CH${f.ch + 1}_V`)].join(',');
+  const lines = new Array<string>(n);
+  for (let i = 0; i < n; i++) lines[i] = [(f0.xorig + i * f0.xinc).toExponential(6), ...got.map((f) => f.volts[i].toPrecision(5))].join(',');
+  return `${head}\n${lines.join('\n')}\n`;
+}
+
+// The full record of every enabled channel as CSV or a sigrok session (.sr, PulseView). No channel on: no file.
+export function exportScope(fmt: 'csv' | 'sr') {
   return withReadsPaused(async () => {
     try {
-      const s = get().scope;
-      const got: Frame[] = [];
-      for (const i of [0, 1] as const) if (s.ch[i].on) got.push(await fetchChannel(i, 0, 30000, true));
-      if (!got.length) return;
-      if (got.length > 1 && got[0].seq !== got[1].seq) fail('CSV: channels came from different frames');
-      const n = Math.min(...got.map((f) => f.volts.length)), f0 = got[0];
-      const head = ['time_s', ...got.map((f) => `CH${f.ch + 1}_V`)].join(',');
-      const lines = new Array<string>(n);
-      for (let i = 0; i < n; i++) lines[i] = [(f0.xorig + i * f0.xinc).toExponential(6), ...got.map((f) => f.volts[i].toPrecision(5))].join(',');
-      download(`scope-${Date.now()}.csv`, new Blob([`${head}\n${lines.join('\n')}\n`], { type: 'text/csv' }));
+      const chans = ([0, 1] as const).filter((i) => get().scope.ch[i].on);
+      if (!chans.length) return;
+      const got = await fetchRecord(chans);
+      const blob = fmt === 'csv' ? new Blob([scopeCsv(got)], { type: 'text/csv' }) : new Blob([sigrokSession(got)], { type: 'application/octet-stream' });
+      download(`scope-${Date.now()}.${fmt}`, blob);
     } catch (e) {
-      fail(`CSV export failed: ${errText(e)}`);
+      fail(`${fmt === 'csv' ? 'CSV' : '.sr'} export failed: ${errText(e)}`);
     }
   });
 }

@@ -1,5 +1,5 @@
 import { clsx } from 'clsx';
-import { Crosshair, Info, Download, ImageDown, Keyboard, ListChecks, RotateCcw, Sparkles, Waves, Zap } from 'lucide-react';
+import { AudioWaveform, ChevronDown, Crosshair, Info, Download, FileSpreadsheet, ImageDown, Keyboard, ListChecks, RotateCcw, Sparkles, Waves, Zap, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
 import { approxFreq } from '../dsp';
@@ -49,7 +49,12 @@ export function Scope() {
   const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), ms); };
   const auto = async () => { setToast('Auto setup… (frame reads paused)'); say(await io.scopeAuto(), 4000); };
   const closePicker = useCallback(() => setPicking(false), []);
-  const csv = async () => { setToast('Fetching full record…'); await io.exportScopeCsv(); setToast(null); };
+  const save = async (fmt: ExportFmt) => {
+    if (fmt === 'png') return savePng(canvas.current!, showFft ? fftCanvas.current : null);
+    setToast('Fetching full record…');
+    await io.exportScope(fmt);
+    setToast(null);
+  };
 
   useDrawLoop(canvas, cur);
   useXyGuard();
@@ -80,7 +85,7 @@ export function Scope() {
             <Btn onClick={() => void auto()}><Sparkles size={13} /> Auto</Btn>
           </CaptureButtons>
           {toast && <span className="text-xs text-muted">{toast}</span>}
-          <PlotTools onCsv={() => void csv()} onPng={() => savePng(canvas.current!, showFft ? fftCanvas.current : null)} />
+          <PlotTools onExport={(fmt) => void save(fmt)} />
         </div>
 
         <div className="relative overflow-hidden rounded-lg border border-border bg-plot">
@@ -136,7 +141,7 @@ function ChannelLabels({ s, xy }: { s: State['scope']; xy: boolean }) {
 }
 
 // The view tools: Y-T/XY first; cursors and FFT only in Y-T.
-function PlotTools({ onCsv, onPng }: { onCsv: () => void; onPng: () => void }) {
+function PlotTools({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
   const cursors = useDev((st) => st.cursors);
   const fft = useDev((st) => st.fft);
   const xy = useDev((st) => st.xy);
@@ -149,9 +154,38 @@ function PlotTools({ onCsv, onPng }: { onCsv: () => void; onPng: () => void }) {
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
       </>}
       <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted"><Keyboard size={15} /></span>
-      <Btn title="Fetch the full record and save CSV" onClick={onCsv}><Download size={13} /> CSV</Btn>
-      <Btn title="Save plot as PNG" onClick={onPng}><ImageDown size={13} /></Btn>
+      <ExportMenu onExport={onExport} />
     </div>
+  );
+}
+
+type ExportFmt = 'csv' | 'png' | 'sr';
+const EXPORTS: { fmt: ExportFmt; Icon: LucideIcon; label: string; hint: string }[] = [
+  { fmt: 'csv', Icon: FileSpreadsheet, label: 'CSV', hint: 'Full record, for a spreadsheet' },
+  { fmt: 'png', Icon: ImageDown, label: 'PNG', hint: 'Plot image, as shown' },
+  { fmt: 'sr', Icon: AudioWaveform, label: 'PulseView (.sr)', hint: 'Full record, for PulseView or sigrok-cli' },
+];
+
+// A native popover like the theme menu: Escape or a click outside closes it, and so does a pick.
+function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
+  const menu = useRef<HTMLDivElement>(null);
+  return (
+    <>
+      <Btn popoverTarget="scope-export" title="Save the full record or the plot" className="[anchor-name:--export]">
+        <Download size={13} /> Export <ChevronDown size={12} />
+      </Btn>
+      <div ref={menu} id="scope-export" popover="auto" className="inset-auto mt-1 mr-0 w-64 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--export] [position-area:bottom_span-left]">
+        {EXPORTS.map(({ fmt, Icon, label, hint }) => (
+          <button key={fmt} onClick={() => { menu.current?.hidePopover(); onExport(fmt); }} className="flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-left hover:bg-surface">
+            <Icon size={15} className="shrink-0 text-muted" />
+            <span className="flex flex-col">
+              <span className="font-semibold">{label}</span>
+              <span className="text-[11px] text-muted">{hint}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
 
