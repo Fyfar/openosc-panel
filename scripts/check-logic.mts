@@ -11,7 +11,8 @@ import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts'
 import { dmmDiff } from '../src/io/dmm.ts';
 import { genDiff } from '../src/io/gen.ts';
 import { initialTheme, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
-import { parsePrefs } from '../src/prefs.ts';
+import { loadPrefs, parsePrefs } from '../src/prefs.ts';
+import { setSound, setTestRef } from '../src/dmmtest.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
 import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
 import { measuredAs } from '../src/dmmlog.ts';
@@ -1101,6 +1102,27 @@ for (const [args, want] of [
   const ws = { dmm: 'trace', scope: 'trace', gen: 5, bode: null, logic: 'live' };
   assert.deepEqual(parsePrefs(JSON.stringify({ workspace: ws })), { workspace: { scope: 'trace' } }, 'workspace ids per instrument');
   checks++;
+  // Test references per function: a good one kept, each bad one dropped alone.
+  const refs = {
+    RES: { ref: '10k', tol: '1', mode: 'percent' }, CAP: { ref: 5, tol: '1', mode: 'percent' },
+    DIOD: { ref: '0.6', tol: '5', mode: 'ppm' }, VDC: { ref: '5', tol: '1', mode: 'percent' },
+  };
+  assert.deepEqual(parsePrefs(JSON.stringify({ testRefs: refs })), { testRefs: { RES: refs.RES } }, 'test references per function');
+  assert.deepEqual(parsePrefs(JSON.stringify({ testRefs: { RES: { ...refs.RES, ref: 'x'.repeat(41) } } })), { testRefs: {} }, 'a reference too long to be typed');
+  checks += 2;
+  // A reload restores the references; the batch rows and Sound are never written.
+  const stored: Record<string, string> = { 'openosc-panel.prefs': JSON.stringify({ testRefs: { CAP: refs.CAP, RES: refs.RES } }) };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => stored[k] ?? null, setItem: (k: string, v: string) => { stored[k] = v; } } });
+  loadPrefs();
+  assert.deepEqual(useDev.getState().test.refs, { RES: refs.RES }, 'a reload restores the good references');
+  setTestRef('DIOD', { ref: '0.6', tol: '5', mode: 'percent' });
+  setSound(true);
+  useDev.setState((s) => ({ test: { ...s.test, rows: [{ t: 0, func: 'RES', v: 1, ref: 1, tol: '1%', verdict: 'PASS', dev: 0 }], captured: 1 } }));
+  const saved = JSON.parse(stored['openosc-panel.prefs']);
+  assert.deepEqual(saved.testRefs, { RES: refs.RES, DIOD: { ref: '0.6', tol: '5', mode: 'percent' } }, 'an edit is saved');
+  assert.ok(!/"rows"|"sound"|"captured"/.test(stored['openosc-panel.prefs']), 'rows and Sound are not saved');
+  useDev.setState({ test: { refs: {}, rows: [], captured: 0, dropped: 0, sound: false, phase: 'none' } });
+  checks += 3;
   for (const workspace of ['live', ['live'], null]) {
     assert.deepEqual(parsePrefs(JSON.stringify({ workspace })), {}, `workspace ${JSON.stringify(workspace)}`);
     checks++;

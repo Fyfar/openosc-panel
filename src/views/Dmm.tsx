@@ -232,7 +232,7 @@ const CURRENT: DmmFunc[] = ['ADC', 'AAC', 'MADC', 'MAAC'];
 const PROBE_WARN_MS = 2000;
 
 // Hazardous voltage while it lasts; the probe reminder for 2 s after leaving A / mA (panel or meter keys).
-function Warnings() {
+export function Warnings() {
   const func = useDev((s) => s.dmm.func);
   const showing = useRef(false); // the meter's 95 % hold needs the last outcome
   const danger = useDev((s) => {

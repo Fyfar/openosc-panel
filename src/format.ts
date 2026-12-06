@@ -81,15 +81,18 @@ const PREFIX_EXP = new Map(Object.entries({ p: -12, n: -9, u: -6, 'µ': -6, 'μ'
 
 // Typed number: "50us", "50 µs", "1.2ms", "2e-6", "10 kHz", "-1.5 V". The unit is optional and
 // matched in any case; m is milli and M is mega (case matters only there). Null when it isn't one.
+// "4k7" is 4.7k (the prefix stands for the decimal point). Null for an overflow ("1e300G").
 export function parseSI(text: string, unit: string): number | null {
-  const m = text.trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:[eE]([+-]?\d+))?\s*(.*)$/);
+  const t = text.trim().replace(/^([+-]?\d+)([pnuµμmkKMG])(\d+)/, '$1.$3$2');
+  const m = t.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:[eE]([+-]?\d+))?\s*(.*)$/);
   if (!m) return null;
   let rest = m[3];
   if (unit && rest.toLowerCase().endsWith(unit.toLowerCase())) rest = rest.slice(0, -unit.length).trim();
   const p = rest === '' ? 0 : PREFIX_EXP.get(rest);
   if (p === undefined) return null;
   // Scaling the decimal exponent, not multiplying: 1.2 m is exactly 0.0012, not 0.0012000000000000001.
-  return parseFloat(`${m[1]}e${Number(m[2] ?? 0) + p}`);
+  const v = parseFloat(`${m[1]}e${Number(m[2] ?? 0) + p}`);
+  return Number.isFinite(v) ? v : null;
 }
 
 // Typed frequency: "10k", "10 kHz", "2.5MHz", "1e3", "500 mHz". Null when it isn't a positive number.

@@ -6,6 +6,7 @@ import { link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
 import { dmmRec, liveReading, logMatches, setDmmFunc, setThermocouple, startDmmLog } from '../src/dmmlog.ts';
 import { dmmLoop, flushDmm } from '../src/io/dmm.ts';
+import { clearBatch, setTestRef } from '../src/dmmtest.ts';
 import { useDev } from '../src/store.ts';
 import { check, distinct, dmmCsv, dmmPrefix, fakePort, freshDmm, IDN, passed, recValues, until } from './fake-device.mts';
 
@@ -423,6 +424,104 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await stopLoop();
   await link.close();
   check(3);
+  await freshDmm();
+}
+
+// --- the Test workspace: one row per part against the reference in force, judged on the shown value (REL
+// too), nothing on Live or another function, a run restarted on return or a link drop, no command of its own,
+// and a running log goes on
+{
+  const m = { id: 2, func: '"RES"', value: 'NAN', status: 6, rel: 0, seq: 500 };
+  const cfg = () => dmmCfg({ 'FUNC?': m.func, 'SYST:DMM:RANG:LIST?': '3,250,2500,25000', 'SYST:DMM:REL?': String(m.rel) });
+  const dev = fakePort((c) => {
+    return c === 'SYST:DMM:RES?' ? `${m.id},${m.value},${m.status},NAN,0,3,1,0,${m.rel},${++m.seq},0` : cfg()[c] ?? null;
+  });
+  const part = (v: string) => Object.assign(m, { value: v, status: 0 });
+  const lift = () => Object.assign(m, { value: 'NAN', status: 6 });
+  const t = () => useDev.getState().test;
+  const readings = async (n: number) => { const at = m.seq; await until(() => m.seq >= at + n, `${n} readings`, Math.max(4000, n * 300)); };
+  clearBatch();
+  setTestRef('RES', { ref: '10k', tol: '1', mode: 'percent' });
+  useDev.setState({ mode: 'dmm', workspace: { dmm: 'test' }, link: 'connected', reading: null, idn: { model: 'ZT703S', serial: 'T', fw: '0.21.19' }, voltWarn: null });
+  await link.open(dev.port);
+  runLoop('dmm', dmmLoop);
+  await until(() => useDev.getState().dmm.func === 'RES', 'the meter is on resistance');
+  startDmmLog();
+
+  part('10020');
+  await until(() => t().captured === 1, 'a settled part is captured');
+  const first = t().rows[0];
+  assert.deepEqual([first.v, first.ref, first.tol, first.verdict, first.dev], [10020, 10000, '1%', 'PASS', 20]);
+  await readings(20);
+  assert.equal(t().captured, 1, 'a part held for 20 readings: one row');
+  setTestRef('RES', { ref: '22k', tol: '1', mode: 'percent' });
+  await readings(3);
+  assert.deepEqual([t().rows[0].ref, t().rows[0].verdict, t().captured], [10000, 'PASS', 1], 'a later edit leaves the row');
+  check(3);
+
+  setTestRef('RES', { ref: '10k', tol: '1', mode: 'percent' });
+  lift();
+  await readings(2);
+  part('10400');
+  await until(() => t().captured === 2, 'the next part');
+  assert.deepEqual([t().rows[1].verdict, t().rows[1].dev], ['FAIL', 400]);
+  check();
+
+  // REL: the shown (relative) value is judged; a REL zero is no part.
+  setTestRef('RES', { ref: '10', tol: '1', mode: 'percent' });
+  Object.assign(m, { rel: 1 });
+  part('0');
+  await readings(6);
+  assert.equal(t().captured, 2, 'REL nulled probes (0): no part');
+  part('10.02');
+  await until(() => t().captured === 3, 'REL: the relative value is a part');
+  assert.deepEqual([t().rows[2].v, t().rows[2].verdict], [10.02, 'PASS'], 'the shown relative value is judged');
+  Object.assign(m, { rel: 0 });
+  check(2);
+
+  // Live: nothing captured; back on Test the run starts again (3 readings) and the part counts once.
+  setTestRef('RES', { ref: '10k', tol: '1', mode: 'percent' });
+  lift();
+  await readings(2);
+  useDev.setState({ workspace: { dmm: 'live' } });
+  part('10010');
+  await readings(6);
+  assert.equal(t().captured, 3, 'a part measured on Live is not captured');
+  useDev.setState({ workspace: { dmm: 'test' } });
+  await until(() => t().captured === 4, 'back on Test: captured'); // the run restart itself: check-dmm-test
+  // (before the link drop and the function change below: both end a log, by the logging rules)
+  assert.ok(useDev.getState().logging && dmmRec.length > 40, `the log kept recording through all of it (${dmmRec.length})`);
+  check(2);
+
+  // A link drop resets the run: the held part counts again after it.
+  useDev.setState({ link: 'disconnected' });
+  useDev.setState({ link: 'connected' });
+  await until(() => t().captured === 5, 'after a link drop the run starts again');
+  check();
+
+  // Another function: no row.
+  Object.assign(m, { id: 0, func: '"VOLT"' });
+  part('1.5');
+  await readings(6);
+  assert.equal(t().captured, 5, 'voltage: no row');
+  check();
+
+  // No command of its own: the same distinct commands on Test as on Live, and the log recorded throughout.
+  Object.assign(m, { id: 2, func: '"RES"' });
+  part('4700');
+  await readings(4);
+  const sentOn = async (ws: 'test' | 'live') => {
+    useDev.setState({ workspace: { dmm: ws } });
+    const at = dev.written.length;
+    await sleep(3200); // past two of the 1.5 s device-side reads (FUNC?, SYST:REM?)
+    return distinct(dev.written.slice(at));
+  };
+  assert.deepEqual(await sentOn('test'), await sentOn('live'), 'Test sends what Live sends');
+  check();
+
+  await stopLoop();
+  await link.close();
+  useDev.setState({ workspace: {}, link: 'disconnected', idn: null, test: { refs: {}, rows: [], captured: 0, dropped: 0, sound: false, phase: 'none' } });
   await freshDmm();
 }
 

@@ -1,6 +1,6 @@
 import { clsx } from 'clsx';
 import {
-  Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
+  Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
   Bluetooth, FolderOpen, Heart, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -14,6 +14,7 @@ import { Btn, Seg } from './ui';
 import { FilesDialog } from './views/Files';
 import version from '../VERSION?raw';
 import { Dmm } from './views/Dmm';
+import { DmmTest } from './views/DmmTest';
 import { Scope } from './views/Scope';
 import { ScopeDecoder } from './views/ScopeDecode';
 import { Generator } from './views/Generator';
@@ -29,6 +30,7 @@ const TABS: { id: Mode; label: string; icon: React.ReactNode }[] = [
 // Every workspace id (device.ts WORKSPACES) has its body here; the icon shows in the workspace row.
 const WORKSPACE_UI: Record<Workspace, { body: () => React.ReactNode; icon?: React.ReactNode }> = {
   live: { body: Dmm, icon: <Gauge size={13} /> },
+  test: { body: DmmTest, icon: <CircleCheckBig size={13} /> },
   trace: { body: Scope, icon: <Activity size={13} /> },
   decoder: { body: ScopeDecoder, icon: <Binary size={13} /> },
   output: { body: Generator },
@@ -193,15 +195,16 @@ function ThemePicker() {
   );
 }
 
-// A DMM log, or a trigger waiting to start one, goes on in the generator view: say so outside the
-// multimeter, and lead back to it.
+// A DMM log, or a trigger waiting to start one, goes on in any other view: say so outside the multimeter's
+// Live workspace (its own screen shows it), and lead back to it.
 function RecButton() {
-  const state = useDev((s) => (s.mode === 'dmm' ? null : s.logging ? 'REC' : s.armed ? 'ARM' : null));
-  if (!state) return null;
+  const onLive = useDev((s) => s.mode === 'dmm' && shownWorkspace(WORKSPACES.dmm, s.workspace.dmm) === 'live');
+  const state = useDev((s) => (s.logging ? 'REC' : s.armed ? 'ARM' : null));
+  if (!state || onLive) return null;
   const rec = state === 'REC';
   return (
     <button
-      onClick={() => void io.setMode('dmm')}
+      onClick={() => { setWorkspace('dmm', 'live'); if (useDev.getState().mode !== 'dmm') void io.setMode('dmm'); }}
       className={clsx('flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-xs', rec ? 'border-danger/50 text-danger' : 'border-amber/50 text-amber')}
       title={rec ? 'The multimeter is logging' : 'The multimeter waits for its start condition'}
     >

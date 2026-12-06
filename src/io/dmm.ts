@@ -1,6 +1,7 @@
 // Multimeter: config read/write, reading poll loop and parsing. The logging rules are in ../dmmlog.
 import { fwHas, HOLD_MODES, LINK_LABEL, type DmmFunc, type VoltWarn } from '../device';
 import { dmmCsvParts, dmmRec, logReading, measuredAs, nativeTc, recChanged, shownFunc } from '../dmmlog';
+import { TEST_CSV_HEADER, testCsvLine, testReading } from '../dmmtest';
 import { emptyStats } from '../dsp';
 import { sleep } from '../link';
 import type { State } from '../store';
@@ -236,7 +237,9 @@ function pushReading(f: string[]) {
   const reading = readingOf(f, get());
   set({ reading });
   // REL and HOLD readings are not the current: the charge skips them, as the meter's does.
-  if (BY_ID[+f[0]]) logReading(BY_ID[+f[0]], reading.v, +f[5], f[7] !== '1' && f[8] !== '1');
+  if (!BY_ID[+f[0]]) return;
+  logReading(BY_ID[+f[0]], reading.v, +f[5], f[7] !== '1' && f[8] !== '1');
+  testReading(BY_ID[+f[0]], reading.v, +f[5]);
 }
 
 function clearReading() {
@@ -251,4 +254,9 @@ export async function clearDmmData() {
 
 export function exportDmmLog() {
   download(`dmm-${Date.now()}.csv`, new Blob(dmmCsvParts(), { type: 'text/csv' }));
+}
+
+export function exportTestCsv() {
+  const lines = get().test.rows.map(testCsvLine).join('\n');
+  download(`dmm-test-${Date.now()}.csv`, new Blob([`${TEST_CSV_HEADER}\n${lines}\n`], { type: 'text/csv' }));
 }
