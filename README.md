@@ -39,7 +39,8 @@ Then click **Connect device** and choose the meter's serial port.
 the ZT703S / ZT706S Wireless Module with **Wi-Fi SCPI** on (*Settings → Wireless Module*). Pick
 **Wi-Fi** in the panel and it opens the panel your module serves,
 [`http://openosc.local/panel/`](http://openosc.local/panel/), which connects over Wi-Fi. One
-wireless client at a time; USB takes priority.
+wireless client at a time; USB takes priority. A dropped connection comes back by itself, and on
+OpenOSC 0.23.7 or newer the status bar shows the signal level and warns you when it gets weak.
 
 **Bluetooth** doesn't work yet: it waits on a fix in the Wireless Module firmware.
 
@@ -62,23 +63,33 @@ wireless client at a time; USB takes priority.
   exports them as CSV.
 - **Battery capacity and drain tests**: a DC current log counts the charge in mAh / Ah, by the
   same rule as the meter's own counter.
-- **Thermocouple types B, E, J, N, R, S and T**, besides the meter's own type K: the panel converts
-  the meter's millivolts (NIST ITS-90) with a cold-junction temperature you enter.
-- **Safety reminders**: a red warning above 60 V DC or 30 V AC, and a reminder to move the red lead
-  when you leave the current ranges.
+- **Pass/Fail testing of parts**: check resistors, diodes and capacitors against a reference and a
+  tolerance, with an optional beep. Each part becomes a row, the batch gets its yield and
+  statistics, and the list exports as CSV.
+- **Thermocouple types B, E, J, N, R, S and T**, besides type K. On OpenOSC 0.22.12 or newer the
+  meter converts them itself; on older firmware the panel converts the meter's millivolts
+  (NIST ITS-90) with a cold-junction temperature you enter.
+- **Safety reminders**: a red warning above 60 V DC or 30 V AC (or at the meter's own thresholds on
+  OpenOSC 0.23.7 or newer), and a reminder to move the red lead when you leave the current ranges.
 
 ### Oscilloscope
 
-- The device's own measurements (frequency, Vpp, RMS, duty and more) and the hardware frequency
-  counter on each channel.
+- **Up to 8 readouts of your choice** out of 15 (frequency, Vpp, RMS, duty, pulse widths and more),
+  each with min, max, mean and σ. They come from the device's own measurements, and the hardware
+  frequency counter runs on each channel.
 - **An FFT you can measure on:** peak frequency and level, two markers for differences, and plain
   notes on the panel when a spectrum can't be trusted.
 - **Catch glitches and bad pulses** with Pulse width, Runt and Rise/fall triggers: set the
   polarity, the levels and a time limit like `50us` (OpenOSC 0.21.19 or newer).
-- **Decoded serial data in a table:** turn on the meter's decoder (Analyze → Decoder: UART, RS-232,
-  RS-485, DMX512, I2C, SPI, LIN or CAN), then **Decode** in the panel lists every decoded event with its time,
-  hex, ASCII and error flags. Off by default; while off the panel doesn't ask the meter for anything extra.
-- Export the full capture record as CSV, not just what's on screen.
+- **Protocol decoder:** pick the protocol and its settings in the panel's Decoder workspace (UART,
+  I²C, SPI, CAN and CAN FD, LIN, RS-232, RS-485/422, DMX512, and from OpenOSC 0.23.7 also 1-Wire,
+  Modbus RTU, WS2812, IR and MDIO). Every decoded event lands in a table you can filter, and you can
+  save the meter's own CSV. Needs OpenOSC 0.22.12 or newer; on older firmware you set the decoder up
+  on the meter and the panel shows its results.
+- **Two reference traces:** freeze the trace on screen, or load a CSV you exported earlier, and
+  compare it with the live signal.
+- **Export the full capture record**, not just what's on screen: as CSV, or as a PulseView (.sr)
+  session that opens in PulseView and sigrok-cli as is. A PNG of the screen is one click too.
 - **XY mode:** plot CH2 against CH1 for Lissajous figures, component curves or vector art. Anything with
   two analog outputs can draw on it, like a clock face from an ESP32 driving its two DACs into CH1 and CH2.
   Dots or lines; needs both channels on and OpenOSC 0.21.9 or newer.
@@ -119,20 +130,20 @@ wireless client at a time; USB takes priority.
 - **Your firmware stays untouched.** The panel never uploads firmware or restarts the device into
   Recovery, and refuses those commands in any spelling, from the console or from a script or AI
   agent driving the panel, so nobody can brick a device by accident.
-- **Four colour themes** for the whole app, charts included: Dark and Carbon, Datasheet and
-  Front Panel. By default the panel follows your system's dark/light setting (Dark or Datasheet)
-  and switches when the system does; pick a theme with the palette button to override it.
+- Dark and light colour themes. By default the panel follows your system's setting.
 - Install it as an app from the browser's address bar: no installer, and it works offline once
   you've opened it online.
 
 ## What you need
 
-- A **ZOYI ZT703S** with **OpenOSC 0.21.4 or newer** (tested on 0.21.4 to 0.21.19). Older or
-  unrecognised firmware gets a warning before connecting, and features it lacks stay off. The
-  **ZT706S** should work too, but nobody has tried it on real hardware yet. Reports welcome.
-- **OpenOSC 0.21.9 or newer is recommended:** the scope updates about three times faster,
+- A **ZOYI ZT703S** with **OpenOSC 0.21.4 or newer** (tested on 0.21.4 to 0.21.19, 0.22 and
+  0.23). Older or unrecognised firmware gets a warning before connecting, and features it lacks
+  stay off. The **ZT706S** should work too, but nobody has tried it on real hardware yet. Reports
+  welcome.
+- **The latest OpenOSC is recommended.** From 0.21.9 the scope updates about three times faster,
   short glitches stay visible on long captures, and the measurements come from the device
-  itself. Older firmware still works, with measurements computed in the browser.
+  itself. 0.22.12 speeds up the scope again and lets you set up the decoder from the panel.
+  0.23.7 adds more decoder protocols and the Wi-Fi signal level.
 - On the device: USB on in *Settings → Files & USB*, and performance profile 200/100 (faster
   profiles switch USB off).
 - **USB:** Chrome, Edge, Opera or Firefox 151+ on desktop. Safari and iOS have no Web Serial.
