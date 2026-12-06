@@ -1,6 +1,6 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
 import { fwHas, isBand, LINK_LABEL, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
-import { addMeas, measure, type Frame, type Meas, type MeasStat, type RecordWindow } from '../dsp';
+import { addMeas, measure, refsFromCsv, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
 import { sleep, type Reply, type Run } from '../link';
 import { sigrokSession } from '../srzip';
 import type { State } from '../store';
@@ -13,9 +13,33 @@ type Status = State['scopeStatus'];
 // meas: the readouts per channel (null: off), the device's own (WAV:MEAS?, firmware ≥ 0.21.9) with the
 // browser's rise time and pulse widths, all the browser's before that. stats: theirs since the last reset (dsp addMeas).
 // fft: every sample of one channel's screen window, for the spectrum; null with FFT off.
+// refs: the reference waveforms R1/R2 (view-only, never sent), kept for the page session, across reconnects.
 export const scopeData = {
   frames: [] as Frame[], meas: [null, null] as (Meas | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
+  refs: [null, null] as Refs,
 };
+
+// Refs are replaced, never mutated: the draw loop keys on their identity.
+const withRef = (ch: 0 | 1, f: Frame | null): Refs => (ch ? [scopeData.refs[0], f] : [f, scopeData.refs[1]]);
+
+// A copy of the channel's trace on screen; false when it has none yet. ponytail: the live frame's columns (1024,
+// 320 over a running wireless link); a full-rate read of the held record's window would keep detail when zoomed in.
+export function freezeRef(ch: 0 | 1) {
+  const f = scopeData.frames.find((x) => x.ch === ch);
+  if (!f) return false;
+  scopeData.refs = withRef(ch, { ...f, volts: f.volts.slice(), lo: f.lo?.slice(), hi: f.hi?.slice() });
+  return true;
+}
+
+export const clearRef = (ch: 0 | 1) => { scopeData.refs = withRef(ch, null); };
+
+// The app's own scope CSV: fills the slots it has a column for, keeps the others. Returns the refusal, if any.
+export function loadRefCsv(text: string) {
+  const r = refsFromCsv(text);
+  if ('error' in r) return r.error;
+  scopeData.refs = [r.refs[0] ?? scopeData.refs[0], r.refs[1] ?? scopeData.refs[1]];
+  return null;
+}
 const LIVE_PTS = 1024; // ~screen width
 // X-Y needs one sample per point, not columns: 8192 read in 46 ms vs PEAK 1024's 39 ms (ZT703S 0.21.19,
 // 32K window, two-DAC clock bench 2026-11-30); 16384 took 73 ms.
@@ -524,9 +548,11 @@ async function measureLive(got: Frame[], readUnder: string) {
   const changed = key !== statsOf.key, skip = changed && !(stopped && readUnder === key);
   if (changed) { statsOf.key = key; resetMeasStats(); }
   const stats = scopeData.stats; // Reset pressed while WAV:MEAS? is out: its replies are of the old run
-  const replies = desktop() ? await wavRun(got.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:MEAS? SCR']), 3000) : [];
+  // The channel WAV:SOUR already names first: one source change a pass, not two (each a device pass, capture paused).
+  const src = wavSent.get('WAV:SOUR'), order = [...got].sort((a, b) => +(`CHAN${b.ch + 1}` === src) - +(`CHAN${a.ch + 1}` === src));
+  const replies = desktop() ? await wavRun(order.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:MEAS? SCR']), 3000) : [];
   const meas = scopeData.meas.map((m, i) => (s.ch[i].on ? m : null)); // a channel whose frame failed keeps its last
-  got.forEach((f, k) => {
+  order.forEach((f, k) => {
     const host = measure(f), dev = parseMeas(replies[k]?.text ?? '');
     const m = dev ? { ...dev, rise: host.rise, pwid: host.pwid, nwid: host.nwid, pt: host.pt } : host;
     meas[f.ch] = m;
@@ -567,7 +593,7 @@ export async function scopeLoop(id: number) {
         if (get().workspace.scope === 'decoder') await decoderPass(st);
         else { st.decoder = false; await livePass(st); }
       } catch {
-        if (link.closed) break;
+        if (!alive(id)) break; // stopped meanwhile: no readWaiting on the way out (a stalled link takes seconds)
         st.geo = null;
         due.status = due.settings = 0;
         await readWaiting().catch(() => {});
@@ -611,7 +637,13 @@ async function livePass(st: Live) {
   if (!st.preview) await readHeld(st, got, complete, readUnder);
   if (!chans.length) await sleep(300);
   if (get().scopeStatus.stat === 'STOP') await sleep(250); // nothing new is coming
+  else if (hiddenOverAir()) await sleep(HIDDEN_PASS_MS);
 }
+
+// A hidden tab draws nothing: over Wi-Fi / BLE the loop leaves the module's link alone between passes. Readouts and
+// statistics keep coming, slower (Chrome runs this timer about once a second when hidden). USB: full rate.
+const HIDDEN_PASS_MS = 250;
+const hiddenOverAir = () => wireless() && typeof document !== 'undefined' && document.hidden === true;
 
 // The Decoder workspace reads no trace (no WAV:FRAM?, WAV:VIEW?, WAV:MEAS?): the scope's status and settings
 // for the capture bar, and the decoder. Entering it drops the trace, so a return to Trace reads like after a
@@ -795,7 +827,7 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
   });
 }
 
-function scopeCsv(got: Frame[]) {
+export function scopeCsv(got: Frame[]) {
   const n = Math.min(...got.map((f) => f.volts.length)), f0 = got[0];
   const head = ['time_s', ...got.map((f) => `CH${f.ch + 1}_V`)].join(',');
   const lines = new Array<string>(n);

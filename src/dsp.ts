@@ -541,3 +541,57 @@ export function xyPair(frames: Frame[]): [Frame, Frame] | null {
   const x = frames.find((f) => f.ch === 0), y = frames.find((f) => f.ch === 1);
   return x && y && !x.lo && !y.lo && x.seq === y.seq && x.volts.length === y.volts.length ? [x, y] : null;
 }
+
+export type Refs = readonly [Frame | null, Frame | null]; // R1 (CH1's scale), R2 (CH2's)
+const REF_MAX = 16384; // 200 KB a slot; a 1024-column screen can zoom 16× into it before steps show
+const REF_COLS = ['CH1_V', 'CH2_V'];
+
+// The app's own scope CSV (io/scope.ts scopeCsv: time_s, then CH1_V and/or CH2_V) back into reference frames.
+// Longer than REF_MAX rows: min/max buckets like a live PEAK frame, so a one-sample glitch stays visible.
+export function refsFromCsv(text: string): { refs: Refs } | { error: string } {
+  const lines = text.split(/\r?\n/);
+  while (lines.length && !lines.at(-1)) lines.pop();
+  const head = lines[0]?.split(',') ?? [], chs = refColumns(head), n = lines.length - 1;
+  if (!chs) return { error: 'not a scope CSV exported by this app (time_s, CH1_V, CH2_V)' };
+  if (n < 2) return { error: 'the file has fewer than two rows' };
+  const times = new Float64Array(n), cols = chs.map(() => new Float32Array(n));
+  for (let r = 0; r < n; r++) {
+    const bad = readRow(lines[r + 1], r, head.length, times, cols);
+    if (bad) return { error: `row ${r + 2}: ${bad}` };
+  }
+  const xinc = (times[n - 1] - times[0]) / (n - 1); // the 7-digit times make one row-to-row difference inexact
+  const refs: [Frame | null, Frame | null] = [null, null];
+  chs.forEach((ch, i) => { refs[ch] = reduced({ ch, seq: 0, xorig: times[0], xinc, volts: cols[i] }); });
+  return { refs };
+}
+
+// The channel of each column after time_s, or null for any other header.
+function refColumns(head: string[]) {
+  const chs = head.slice(1).map((h) => REF_COLS.indexOf(h) as 0 | 1 | -1);
+  const ok = head[0] === 'time_s' && chs.length > 0 && !chs.includes(-1) && new Set(chs).size === chs.length;
+  return ok ? (chs as (0 | 1)[]) : null;
+}
+
+function readRow(line: string, r: number, width: number, times: Float64Array, cols: Float32Array[]): string | null {
+  const cells = line.split(',');
+  if (cells.length !== width) return `${cells.length} cells, not ${width}`;
+  for (let c = 0; c < width; c++) {
+    const v = Number(cells[c]);
+    if (cells[c] === '' || !Number.isFinite(v)) return `"${cells[c]}" is not a number`;
+    if (c) cols[c - 1][r] = v;
+    else times[r] = v;
+  }
+  return null;
+}
+
+function reduced(f: Frame): Frame {
+  const n = f.volts.length, k = Math.ceil(n / REF_MAX);
+  if (k === 1) return f;
+  const m = Math.ceil(n / k), lo = new Float32Array(m), hi = new Float32Array(m), volts = new Float32Array(m);
+  for (let b = 0; b < m; b++) {
+    let mn = Infinity, mx = -Infinity;
+    for (let i = b * k, end = Math.min(n, i + k); i < end; i++) { const v = f.volts[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    lo[b] = mn; hi[b] = mx; volts[b] = (mn + mx) / 2;
+  }
+  return { ...f, xinc: f.xinc * k, volts, lo, hi };
+}

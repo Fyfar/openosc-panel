@@ -10,6 +10,10 @@ const dec = new TextDecoder();
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const IN_FLIGHT = 4; // the firmware parser's queue (scpi/parser.cpp)
+// Wireless: this many failed resyncs in a row (≥ ~17 s without an answer; module stalls last ≤ 6 s) close the
+// link, so the panel reconnects (onClose). A half-open WebSocket otherwise stays "connected" until TCP gives up.
+// USB never: a busy meter (Auto, CONF) is silent too, and an unplugged cable closes the port by itself.
+const DEAD_SYNCS = 4;
 
 export const VID = 0x0483;
 const PID = 0x572a;
@@ -70,6 +74,7 @@ export class Link {
   private waiter: (() => void) | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private mark = 0; // sync's last *ESE mark
+  private failedSyncs = 0; // in a row: while > 0 the stream may still hold late replies, so a batch resyncs first
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
   private transport: Transport | null = null;
@@ -93,6 +98,7 @@ export class Link {
     this.kind = t.kind;
     this.writer = t.writable.getWriter();
     this.head = this.tail = 0;
+    this.failedSyncs = 0;
     this.closed = false;
     this.opens++;
     this.pumpDone = this.pump(t.readable);
@@ -136,19 +142,28 @@ export class Link {
   take(): Reply | null {
     const b = this.buf, h = this.head, n = this.tail - h;
     if (n <= 0) return null;
-    if (b[h] === 0x23) {
-      if (n < 2) return null;
-      const d = b[h + 1] - 48;
-      if (n < 2 + d) return null;
-      const len = +dec.decode(b.subarray(h + 2, h + 2 + d)), end = h + 2 + d + len;
-      if (this.tail < end + 1) return null;
-      this.head = end + 1;
-      return { bin: b.slice(h + 2 + d, end) };
-    }
+    const block = b[h] === 0x23 ? this.block(h, n) : undefined;
+    if (block !== undefined) return block;
     const i = b.subarray(h, this.tail).indexOf(0x0a);
     if (i < 0) return null;
     this.head = h + i + 1;
     return { text: dec.decode(b.subarray(h, h + i)).replace(/\r$/, '') };
+  }
+
+  // The `#<1-9><length digits><bytes>` block at `h`: null while it is still arriving, undefined when no valid
+  // header starts there (then it is text). After a resync cleared the buffer mid-transfer, sample bytes can begin
+  // with '#': a NaN length once left every later take() answering '' and sync spinning without yielding.
+  private block(h: number, n: number): Reply | null | undefined {
+    const b = this.buf, d = b[h + 1] - 48;
+    if (n < 2) return null;
+    if (!(d >= 1 && d <= 9)) return undefined;
+    if (n < 2 + d) return null;
+    const digits = dec.decode(b.subarray(h + 2, h + 2 + d));
+    if (!/^\d+$/.test(digits)) return undefined;
+    const end = h + 2 + d + +digits;
+    if (this.tail < end + 1) return null;
+    this.head = end + 1;
+    return { bin: b.slice(h + 2 + d, end) };
   }
 
   // `timeout` counts from the last byte received, not from the call: a large reply over a slow link (a
@@ -176,9 +191,11 @@ export class Link {
   // Holds the FIFO chain for the whole of `fn`, so a multi-batch exchange (preamble, then data)
   // can't be interleaved by another caller. Inside `fn` use the `run` it is given: calling
   // link.run/q/texts there would wait for `fn` itself and deadlock.
+  // A job runs only on the connection it was queued for: a reconnect meanwhile refuses it.
   tx<T>(fn: (run: Run) => Promise<T>): Promise<T> {
+    const opens = this.opens;
     const job = this.chain.then(() => {
-      if (this.closed) throw new Error('not connected');
+      if (this.closed || this.opens !== opens) throw new Error('not connected');
       return fn((lines, timeout, each) => this.batch(lines, timeout, each));
     });
     this.chain = job.catch(() => {});
@@ -196,6 +213,16 @@ export class Link {
   // line is ever left half-received behind a blocking command (3 s of that resets the parser: -102).
   private async batch(lines: string[], timeout = 3000, each?: (r: Reply) => void): Promise<Reply[]> {
     if (lines.some(blockedHeader)) throw new Error('blocked: firmware commands are disabled in this panel');
+    if (this.failedSyncs) await this.resync();
+    try {
+      return await this.exchange(lines, timeout, each);
+    } catch (e) {
+      if (!this.closed) { console.warn('[openosc] no reply in time, resync:', lines.join('; ')); await this.resync().catch(() => {}); }
+      throw e;
+    }
+  }
+
+  private async exchange(lines: string[], timeout: number, each?: (r: Reply) => void): Promise<Reply[]> {
     const out: Reply[] = [], queries: number[] = [];
     let answered = -1, chunk: string[] = [];
     const answer = async () => {
@@ -205,23 +232,30 @@ export class Link {
       answered = at;
       each?.(r);
     };
-    try {
-      for (let i = 0; i < lines.length; i++) {
-        if (i - answered > IN_FLIGHT && queries.length) {
-          await this.send(chunk);
-          chunk = [];
-          while (i - answered > IN_FLIGHT && queries.length) await answer();
-        }
-        chunk.push(lines[i]);
-        if (lines[i].includes('?')) queries.push(i);
+    for (let i = 0; i < lines.length; i++) {
+      if (i - answered > IN_FLIGHT && queries.length) {
+        await this.send(chunk);
+        chunk = [];
+        while (i - answered > IN_FLIGHT && queries.length) await answer();
       }
-      await this.send(chunk);
-      while (queries.length) await answer();
-    } catch (e) {
-      if (!this.closed) { console.warn('[openosc] no reply in time, resync:', lines.join('; ')); await this.sync(3); }
-      throw e;
+      chunk.push(lines[i]);
+      if (lines[i].includes('?')) queries.push(i);
     }
+    await this.send(chunk);
+    while (queries.length) await answer();
     return out;
+  }
+
+  // A resync that got no answer leaves the stalled batch's replies (and its own *IDN? answers) to land later,
+  // each one answering a later query for good (the count still matches, so nothing times out): the next batch
+  // resyncs first, and sends nothing until one succeeds. Throws 'timeout' while the meter stays silent.
+  private async resync() {
+    if (await this.sync(3)) { this.failedSyncs = 0; return; }
+    if (++this.failedSyncs >= DEAD_SYNCS && this.kind !== 'usb' && !this.closed) {
+      console.warn(`[openosc] no answer through ${DEAD_SYNCS} resyncs: closing the link to reconnect`);
+      void this.close();
+    }
+    throw new Error('timeout');
   }
 
   // A reply that arrives after its query timed out would answer the next query, and every later

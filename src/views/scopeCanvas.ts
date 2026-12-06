@@ -1,7 +1,7 @@
 // The Y-T trace canvas: grid, traces, level and trigger markers, cursors (X-Y: ScopeXy's drawXy).
 // Pure drawing from the frames and settings it is given; Scope's useDrawLoop decides when.
 import { decidesHigh, isBand, TIMEBASES, vdiv } from '../device';
-import { triggered, type Frame, type RecordWindow } from '../dsp';
+import { triggered, type Frame, type RecordWindow, type Refs } from '../dsp';
 import type { Channel, CursorMode, State, XyStyle } from '../store';
 import { colors } from '../theme';
 import { strokeGrid } from '../ui';
@@ -17,8 +17,8 @@ export type Cur = Record<CurLine, number> & { drag: CurLine | null };
 export const hasT = (m: CursorMode) => m === 'T' || m === 'TV';
 export const hasV = (m: CursorMode) => m === 'V' || m === 'TV';
 
-// xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors).
-export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null) {
+// xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors, no references).
+export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null) {
   const dpr = devicePixelRatio || 1;
   const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
   if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -34,7 +34,9 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], c
   // ponytail: no zoom into the full record yet.
   const f0 = frames[0], { t0, span } = timeWindow(s, f0);
   if (f0?.win && !rolls(s, f0)) recordGaps(g, W, H, f0.win, dpr);
-  for (const f of frames) drawTrace(g, W, H, f, s.ch[f.ch], t0, span, dpr);
+  // References under the live traces, each on its channel's scale whether that channel is on or not.
+  for (const r of refs) if (r) drawTrace(g, W, H, r, yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', t0, span, dpr);
+  for (const f of frames) drawTrace(g, W, H, f, yOf(H, s.ch[f.ch]), colors().ch[f.ch], 'live', t0, span, dpr);
   drawMarkers(g, W, H, s, dpr);
   if (!frames.length) waiting(g, W, H, dpr);
   if (cursors !== 'OFF') drawCursors(g, W, H, cur, cursors, dpr);
@@ -54,9 +56,10 @@ const rolls = (s: State['scope'], f: Frame) => isRolling(s) && !triggered(f);
 
 // The time span across the plot: the frame's own window. Roll (Auto, ≥ 200 ms/div) fills from the
 // right: a record still shorter than the screen ends at its right edge, at the real timebase, as on the device.
+// No frame: time 0 (the trigger) at the trigger point, where a frame would put it (references still show).
 export function timeWindow(s: State['scope'], f0: Frame | undefined) {
   const screen = 10 * TIMEBASES[s.tb];
-  if (!f0) return { t0: 0, span: screen };
+  if (!f0) return { t0: -(s.trig.pos / 100) * screen, span: screen };
   const fspan = f0.xinc * f0.volts.length, w = f0.win;
   if (rolls(s, f0) && fspan < screen) return { t0: f0.xorig + fspan - screen, span: screen };
   return w ? { t0: f0.xorig + (w.start - w.first) * w.interval, span: w.len * w.interval } : { t0: f0.xorig, span: fspan };
@@ -105,18 +108,39 @@ function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number
   g.stroke();
 }
 
+// Volts → canvas Y on a channel's V/div and position. Unclamped: a line off the edge keeps its slope (the canvas
+// clips); markers clamp it themselves.
+const yOf = (H: number, ch: Channel) => {
+  const vd = vdiv(ch), offs = ch.offsetDiv * vd, dy = H / 8;
+  return (v: number) => H / 2 - ((v + offs) / vd) * dy;
+};
+
 // Samples wider apart than a pixel (undecimated) are joined by lines: the device's default Linear (its
 // Sinc/Spline choice has no SCPI to read). Otherwise min/max of the samples (or PEAK buckets) per pixel column.
-function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, ch: Channel, t0: number, span: number, dpr: number) {
-  const vd = vdiv(ch), offs = ch.offsetDiv * vd, dy = H / 8;
-  const Y = (v: number) => H / 2 - ((v + offs) / vd) * dy; // unclamped: a line off the edge keeps its slope (the canvas clips)
-  g.strokeStyle = colors().ch[f.ch];
-  g.lineWidth = 1.3 * dpr;
+// 'ref': a reference waveform, dimmed and dashed so it reads apart from the live trace of the same colour. A live
+// trace is read again for each window; a reference keeps its points, so zoomed in past them it is joined too:
+// as columns, a PEAK bucket holding an edge would fill its whole width from min to max (owner bench 0.38.0).
+function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, Y: (v: number) => number, color: string, style: 'live' | 'ref', t0: number, span: number, dpr: number) {
+  const ref = style === 'ref';
+  g.strokeStyle = ref ? color + '73' : color; // 45 %: dimmer than the live trace (owner bench 0.38.0)
+  g.lineWidth = (ref ? 1 : 1.3) * dpr;
+  g.setLineDash(ref ? [4 * dpr, 3 * dpr] : []);
   g.beginPath(); // the first lineTo on an empty path is a moveTo (canvas spec)
-  const sparse = f.win && f.xinc < 1.5 * f.win.interval && (f.xinc / span) * W > 1;
-  if (sparse) for (let i = 0; i < f.volts.length; i++) g.lineTo(((f.xorig + i * f.xinc - t0) / span) * W, Y(f.volts[i]));
+  const sparse = (ref || (f.win && f.xinc < 1.5 * f.win.interval)) && (f.xinc / span) * W > 1;
+  if (sparse) joined(g, W, f, t0, span, Y);
   else columns(g, W, H, f, t0, span, Y);
   g.stroke();
+  g.setLineDash([]);
+}
+
+// Points on screen (and one past each edge) joined; a PEAK bucket is a stroke from its min to its max at its centre.
+function joined(g: CanvasRenderingContext2D, W: number, f: Frame, t0: number, span: number, Y: (v: number) => number) {
+  const n = f.volts.length, mid = f.lo ? 0.5 : 0, x = (i: number) => ((f.xorig + (i + mid) * f.xinc - t0) / span) * W;
+  const first = Math.max(0, Math.floor((t0 - f.xorig) / f.xinc) - 1), end = Math.min(n, Math.ceil((t0 + span - f.xorig) / f.xinc) + 1);
+  for (let i = first; i < end; i++) {
+    if (f.lo && f.hi) { g.lineTo(x(i), Y(f.lo[i])); g.lineTo(x(i), Y(f.hi[i])); }
+    else g.lineTo(x(i), Y(f.volts[i]));
+  }
 }
 
 function columns(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, t0: number, span: number, Y: (v: number) => number) {
@@ -145,11 +169,9 @@ function levelLine(g: CanvasRenderingContext2D, W: number, y: number, color: str
 }
 
 function drawMarkers(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], dpr: number) {
-  const dy = H / 8;
   s.ch.forEach((ch, i) => {
     if (!ch.on) return;
-    const vd = vdiv(ch), offs = ch.offsetDiv * vd;
-    const Y = (v: number) => H / 2 - ((v + offs) / vd) * dy;
+    const Y = yOf(H, ch);
     const color = colors().ch[i];
     marker(g, 0, clampY(Y(0), H), color, String(i + 1), 'right', dpr);
     if (s.trig.src !== i + 1) return;

@@ -1,8 +1,8 @@
 import { clsx } from 'clsx';
-import { AudioWaveform, ChevronDown, Crosshair, Info, Download, FileSpreadsheet, ImageDown, Keyboard, ListChecks, RotateCcw, Sparkles, Waves, Zap, type LucideIcon } from 'lucide-react';
+import { AudioWaveform, ChevronDown, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, ImageDown, Keyboard, Layers, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
-import { approxFreq } from '../dsp';
+import { approxFreq, type Refs } from '../dsp';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
 import { useDev, type Channel, type CursorMode, type State } from '../store';
@@ -35,6 +35,7 @@ export function Scope() {
   const { xy, cursors: shownCursors, fft: showFft } = useShown();
   const [toast, setToast] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const [refs, setRefs] = useState(io.scopeData.refs); // the labels' and menu's copy; RefMenu sets both
   const canvas = useRef<HTMLCanvasElement>(null);
   const cur = useRef<Cur>({ a: 0.3, b: 0.7, ya: 0.3, yb: 0.55, drag: null });
   const fftCanvas = useRef<HTMLCanvasElement>(null);
@@ -85,7 +86,7 @@ export function Scope() {
             <Btn onClick={() => void auto()}><Sparkles size={13} /> Auto</Btn>
           </CaptureButtons>
           {toast && <span className="text-xs text-muted">{toast}</span>}
-          <PlotTools onExport={(fmt) => void save(fmt)} />
+          <PlotTools onExport={(fmt) => void save(fmt)} refs={refs} onRefs={() => setRefs(io.scopeData.refs)} say={say} />
         </div>
 
         <div className="relative overflow-hidden rounded-lg border border-border bg-plot">
@@ -97,7 +98,7 @@ export function Scope() {
             onPointerUp={onPointer}
             className={canvasClass(showFft, shownCursors, xy)}
           />
-          <ChannelLabels s={s} xy={xy} />
+          <ChannelLabels s={s} xy={xy} refs={refs} />
           {picking && <MeasPicker onClose={closePicker} />}
         </div>
 
@@ -130,18 +131,19 @@ const canvasClass = (short: boolean, cursors: CursorMode, xy: boolean) => clsx(
   xy ? 'mx-auto aspect-5/4 max-w-full' : 'w-full', // X-Y: square divisions, so a circle stays round
 );
 
-function ChannelLabels({ s, xy }: { s: State['scope']; xy: boolean }) {
+function ChannelLabels({ s, xy, refs }: { s: State['scope']; xy: boolean; refs: Refs }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
       {s.ch.map((c, i) => c.on && (
         <span key={i} style={{ color: CH_COLOR[i] }}>{xy && (i ? 'Y ' : 'X ')}CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}</span>
       ))}
+      {!xy && refs.map((r, i) => r && <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={`Reference on CH${i + 1}'s scale`}>R{i + 1}</span>)}
     </div>
   );
 }
 
-// The view tools: Y-T/XY first; cursors and FFT only in Y-T.
-function PlotTools({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
+// The view tools: Y-T/XY first; cursors, FFT and references only in Y-T.
+function PlotTools({ onExport, refs, onRefs, say }: { onExport: (fmt: ExportFmt) => void; refs: Refs; onRefs: () => void; say: (m: string) => void }) {
   const cursors = useDev((st) => st.cursors);
   const fft = useDev((st) => st.fft);
   const xy = useDev((st) => st.xy);
@@ -152,6 +154,7 @@ function PlotTools({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
       {!xy && <>
         <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
+        <RefMenu refs={refs} onChange={onRefs} say={say} />
       </>}
       <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted"><Keyboard size={15} /></span>
       <ExportMenu onExport={onExport} />
@@ -185,6 +188,52 @@ function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
           </button>
         ))}
       </div>
+    </>
+  );
+}
+
+const MENU_ITEM = 'flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-left hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent';
+
+// Reference waveforms R1/R2 (io.scopeData.refs): the trace on screen held, or this app's CSV export loaded back.
+function RefMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void; say: (m: string) => void }) {
+  const ch = useDev((st) => st.scope.ch);
+  const menu = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null);
+  const pick = (act: () => string | null | void) => {
+    menu.current?.hidePopover();
+    const msg = act();
+    onChange();
+    if (msg) say(msg);
+  };
+  const load = async (f: File) => {
+    const err = io.loadRefCsv(await f.text());
+    onChange();
+    say(err ? `${f.name}: ${err}` : `${f.name} loaded`);
+  };
+  const items: { Icon: LucideIcon; label: string; hint: string; off: boolean; act: () => void }[] = [
+    ...([0, 1] as const).map((i) => ({
+      Icon: Snowflake, label: `Freeze CH${i + 1} as R${i + 1}`, hint: `The CH${i + 1} trace on screen`, off: !ch[i].on,
+      act: () => pick(() => (io.freezeRef(i) ? null : `No CH${i + 1} trace to freeze yet`)),
+    })),
+    { Icon: FileUp, label: 'Load CSV…', hint: 'A CSV exported here: CH1 → R1, CH2 → R2', off: false, act: () => { menu.current?.hidePopover(); file.current?.click(); } },
+    ...([0, 1] as const).map((i) => ({ Icon: Eraser, label: `Clear R${i + 1}`, hint: '', off: !refs[i], act: () => pick(() => io.clearRef(i)) })),
+  ];
+  return (
+    <>
+      <Btn popoverTarget="scope-refs" title="Reference waveforms: hold a trace to compare against" className="[anchor-name:--refs]">
+        <Layers size={13} /> Reference <ChevronDown size={12} />
+      </Btn>
+      <div ref={menu} id="scope-refs" popover="auto" className="inset-auto mt-1 mr-0 w-64 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--refs] [position-area:bottom_span-left]">
+        {items.map(({ Icon, label, hint, off, act }) => (
+          <button key={label} disabled={off} onClick={act} className={MENU_ITEM}>
+            <Icon size={15} className="shrink-0 text-muted" />
+            <span className="flex flex-col">
+              <span className="font-semibold">{label}</span>
+              {hint && <span className="text-[11px] text-muted">{hint}</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+      <input ref={file} type="file" accept=".csv,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void load(f); }} />
     </>
   );
 }
@@ -312,10 +361,10 @@ function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const st = useDev.getState(), c = ref.current!, k = cur.current;
-      const now = [io.scopeData.frames, st.scope, st.cursors, st.xy, st.xyStyle, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
+      const now = [io.scopeData.frames, io.scopeData.refs, st.scope, st.cursors, st.xy, st.xyStyle, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
       if (now.every((v, i) => v === last[i])) return;
       last = now;
-      draw(c, st.scope, io.scopeData.frames, k, st.cursors, st.xy ? st.xyStyle : null);
+      draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, k, st.cursors, st.xy ? st.xyStyle : null);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
@@ -364,6 +413,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
     }
     add(parts, '   ', colors().ch[i]);
   });
+  if (!xy) io.scopeData.refs.forEach((r, i) => r && add([`R${i + 1} (dashed): reference on CH${i + 1}'s scale`], ' ', colors().ch[i]));
   if (withFft) {
     const fft = fftPngText();
     add(fft.cells, '   ', colors().fft);
