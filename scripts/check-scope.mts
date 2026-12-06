@@ -13,7 +13,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false }; // roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
+  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, meas2: '' }; // meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -58,6 +58,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   decoder.on = true;
   const wave: Record<string, () => Answer> = {
     'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew + (knob.drift ? reads.length : 0))), 'WAV:DATA?': data, 'WAV:FRAM?': () => frame(),
+    'WAV:MEAS? SCR': () => (knob.meas2 && w.src === 'CHAN2' ? cfg['WAV:MEAS? SCR'].replace(/^[^,]*/, knob.meas2) : cfg['WAV:MEAS? SCR']),
     // 0.22.7: the record is released once staged; -200 (NAN) when the WAV:MEAS? workspace is busy
     ...Object.fromEntries([320, 1024].map((n) => [`WAV:VIEW? ${n}`, () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop, n }), frame(n)))])),
     // 0.22.9 grouped reads, from the same answers (cutField / extraField: a later firmware's list)
@@ -850,6 +851,41 @@ await withScope({ fft: false, decoder: true, fw: '0.22.15' }, async (s) => {
   }
   check(2);
   await link.close();
+}
+
+// --- both channels' readouts: one WAV:SOUR a pass, from the source already set (each is a device pass while the
+// record is held), and each channel still gets its own readout -----------------------------------------------
+await withScope({ fft: false }, async (s) => {
+  s.knob.meas2 = '2000';
+  await until(() => scopeData.meas[1]?.freq === 2000, 'CH2 readout', 3000);
+  const from = s.dev.written.length;
+  await sleep(1500);
+  const sent = s.dev.written.slice(from), passes = sent.filter((c) => c === 'WAV:MEAS? SCR').length / 2;
+  const sours = sent.filter((c) => c.startsWith('WAV:SOUR ')).length;
+  assert.ok(passes >= 3 && sours <= passes + 1, `${sours} WAV:SOUR for ${passes} readout passes`);
+  assert.deepEqual([scopeData.meas[0]?.freq, scopeData.meas[1]?.freq], [1000, 2000], 'each channel its own readout');
+  check(2);
+});
+
+// --- a hidden tab over Wi-Fi paces the live loop (nothing is drawn; the module's bandwidth is shared) -------------
+{
+  const doc = globalThis as { document?: { hidden?: boolean } };
+  const rate = async (hidden: boolean) => {
+    let n = 0;
+    await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
+      link.kind = 'wifi';
+      doc.document!.hidden = hidden;
+      await sleep(300);
+      const v0 = s.views.length;
+      await sleep(1500);
+      n = s.views.length - v0;
+    });
+    doc.document!.hidden = false;
+    return n;
+  };
+  const shown = await rate(false), hidden = await rate(true);
+  assert.ok(hidden > 0 && hidden <= 20 && shown > 2 * hidden, `previews in 1.5 s: ${shown} shown, ${hidden} hidden`);
+  check();
 }
 
 passed('check-scope');

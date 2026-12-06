@@ -325,11 +325,15 @@ async function closeUnused() {
   set({ link: 'disconnected' });
 }
 
+// A loop on a silent meter (Wi-Fi stall) would hold Disconnect through its timeouts, resyncs and WAV:SNAP (~20 s):
+// past this the link closes under it, which ends its read at once. The meter drops a held frame after 10 s itself.
+const DISCONNECT_WAIT_MS = 1500;
+
 export async function disconnect() {
   session++;
   wireless = null;
-  await stopLoop();
-  if ((decoderShown() || leaveOwed) && get().link === 'connected') await leave(true);
+  const stopped = await Promise.race([stopLoop().then(() => true), sleep(DISCONNECT_WAIT_MS).then(() => false)]);
+  if (stopped && (decoderShown() || leaveOwed) && get().link === 'connected') await leave(true);
   expectClose = true;
   await link.close();
   // Its onLinkClosed has run by now (close waits for the read loop); during a switch or reconnect it

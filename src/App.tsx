@@ -440,13 +440,19 @@ function ScreenshotDialog() {
   const [ms, setMs] = useState(0);
   const [size, setSize] = useState('');
   const img = useRef<HTMLImageElement>(null);
+  const open = useRef(true); // closed while DISP:DATA? was out: no blob URL that no cleanup would revoke
   const take = async () => {
     const t = performance.now();
     const blob = await io.screenshot();
+    if (!open.current) return;
     setMs(Math.round(performance.now() - t));
     setUrl(blob ? URL.createObjectURL(blob) : null);
   };
-  useEffect(() => { void take(); }, []);
+  useEffect(() => {
+    open.current = true; // StrictMode mounts twice
+    void take();
+    return () => { open.current = false; };
+  }, []);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]); // the BMP leaves with the dialog
   const close = () => useDev.getState().set({ shot: false });
   const model = useDev((s) => s.model);

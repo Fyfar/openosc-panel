@@ -548,9 +548,11 @@ async function measureLive(got: Frame[], readUnder: string) {
   const changed = key !== statsOf.key, skip = changed && !(stopped && readUnder === key);
   if (changed) { statsOf.key = key; resetMeasStats(); }
   const stats = scopeData.stats; // Reset pressed while WAV:MEAS? is out: its replies are of the old run
-  const replies = desktop() ? await wavRun(got.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:MEAS? SCR']), 3000) : [];
+  // The channel WAV:SOUR already names first: one source change a pass, not two (each a device pass, capture paused).
+  const src = wavSent.get('WAV:SOUR'), order = [...got].sort((a, b) => +(`CHAN${b.ch + 1}` === src) - +(`CHAN${a.ch + 1}` === src));
+  const replies = desktop() ? await wavRun(order.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:MEAS? SCR']), 3000) : [];
   const meas = scopeData.meas.map((m, i) => (s.ch[i].on ? m : null)); // a channel whose frame failed keeps its last
-  got.forEach((f, k) => {
+  order.forEach((f, k) => {
     const host = measure(f), dev = parseMeas(replies[k]?.text ?? '');
     const m = dev ? { ...dev, rise: host.rise, pwid: host.pwid, nwid: host.nwid, pt: host.pt } : host;
     meas[f.ch] = m;
@@ -591,7 +593,7 @@ export async function scopeLoop(id: number) {
         if (get().workspace.scope === 'decoder') await decoderPass(st);
         else { st.decoder = false; await livePass(st); }
       } catch {
-        if (link.closed) break;
+        if (!alive(id)) break; // stopped meanwhile: no readWaiting on the way out (a stalled link takes seconds)
         st.geo = null;
         due.status = due.settings = 0;
         await readWaiting().catch(() => {});
@@ -635,7 +637,13 @@ async function livePass(st: Live) {
   if (!st.preview) await readHeld(st, got, complete, readUnder);
   if (!chans.length) await sleep(300);
   if (get().scopeStatus.stat === 'STOP') await sleep(250); // nothing new is coming
+  else if (hiddenOverAir()) await sleep(HIDDEN_PASS_MS);
 }
+
+// A hidden tab draws nothing: over Wi-Fi / BLE the loop leaves the module's link alone between passes. Readouts and
+// statistics keep coming, slower (Chrome runs this timer about once a second when hidden). USB: full rate.
+const HIDDEN_PASS_MS = 250;
+const hiddenOverAir = () => wireless() && typeof document !== 'undefined' && document.hidden === true;
 
 // The Decoder workspace reads no trace (no WAV:FRAM?, WAV:VIEW?, WAV:MEAS?): the scope's status and settings
 // for the capture bar, and the decoder. Entering it drops the trace, so a return to Trace reads like after a

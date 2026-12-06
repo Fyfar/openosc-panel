@@ -55,7 +55,7 @@ export function enterDecoder() {
 // ponytail: a closed tab or a reload can't send it; the decoder then stays on until the next leave.
 export async function leaveDecoder(quick = false) {
   if (!decSetup() || link.closed) return;
-  await ctl(['DEC:PROT OFF'], quick ? 1000 : 3000, quick);
+  await ctl(['DEC:PROT OFF'], quick ? 1000 : undefined, quick);
   remote('dec', { prot: 'OFF' }, true);
   set({ decoder: null });
 }
