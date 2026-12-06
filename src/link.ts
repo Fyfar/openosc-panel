@@ -69,6 +69,7 @@ export class Link {
   private tail = 0;
   private waiter: (() => void) | null = null;
   private chain: Promise<unknown> = Promise.resolve();
+  private mark = 0; // sync's last *ESE mark
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
   private transport: Transport | null = null;
@@ -217,7 +218,7 @@ export class Link {
       await this.send(chunk);
       while (queries.length) await answer();
     } catch (e) {
-      if (!this.closed) await this.sync(3);
+      if (!this.closed) { console.warn('[openosc] no reply in time, resync:', lines.join('; ')); await this.sync(3); }
       throw e;
     }
     return out;
@@ -225,21 +226,35 @@ export class Link {
 
   // A reply that arrives after its query timed out would answer the next query, and every later
   // one, shifted by one. So: ask *IDN? and skip whatever comes first until the OpenOSC answer.
+  // Then a mark of this try's own (*ESE, unused by the panel, 0.20+), sent once an *IDN? answer is in (not
+  // with it: the parser's 4-line queue may still hold the failed batch): over a stalled link an earlier try's
+  // answer lands late, and taken for this one's it would leave one reply over for good.
   // Returns that answer, or null when it never came.
   private async sync(tries: number): Promise<string | null> {
     for (let i = 0; i < tries && !this.closed; i++) {
       try {
-        await this.send(['*IDN?']);
-        for (const end = performance.now() + 1000; ;) {
-          const r = await this.next(Math.max(1, end - performance.now()));
-          if (r.text?.startsWith('OpenOSC')) return r.text;
-        }
+        return await this.syncTry(String((this.mark = (this.mark % 255) + 1)));
       } catch {
         await sleep(400); // let a late reply land, then drop it and any half-received block
         this.head = this.tail = 0;
       }
     }
     return null;
+  }
+
+  // Throws when 1 s passes with no answer (from the send, then from the mark's send).
+  private async syncTry(mark: string): Promise<string> {
+    await this.send(['*IDN?']);
+    let idn: string | null = null, end = performance.now() + 1000;
+    for (let marked = false; ;) {
+      const r = await this.next(Math.max(1, end - performance.now()));
+      if (idn && r.text === mark) return idn;
+      idn = r.text?.startsWith('OpenOSC') ? r.text : null;
+      if (!idn || marked) continue;
+      marked = true;
+      end = performance.now() + 1000;
+      await this.send([`*ESE ${mark}`, '*ESE?']);
+    }
   }
 
   // Handshake after open: the first query after enumeration may be lost, and after a page reload

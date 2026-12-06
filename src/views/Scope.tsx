@@ -1,16 +1,16 @@
 import { clsx } from 'clsx';
-import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Keyboard, ListChecks, Play, RotateCcw, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
+import { Crosshair, Info, Download, ImageDown, Keyboard, ListChecks, RotateCcw, Sparkles, Waves, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, probesFor, TIMEBASES, vdiv, VDIV_MV, XY_TB_MAX } from '../device';
+import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
 import { approxFreq } from '../dsp';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
-import { useDev, type Channel, type CursorMode, type ScopeFold, type State } from '../store';
+import { useDev, type Channel, type CursorMode, type State } from '../store';
 import { colors } from '../theme';
-import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, Toggle, typingIn } from '../ui';
-import { DecodePanel } from './ScopeDecode';
+import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, Toggle } from '../ui';
+import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
 import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
-import { TriggerBody, trigText } from './ScopeTrigger';
+import { trigText } from './ScopeTrigger';
 import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
 import { useShown, useXyGuard, XyControls } from './ScopeXy';
 import { draw, hasT, hasV, isRolling, timeWindow, type Cur, type CurLine } from './scopeCanvas';
@@ -32,7 +32,7 @@ export function Scope() {
   const srate = useDev((st) => st.scopeStatus.srate);
   const halved = genHalvesScope(useDev((st) => st.model), useDev((st) => st.gen));
   const patch = useDev((st) => st.patch);
-  const { xy, cursors: shownCursors, fft: showFft, decode: showDecode } = useShown();
+  const { xy, cursors: shownCursors, fft: showFft } = useShown();
   const [toast, setToast] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -46,7 +46,6 @@ export function Scope() {
     ch[i] = { ...ch[i], ...p };
     set({ ch });
   };
-  const stopped = stat === 'STOP';
   const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), ms); };
   const auto = async () => { setToast('Auto setup… (frame reads paused)'); say(await io.scopeAuto(), 4000); };
   const closePicker = useCallback(() => setPicking(false), []);
@@ -54,7 +53,7 @@ export function Scope() {
 
   useDrawLoop(canvas, cur);
   useXyGuard();
-  useScopeKeys(say);
+  useScopeKeys(say, true);
 
   const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (shownCursors === 'OFF') return;
@@ -76,13 +75,10 @@ export function Scope() {
     <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
       <div className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Btn tone={stopped ? 'danger' : 'success'} active className="w-24" title="Run / Stop (Space)" onClick={() => void (stopped ? io.scopeRun() : io.scopeStop())}>
-            {stopped ? <><Square size={12} /> Stopped</> : <><Play size={12} /> Running</>}
-          </Btn>
-          <Btn onClick={() => void io.scopeSingle()} active={s.sweep === 'SING'} title="Single (S)"><StepForward size={13} /> Single</Btn>
-          <Btn onClick={() => void io.scopeForce()} disabled={stat !== 'WAIT'} title="TFORce"><Zap size={13} /> Force</Btn>
-          <Btn onClick={() => void auto()}><Sparkles size={13} /> Auto</Btn>
-          <span className={clsx('rounded border px-2 py-0.5 font-mono text-xs font-semibold', statClass(stat))}>{stat}</span>
+          <CaptureButtons>
+            <Btn onClick={() => void io.scopeForce()} disabled={stat !== 'WAIT'} title="TFORce"><Zap size={13} /> Force</Btn>
+            <Btn onClick={() => void auto()}><Sparkles size={13} /> Auto</Btn>
+          </CaptureButtons>
           {toast && <span className="text-xs text-muted">{toast}</span>}
           <PlotTools onCsv={() => void csv()} onPng={() => savePng(canvas.current!, showFft ? fftCanvas.current : null)} />
         </div>
@@ -101,7 +97,6 @@ export function Scope() {
         </div>
 
         {showFft && <SpectrumPanel canvas={fftCanvas} />}
-        {showDecode && <DecodePanel />}
 
         <Measurements cur={cur} onDrag={onDrag} onPick={() => setPicking(true)} />
       </div>
@@ -111,56 +106,6 @@ export function Scope() {
   );
 }
 
-
-const KEYS_HELP = 'Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1/2 pick the channel for ↑/↓';
-
-// Hands on the probes: the keys step the same lists as the sidebar steppers (← → and ↓ ↑ as its ‹ ›).
-// Same guards as the generator's type-to-focus: no modifier key, not typing in a field, no dialog open.
-function useScopeKeys(say: (m: string) => void) {
-  const sel = useRef<0 | 1>(0);
-  const toast = useRef(say);
-  toast.current = say;
-  useEffect(() => {
-    const say = (m: string) => toast.current(m);
-    const onKey = (e: KeyboardEvent) => {
-      const st = useDev.getState();
-      const field = typingIn(e);
-      const slider = (e.target as Element).matches('input[type="range"]'); // its own arrow keys
-      const dialog = document.querySelector('[role="dialog"]') !== null; // the Measure picker
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || field || dialog || st.shot || st.lease || st.link !== 'connected') return;
-      const s = st.scope, i = sel.current, arrow = e.key.startsWith('Arrow');
-      if (arrow && slider) return;
-      const step = (k: number, n: number, d: number) => Math.min(n - 1, Math.max(0, k + d));
-      const vdiv = (d: number) => {
-        if (!s.ch[i].on) return say(`CH${i + 1} is off`);
-        const ch = [...s.ch] as [Channel, Channel];
-        ch[i] = { ...ch[i], vdivMv: VDIV_MV[step(VDIV_MV.indexOf(ch[i].vdivMv), VDIV_MV.length, d)] };
-        st.patch('scope', { ch });
-      };
-      const tb = (d: number) => st.patch('scope', { tb: step(s.tb, st.xy ? XY_TB_MAX + 1 : TIMEBASES.length, d) });
-      const once = (f: () => void) => { if (!e.repeat) f(); };
-      const act: Record<string, () => void> = {
-        ' ': () => once(() => void (st.scopeStatus.stat === 'STOP' ? io.scopeRun() : io.scopeStop())),
-        s: () => once(() => void io.scopeSingle()),
-        ArrowLeft: () => tb(-1), ArrowRight: () => tb(1), ArrowDown: () => vdiv(-1), ArrowUp: () => vdiv(1),
-        1: () => { sel.current = 0; say('CH1: ↑/↓ step its Volts/div'); },
-        2: () => { sel.current = 1; say('CH2: ↑/↓ step its Volts/div'); },
-      };
-      const run = act[e.key.length === 1 ? e.key.toLowerCase() : e.key];
-      if (!run) return;
-      e.preventDefault(); // no page scroll, and Space doesn't also click the focused button
-      run();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-}
-
-// A slow record's progress; re-renders with each status poll, which is what moves the seconds.
-const STAT_CLASS: Record<string, string> = {
-  TD: 'border-success/40 text-success', RUN: 'border-success/40 text-success', AUTO: 'border-amber/40 text-amber', WAIT: 'border-amber/40 text-amber', STOP: 'border-danger/40 text-danger',
-};
-const statClass = (stat: string) => STAT_CLASS[stat] ?? 'border-border text-muted';
 
 function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; halved: boolean }) {
   const tb = TIMEBASES[s.tb];
@@ -190,11 +135,10 @@ function ChannelLabels({ s, xy }: { s: State['scope']; xy: boolean }) {
   );
 }
 
-// The view tools: Y-T/XY first; cursors, FFT and Decode only in Y-T.
+// The view tools: Y-T/XY first; cursors and FFT only in Y-T.
 function PlotTools({ onCsv, onPng }: { onCsv: () => void; onPng: () => void }) {
   const cursors = useDev((st) => st.cursors);
   const fft = useDev((st) => st.fft);
-  const decode = useDev((st) => st.decode);
   const xy = useDev((st) => st.xy);
   const setView = useDev((st) => st.set);
   return (
@@ -203,7 +147,6 @@ function PlotTools({ onCsv, onPng }: { onCsv: () => void; onPng: () => void }) {
       {!xy && <>
         <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
-        <Btn active={decode} title="Show the meter's protocol decoder result" onClick={() => setView({ decode: !decode })}><Binary size={13} /> Decode</Btn>
       </>}
       <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted"><Keyboard size={15} /></span>
       <Btn title="Fetch the full record and save CSV" onClick={onCsv}><Download size={13} /> CSV</Btn>
@@ -239,79 +182,26 @@ function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: P
   );
 }
 
-// A sidebar section that folds to one line of its current values; each opens and closes on its own.
-// `tail` is a control shown in the header while open, in place of the summary.
-function Fold({ title, summary, open, onToggle, color, lead, tail, children }: {
-  title: string; summary: string; open: boolean; onToggle: () => void; color?: string; lead?: React.ReactNode; tail?: React.ReactNode; children: React.ReactNode;
-}) {
-  return (
-    <section className="rounded-lg border border-border bg-panel" style={{ borderColor: open && color ? `color-mix(in srgb, ${color} 33.33%, transparent)` : undefined }}>
-      <div className="flex items-center gap-2 px-3">
-        {lead}
-        <button onClick={onToggle} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-2 py-2.5 text-left text-sm font-semibold">
-          <ChevronRight size={14} className={clsx('shrink-0 text-muted transition-transform', open && 'rotate-90')} />
-          <span style={{ color }}>{title}</span>
-          {!open && <span className="ml-auto truncate font-mono text-[11px] font-normal text-muted">{summary}</span>}
-        </button>
-        {open && tail}
-      </div>
-      {open && <div className="border-t border-border px-4 py-3">{children}</div>}
-    </section>
-  );
-}
-
-const SWEEP_LABEL = { AUTO: 'Auto', NORM: 'Normal', SING: 'Single' };
-
 function Sidebar({ s, set, setCh, say }: {
   s: State['scope']; set: (p: Partial<State['scope']>) => void; setCh: (i: 0 | 1, p: Partial<Channel>) => void; say: (m: string) => void;
 }) {
-  const open = useDev((st) => st.scopeFolds);
-  const fold = (id: ScopeFold) => ({
-    open: open.includes(id),
-    onToggle: () => useDev.getState().set({ scopeFolds: open.includes(id) ? open.filter((f) => f !== id) : [...open, id] }),
-  });
+  const folds = [useFold('ch0'), useFold('ch1')];
+  const acq = useFold('acq');
   const srate = useDev((st) => st.scopeStatus.srate);
-  const xy = useDev((st) => st.xy);
-  const tb = TIMEBASES[s.tb];
   return (
     <aside className="space-y-2">
       {([0, 1] as const).map((i) => {
-        const c = s.ch[i], other = s.ch[1 - i];
-        const lead = (
-          <button
-            onClick={() => setCh(i, { on: !c.on })}
-            disabled={c.on && !other.on}
-            aria-label={`Switch CH${i + 1} ${c.on ? 'off' : 'on'}`}
-            aria-pressed={c.on}
-            title={c.on && !other.on ? 'The last enabled channel cannot be switched off' : c.on ? 'Switch off' : 'Switch on'}
-            className={clsx('flex h-5 w-9 shrink-0 items-center justify-center rounded font-mono text-[11px] font-bold disabled:cursor-not-allowed', c.on ? 'text-on-channel' : 'text-on-border')}
-            style={{ background: c.on ? CH_COLOR[i] : 'var(--color-border)' }}
-          >
-            {c.on ? 'ON' : 'OFF'}
-          </button>
-        );
+        const c = s.ch[i];
         const summary = c.on ? `${fmtVolt(vdiv(c))}/div · ${c.coup} · ×${c.probe} · ${c.offsetDiv.toFixed(2)} div` : 'off';
-        const coupling = (
-          <Seg size="xs" value={c.coup} options={[{ id: 'DC', label: 'DC', disabled: !c.on }, { id: 'AC', label: 'AC', disabled: !c.on }]} onChange={(coup) => setCh(i, { coup })} />
-        );
         return (
-          <Fold key={i} title={`CH${i + 1}`} color={CH_COLOR[i]} lead={lead} tail={coupling} summary={summary} {...fold(i ? 'ch1' : 'ch0')}>
+          <Fold key={i} title={`CH${i + 1}`} color={CH_COLOR[i]} lead={<ChannelSwitch i={i} />} tail={<Coupling i={i} />} summary={summary} {...folds[i]}>
             <ChannelBody i={i} c={c} onChange={(p) => setCh(i, p)} />
           </Fold>
         );
       })}
-      <Fold title="Horizontal" summary={`${fmtTime(tb)}/div · ${fmtTime(s.hoff)}`} {...fold('hor')}>
-        <div className="space-y-3">
-          <Stepper label="Time/div" value={s.tb} count={xy ? XY_TB_MAX + 1 : TIMEBASES.length} display={fmtTime(tb)} onChange={(tb) => set({ tb })} />
-          <Slider label="Offset" value={s.hoff / tb} min={-5} max={5} step={0.1} show={fmtTime(s.hoff)} onChange={(d) => set({ hoff: d * tb })} />
-        </div>
-      </Fold>
-      <Fold title="Trigger" summary={`${trigText(s.trig)} · ${SWEEP_LABEL[s.sweep]}`} {...fold('trig')}
-        tail={<Seg size="xs" value={s.trig.src} options={[{ id: 1, label: 'CH1', disabled: !s.ch[0].on }, { id: 2, label: 'CH2', disabled: !s.ch[1].on }]} onChange={(src) => set({ trig: { ...s.trig, src } })} />}
-      >
-        <TriggerBody s={s} set={set} say={say} />
-      </Fold>
-      <Fold title="Acquisition" summary={`${(s.mdepth / 1024).toFixed(0)}K · ${fmtSps(srate)}${s.roll ? ' · roll' : ''}`} {...fold('acq')}>
+      <HorizontalFold />
+      <TriggerFold say={say} />
+      <Fold title="Acquisition" summary={`${(s.mdepth / 1024).toFixed(0)}K · ${fmtSps(srate)}${s.roll ? ' · roll' : ''}`} {...acq}>
         <AcquisitionBody s={s} set={set} />
       </Fold>
     </aside>

@@ -12,7 +12,9 @@ export type Answer = string | Uint8Array | { after: number; reply: string } | nu
 
 // Answers each line in order and only after the previous answer, like the firmware. `ahead`: the most
 // lines ever received past the last answered query (the firmware parser holds 4).
-export function fakePort(answer: (cmd: string) => Answer) {
+export function fakePort(device: (cmd: string) => Answer) {
+  let ese = '0'; // the resync's mark (Link.sync): every fake keeps it, as the firmware does
+  const answer = (c: string): Answer => (c === '*ESE?' ? ese : c.startsWith('*ESE ') ? ((ese = c.slice(5)), null) : device(c));
   let out!: ReadableStreamDefaultController<Uint8Array>;
   let busy = Promise.resolve();
   let pending = '', answered = -1;
@@ -148,11 +150,56 @@ export const lastValue = () => dmmRec.v(dmmRec.length - 1);
 
 // A fake from three tables: set-commands change state, `wave` queries are computed, `cfg` are fixed.
 // A `wave` answer of null is a reply that never comes (a lost one); an unknown query answers NAN.
-export function tableDevice(setting: Record<string, (arg: string) => void>, wave: Record<string, () => Answer>, cfg: Record<string, string>) {
+export function tableDevice(setting: Record<string, (arg: string) => void>, wave: Record<string, () => Answer>, cfg: Record<string, string>, first?: (c: string) => Answer | undefined) {
   return fakePort((c) => {
+    const own = first?.(c);
+    if (own !== undefined) return own;
     const [cmd, arg] = c.split(' ');
     setting[cmd]?.(arg);
     if (c in wave) return wave[c]();
     return cfg[c] ?? (c.includes('?') ? 'NAN' : null);
   });
+}
+
+// The meter's decoder (scpi/decode.cpp, decode_settings.cpp): DEC:PROT (CANFD selects CAN; OFF keeps the
+// protocol), DEC:STAT (-221 with none ever chosen), each setting and its ? form (a time is answered in s), the
+// result and its CSV. `refuse[header] = error`: that command changes nothing and SYST:ERR? answers it.
+// `answer` returns undefined for anything else; SYST:ERR? only after a DEC: setting command.
+export function fakeDecoder(block: (b: Uint8Array) => Uint8Array) {
+  const d = {
+    prot: '', on: false, vals: {} as Record<string, string>, refuse: {} as Record<string, string>, err: null as string | null,
+    hash: 1, rev: 5, fail: false, lag: 0, csv: '# protocol=uart\r\nstart_s,kind,data_hex,data_ascii,flags\r\n0.001,uart_data,48,"H",\r\n',
+  };
+  const query = (head: string): Answer => {
+    if (head === 'DEC:STAT?') return d.on ? '1' : '0';
+    if (head === 'DEC:PROT?') return d.on ? d.prot : 'OFF';
+    if (head === 'DEC:RES?') return d.on ? `done,${d.prot},1,0,0,0,0,10,10,1,1,1,0,0x0,0x${d.hash.toString(16)},1,1,${d.rev}` : 'NAN';
+    if (head === 'DEC:DATA?') return d.fail || !d.on ? 'NAN' : block(enc.encode(d.csv));
+    return d.vals[head.slice(0, -1)] ?? 'NAN';
+  };
+  const protocol = (arg: string) => {
+    d.on = arg !== 'OFF';
+    if (d.on) d.prot = arg === 'CANFD' ? 'CAN' : arg;
+  };
+  const state = (want: boolean) => {
+    if (d.prot) d.on = want;
+    else d.err = '-221,"Settings conflict"';
+  };
+  const setting = (head: string, arg: string) => {
+    d.err = d.refuse[head] ?? '0,"No error"';
+    if (d.refuse[head]) return;
+    if (head === 'DEC:PROT') protocol(arg);
+    else if (head === 'DEC:STAT') state(arg === 'ON' || arg === '1');
+    else d.vals[head] = arg.endsWith('NS') ? String(parseFloat(arg) / 1e9) : arg;
+    d.hash++;
+  };
+  const answer = (c: string): Answer | undefined => {
+    if (c === 'SYST:ERR?' && d.err !== null) { const e = d.err; d.err = null; return d.lag ? { after: d.lag, reply: e } : e; } // lag: a slow link
+    if (!c.startsWith('DEC:')) return undefined;
+    const sp = c.indexOf(' '), head = sp < 0 ? c : c.slice(0, sp);
+    if (head.endsWith('?')) return query(head);
+    setting(head, sp < 0 ? '' : c.slice(sp + 1));
+    return null;
+  };
+  return { d, answer };
 }
