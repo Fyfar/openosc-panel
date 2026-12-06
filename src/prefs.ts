@@ -1,18 +1,19 @@
 // App-only view settings that survive a reload (localStorage). Device settings are never stored here:
 // the meter reports them on connect. The theme has its own key (theme.ts).
 import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeRangeError, WORKSPACES, type Mode } from './device';
+import { TEST_FUNCS } from './dmmtest';
 import { FFT_WINDOWS } from './dsp';
 import { CURSOR_MODES, FFT_SCALES, MEAS_MAX, MEAS_PICKS, SCOPE_FOLDS, TREND_WINDOWS, useDev, type State } from './store';
 
 const KEY = 'openosc-panel.prefs';
 type Bode = Pick<State['bode'], 'start' | 'stop' | 'custom' | 'ppd' | 'count'>;
-type Prefs = Pick<State, 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'scopeFolds' | 'scopeMeas' | 'trendWin' | 'trendY' | 'workspace'> & { bode: Bode };
+type Prefs = Pick<State, 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'scopeFolds' | 'scopeMeas' | 'trendWin' | 'trendY' | 'workspace'> & { bode: Bode; testRefs: State['test']['refs'] };
 
 const pick = (s: State): Prefs => {
   const { start, stop, custom, ppd, count } = s.bode;
   return {
     cursors: s.cursors, fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, scopeFolds: s.scopeFolds,
-    scopeMeas: s.scopeMeas, trendWin: s.trendWin, trendY: s.trendY, workspace: s.workspace, bode: { start, stop, custom, ppd, count },
+    scopeMeas: s.scopeMeas, trendWin: s.trendWin, trendY: s.trendY, workspace: s.workspace, bode: { start, stop, custom, ppd, count }, testRefs: s.test.refs,
   };
 };
 
@@ -46,6 +47,18 @@ function workspace(v: unknown): Prefs['workspace'] | undefined {
   return out;
 }
 
+// The Test workspace's reference and tolerance per function, each kept only if whole (the batch is not saved).
+const typed = (x: unknown): x is string => typeof x === 'string' && x.length <= 40;
+function testRefs(v: unknown): Prefs['testRefs'] | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Prefs['testRefs'] = {};
+  for (const f of TEST_FUNCS) {
+    const e = (v as Obj)[f] as Obj | undefined;
+    if (e && typed(e.ref) && typed(e.tol) && (e.mode === 'percent' || e.mode === 'absolute')) out[f] = { ref: e.ref, tol: e.tol, mode: e.mode };
+  }
+  return out;
+}
+
 const FIELDS: { [K in keyof Prefs]: (v: unknown) => Prefs[K] | undefined } = {
   cursors: oneOf(CURSOR_MODES),
   fftWin: oneOf(FFT_WINDOWS),
@@ -57,6 +70,7 @@ const FIELDS: { [K in keyof Prefs]: (v: unknown) => Prefs[K] | undefined } = {
   trendY,
   workspace,
   bode,
+  testRefs,
 };
 
 // Saved by an older or newer build, or edited by hand: each value is kept only if this build offers it.
@@ -77,9 +91,9 @@ export function parsePrefs(raw: string | null): Partial<Prefs> {
 export function loadPrefs() {
   let raw: string | null = null;
   try { raw = localStorage.getItem(KEY); } catch { /* defaults */ }
-  const { bode, ...view } = parsePrefs(raw);
+  const { bode, testRefs, ...view } = parsePrefs(raw);
   const st = useDev.getState();
-  st.set(view);
+  st.set({ ...view, ...(testRefs ? { test: { ...st.test, refs: testRefs } } : {}) });
   if (bode) st.patch('bode', bode);
   let last = JSON.stringify(pick(useDev.getState()));
   // ponytail: a small JSON string compared on every store change; per-field compares if the store gets hot.

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { DEC_DEFAULTS, SIGNAL_NONE, WORKSPACES, type DecSetup, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type Shape, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
 import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow } from './dsp';
 import type { TcType } from './thermocouple';
+import type { TestFunc, TestRef, TestRow } from './dmmtest';
 
 // Colour themes; their colours are in index.css. The first is the default.
 export const THEMES = [
@@ -86,6 +87,9 @@ export type State = {
   scopeFolds: ScopeFold[];
   scopeMeas: MeasPick[];
   workspace: Partial<Record<Mode, Workspace>>; // the second row per instrument (device.ts WORKSPACES); unset = its first
+  // The Multimeter's Test workspace (written by dmmtest.ts only). `captured` only grows (the sound follows it);
+  // `dropped`: rows lost to the cap; `phase`: the part between the probes now.
+  test: { refs: Partial<Record<TestFunc, TestRef>>; rows: TestRow[]; captured: number; dropped: number; sound: boolean; phase: 'none' | 'settling' | 'stable' };
   trendWin: number;
   trendY: TrendY | null;
   fft: boolean;
@@ -181,6 +185,7 @@ export const useDev = create<State>((set) => ({
   scopeFolds: ['ch0', 'hor', 'trig'],
   scopeMeas: ['0:freq', '0:amp', '0:vpp', '0:duty', '1:freq', '1:amp', '1:vpp', '1:duty'], // the device's own set
   workspace: {},
+  test: { refs: {}, rows: [], captured: 0, dropped: 0, sound: false, phase: 'none' },
   trendWin: 60,
   trendY: null,
   fft: false,

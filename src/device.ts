@@ -10,7 +10,7 @@ export type Profile = 'DS1052' | 'XDM1041';
 // The second row of an instrument: views over the same profile and loop, so switching them never changes
 // the profile. The first is the default; an instrument with one has no row.
 export const WORKSPACES = {
-  dmm: [{ id: 'live', label: 'Live' }],
+  dmm: [{ id: 'live', label: 'Live' }, { id: 'test', label: 'Test' }],
   scope: [{ id: 'trace', label: 'Trace' }, { id: 'decoder', label: 'Decoder' }],
   gen: [{ id: 'output', label: 'Output' }],
   bode: [{ id: 'sweep', label: 'Sweep' }],
