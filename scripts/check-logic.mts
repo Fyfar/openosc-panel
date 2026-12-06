@@ -2,10 +2,11 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, TIMEBASES, VDIV_MV, type TrigType } from '../src/device.ts';
+import { bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decProtocols, decReadFields, decRefusal, decValue, type TrigType } from '../src/device.ts';
+import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
-import { parseDecCsv, parseDecRes, parseFrame, parseMeas, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
+import { parseFrame, parseMeas, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
 import { genDiff } from '../src/io/gen.ts';
@@ -34,7 +35,7 @@ for (const [text, hz] of [
 for (const [text, unit, v] of [
   ['50us', 's', 50e-6], ['50 µs', 's', 50e-6], ['50 μs', 's', 50e-6], ['1.2ms', 's', 0.0012], ['2e-6', 's', 2e-6],
   ['1 S', 's', 1], ['5 m', 's', 0.005], ['3Ms', 's', 3e6], ['-1.5 V', 'V', -1.5], ['1G', 'Hz', 1e9], ['7 ns', 's', 7e-9],
-  ['5 Hz', 's', null], ['5 ss', 's', null], ['5 x', 's', null], ['us', 's', null], ['1e', 's', null], ['5 constructor', 's', null],
+  ['38.4k', '', 38400], ['2M', '', 2e6], ['5 Hz', 's', null], ['5 ss', 's', null], ['5 x', 's', null], ['us', 's', null], ['1e', 's', null], ['5 constructor', 's', null],
 ] as const) {
   assert.equal(parseSI(text, unit), v, `parseSI("${text}", ${unit})`);
   checks++;
@@ -696,7 +697,7 @@ checks += 6;
 // --- DEC:RES? (18 fields, scpi/decode.cpp) and DEC:DATA? CSV (columns by name, csv_stream.cpp) --------
 {
   const r = parseDecRes('done,UART,2,1,3,0,0,4096,4096,7,812,123456789,32768,0x0BADF00D,0x12345678,100000000,1,5')!;
-  assert.deepEqual(r, { status: 'done', protocol: 'UART', events: 2, lost: 1, dropped: 3, revision: 5 });
+  assert.deepEqual(r, { status: 'done', protocol: 'UART', events: 2, lost: 1, dropped: 3, hash: '0x12345678', revision: 5 });
   for (const bad of ['-230', '0', '', 'done,UART,2,1,3,0,0,4096,4096,7,812,123456789,32768,0x0BADF00D,0x12345678,100000000,1']) {
     assert.equal(parseDecRes(bad), null, `DEC:RES? "${bad}" is no result`);
   }
@@ -721,7 +722,10 @@ checks += 6;
   const modbus = [head, '0,0,0,1,100,900,0.0001,0.0009,trigger,modbus,modbus_frame,ok,,0x0000,11,,,,8,6,03 00 6B 00 03,,crc16_modbus'].join('\n');
   assert.deepEqual(parseDecCsv(modbus).map((e) => [e.kind, e.id, e.hex]), [['modbus_frame', '11', '03 00 6B 00 03']], 'a Modbus frame keeps its address');
   assert.deepEqual(parseDecCsv(uart).map((e) => e.id), ['', '', ''], 'UART rows have no ID');
-  checks += 5;
+  // extra: the protocol's own non-empty columns, not the bookkeeping ones (event_index, end_s, status …).
+  assert.deepEqual(parseDecCsv(modbus)[0].extra, { crc_model: 'crc16_modbus' }, 'Modbus: its CRC model in the details');
+  assert.deepEqual(dmx[0].extra, { dmx_first_slot: '1', dmx_slots: '2', break_s: '0.000092', mab_s: '0.000012' }, 'DMX512 v3 columns in the details');
+  checks += 7;
 }
 
 // --- scopeDiff interleave: ACQ:INT does not release the panel's held record (0.23.10 scope.cpp, unlike
@@ -1013,12 +1017,71 @@ for (const [args, want] of [
   checks++;
 }
 
+// --- decoder setup (DEC:*, decode_settings.cpp): the protocols each firmware level offers, the settings each
+// uses, the values the meter refuses, and the commands an edit sends ---
+{
+  const ids = (fw: string) => decProtocols(fw).map((p) => p.id);
+  assert.deepEqual(ids('0.22.20'), ['UART', 'I2C', 'SPI', 'LIN', 'CAN', 'RS232', 'RS485', 'DMX512'], '0.22 level: the 8 base protocols');
+  assert.equal(ids('0.23.7').length, 13, '0.23.7: thirteen');
+  assert.deepEqual([ids('0.22.5'), ids('0.23.6').includes('MODBUS')], [[], false], 'none before setup; 0.23.0–0.23.6 count as 0.22');
+  assert.ok(!DEC_PROTOCOLS.some((p) => p.id === 'CANFD'), 'CAN is one entry (CANFD is an alias)');
+  checks += 4;
+  for (const p of DEC_PROTOCOLS) {
+    const read = decReadFields(p);
+    assert.equal(new Set(read).size, read.length, `${p.id}: each setting once`);
+    assert.ok(read.every((k) => k in DEC_FIELDS), `${p.id}: only settings that exist`);
+    checks += 2;
+  }
+  const v = { ...DEC_DEFAULTS };
+  assert.deepEqual(decFields('UART', v), ['src', 'baud', 'bits', 'par', 'stop', 'order', 'pol', 'thr1', 'hystMode'], 'UART: its framing, its source\'s threshold');
+  assert.deepEqual(decFields('RS232', v).filter((k) => k.startsWith('thr')), [], 'RS-232: its own threshold, none per channel');
+  assert.deepEqual(decFields('RS485', v).slice(0, 3), ['rs485Src', 'rs485Pol', 'rs485Thr'], 'RS-485 differential: CH1 − CH2 threshold');
+  assert.ok(decFields('RS485', { ...v, rs485Src: 'CHAN2' }).includes('thr2') && !decFields('RS485', { ...v, rs485Src: 'CHAN2' }).includes('rs485Thr'), 'RS-485 receiver on CH2: CH2 threshold');
+  assert.deepEqual(decFields('SPI', { ...v, spiWord: 'MAN', hystMode: 'MAN' }).filter((k) => /spiP|thr|hyst/.test(k)), ['spiPoint', 'thr1', 'thr2', 'hystMode', 'hyst'], 'SPI point mode, manual hysteresis');
+  assert.deepEqual(decFields('OFF', v), [], 'off: no settings');
+  checks += 6;
+  for (const [k, val, ok] of [
+    ['baud', 49, false], ['baud', 20_000_001, false], ['baud', 50, true], ['baud', 20_000_000, true], ['baud', 9600.5, false],
+    ['thr1', 1.6504, false], ['thr1', 1.65, true], ['thr1', -400, true], ['thr1', 400.001, false], ['rs232Thr', 26, false],
+    ['spiPause', 10e-6, true], ['spiPause', 1.5e-9, false], ['canSamp', 87.5, true], ['canSamp', 87.55, false],
+    ['fdRate', 250_000, false], ['fdRate', 500_000, true], ['canRate', 1_000_000, true], ['canRate', 2_000_000, false],
+  ] as const) {
+    assert.equal(decRefusal(k, val, v) === null, ok, `${k} ${val} ${ok ? 'accepted' : 'refused'}`);
+    checks++;
+  }
+  assert.equal(decRefusal('canRate', 1_000_000, { ...v, fdRate: 800_000 })?.includes('FD data rate'), true, 'nominal above the data rate refused');
+  assert.deepEqual([decArg('spiPause', 10e-6), decArg('thr1', 1.65), decArg('canSamp', 75), decArg('baud', 9600), decArg('par', 'ODD')], ['10000NS', '1.650', '75.0', '9600', 'ODD']);
+  assert.deepEqual([decValue('src', 'CHAN2'), decValue('par', 'spac'), decValue('thr1', '-1.650'), decValue('baud', 'NAN'), decValue('par', 'X')], ['CHAN2', 'SPAC', -1.65, undefined, undefined]);
+  checks += 3;
+  const uart = { prot: 'UART', ...DEC_DEFAULTS }, i2c = { ...uart, prot: 'I2C', baud: 9600 };
+  assert.deepEqual(decDiff(uart, i2c), ['DEC:PROT I2C'], 'UART → I2C: the protocol, no UART setting');
+  assert.deepEqual(decDiff(uart, { ...uart, baud: 9600, thr1: 3.3 }), ['DEC:UART:BAUD 9600', 'DEC:THR:CHAN1 3.300'], 'settings in force');
+  assert.deepEqual(decDiff(uart, { ...uart, prot: 'OFF' }), ['DEC:PROT OFF'], 'Off');
+  assert.deepEqual(decDiff(uart, { ...uart }), [], 'unchanged: nothing');
+  assert.ok(!decDiff({ ...uart, prot: 'OFF' }, { ...uart, prot: 'CAN' }).some((c) => c.includes('CANFD')), 'CAN is sent as CAN');
+  checks += 5;
+}
+
+// --- workspaces (the second row): the saved one if the instrument lists it, else its first ---
+{
+  const list = [{ id: 'live', label: 'Live' }, { id: 'test', label: 'Test' }] as const;
+  for (const [saved, want] of [['test', 'test'], ['live', 'live'], [undefined, 'live'], ['decoder', 'live']] as const) {
+    assert.equal(shownWorkspace(list, saved), want, `shownWorkspace(${saved})`);
+    checks++;
+  }
+  for (const m of ['dmm', 'scope', 'gen', 'bode'] as const) {
+    assert.equal(shownWorkspace(WORKSPACES[m], undefined), WORKSPACES[m][0].id, `${m}: first workspace by default`);
+    checks++;
+  }
+}
+
 // --- prefs: what a reload restores. A value this build doesn't offer (an old build's, a hand edit)
 // is dropped, never handed to a view that would draw or sweep with it ---
 {
   const good = {
     cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], trendWin: 600,
     trendY: { key: 'VDC V', lo: -1, hi: 2.5 }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
+    workspace: { dmm: 'live', scope: 'trace' },
   };
   assert.deepEqual(parsePrefs(JSON.stringify(good)), { ...good, scopeFolds: ['ch1', 'acq'] }, 'prefs round trip');
   checks++;
@@ -1034,6 +1097,14 @@ for (const [args, want] of [
   checks++;
   assert.deepEqual(parsePrefs('{"trendY":null}'), { trendY: null }, 'a cleared manual Y stays cleared');
   checks++;
+  // Workspaces: each instrument's id is kept only if this build lists it for that instrument.
+  const ws = { dmm: 'trace', scope: 'trace', gen: 5, bode: null, logic: 'live' };
+  assert.deepEqual(parsePrefs(JSON.stringify({ workspace: ws })), { workspace: { scope: 'trace' } }, 'workspace ids per instrument');
+  checks++;
+  for (const workspace of ['live', ['live'], null]) {
+    assert.deepEqual(parsePrefs(JSON.stringify({ workspace })), {}, `workspace ${JSON.stringify(workspace)}`);
+    checks++;
+  }
   for (const bode of [
     { ...good.bode, start: 0.5 }, // below 1 Hz
     { ...good.bode, stop: 25 }, // Start ≥ Stop

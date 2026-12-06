@@ -53,6 +53,9 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
   await l.close();
 }
 
+// identify's mark (Link.sync) changes every try: compared as `*ESE n`
+const unmark = (w: string[]) => w.map((c) => c.replace(/^\*ESE \d+$/, '*ESE n'));
+
 // --- a reply that lands after its timeout must not answer the next query -----------------
 {
   const dev = fakePort((c) => (c === 'SLOW?' ? { after: 1000, reply: 'slow' } : c === '*IDN?' ? IDN : c === 'A?' ? 'a' : null));
@@ -60,6 +63,19 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
   await l.open(dev.port);
   await assert.rejects(l.run(['SLOW?'], 300), /timeout/);
   assert.equal(await l.q('A?'), 'a', 'late "slow" reply shifted the next answer');
+  check();
+  await l.close();
+}
+
+// --- a Wi-Fi stall in the resync: the first *IDN? is answered after the next one was sent. Its late answer
+// must not be taken for the second one's, or every later query reads its predecessor's answer for good. ---
+{
+  let idn = 0;
+  const dev = fakePort((c) => (c === '*IDN?' ? (idn++ === 0 ? { after: 1500, reply: IDN } : IDN) : c === 'A?' ? 'a' : c === 'B?' ? 'b' : null));
+  const l = new Link();
+  await l.open(dev.port);
+  await assert.rejects(l.run(['SLOW?'], 300), /timeout/);
+  assert.deepEqual([await l.q('A?'), await l.q('B?'), idn], ['a', 'b', 2], 'replies in step after a stalled resync');
   check();
   await l.close();
 }
@@ -121,7 +137,10 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
       write(b) {
         const cmd = new TextDecoder().decode(b).trim();
         if (cmd === 'BIG?') void trickle(block, 20, 40);
-        if (cmd === '*IDN?') out.enqueue(enc.encode(IDN + '\n')); // the resync after NONE? is quick
+        // the resync after NONE? is quick: *IDN?, then its mark (*ESE n, *ESE? in one write)
+        const mark = /^\*ESE (\d+)$/m.exec(cmd)?.[1];
+        if (cmd === '*IDN?') out.enqueue(enc.encode(`${IDN}\n`));
+        if (mark) out.enqueue(enc.encode(`${mark}\n`));
       },
     }),
     close: () => {},
@@ -431,7 +450,7 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
 
 // --- firmware below FW.min or unreadable: nothing after identification until the user answers -----
 {
-  const ID_BATCH = ['*IDN?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?'];
+  const ID_BATCH = ['*IDN?', '*ESE n', '*ESE?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?']; // *ESE: identify's mark (Link.sync)
   const meter = (fw: string) => {
     const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
     (dev.port as unknown as { getInfo: () => SerialPortInfo }).getInfo = () => ({ usbVendorId: 0x0483, usbProductId: 0x572a });
@@ -451,7 +470,7 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   await until(() => useDev.getState().fwWarn !== null);
   assert.equal(useDev.getState().fwWarn, '0.20.9', 'dialog names the firmware');
   await sleep(50);
-  assert.deepEqual(old.dev.written, ID_BATCH, 'nothing sent past identification while the dialog waits');
+  assert.deepEqual(unmark(old.dev.written), ID_BATCH, 'nothing sent past identification while the dialog waits');
   answerFw(true);
   await old.done;
   assert.equal(useDev.getState().link, 'connected', 'Connect anyway connects');
@@ -465,7 +484,7 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   answerFw(false);
   await declined.done;
   assert.equal(useDev.getState().link, 'disconnected', 'Disconnect closes');
-  assert.deepEqual(declined.dev.written, ID_BATCH, 'Disconnect sends nothing more');
+  assert.deepEqual(unmark(declined.dev.written), ID_BATCH, 'Disconnect sends nothing more');
   check(3);
 
   const pulled = connectTo('0.21.3');
@@ -476,7 +495,7 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.equal(useDev.getState().link, 'disconnected');
   answerFw(true); // a late click on a dialog that is gone
   await sleep(50);
-  assert.deepEqual(pulled.dev.written, ID_BATCH, 'a late Connect anyway starts nothing');
+  assert.deepEqual(unmark(pulled.dev.written), ID_BATCH, 'a late Connect anyway starts nothing');
   check(3);
 
   const fine = connectTo('0.21.19');
@@ -535,7 +554,7 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
 }
 
 const CONNECT_0_21_19 = [
-  '*CLS', '*IDN?', 'OUTP:STAR?', 'OUTP?', 'SOUR:FREQ?', 'SOUR:FUNC?', 'SOUR:LEV:HIGH?', 'SOUR:LEV:LOW?', 'SOUR:LEV:PROF?',
+  '*CLS', '*ESE', '*ESE?', '*IDN?', 'OUTP:STAR?', 'OUTP?', 'SOUR:FREQ?', 'SOUR:FUNC?', 'SOUR:LEV:HIGH?', 'SOUR:LEV:LOW?', 'SOUR:LEV:PROF?',
   'SOUR:PULS:DCYC?', 'SOUR:SQU:DRIV?', 'SOUR:VOLT?', 'SYST:ERR?', 'SYST:REM?',
 ];
 
@@ -574,7 +593,7 @@ const CONNECT_0_21_19 = [
   assert.deepEqual(links, ['reconnecting', 'connected']);
   assert.equal(useDev.getState().error, null, 'no disconnect toast');
   assert.equal(useDev.getState().mode, 'dmm', 'the view follows the meter profile');
-  assert.deepEqual(sentAtConnect, ['*IDN?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?', 'SYST:REM?'], 'only identification while reconnecting');
+  assert.deepEqual(unmark(sentAtConnect), ['*IDN?', '*ESE n', '*ESE?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?', 'SYST:REM?'], 'only identification while reconnecting');
   await disconnect();
   check(5);
 
@@ -882,6 +901,37 @@ function parMeter(c: string, m: Par): Answer {
     await disconnect();
     check();
   }
+  // Leaving the Scope's Decoder for another instrument: DEC:PROT OFF before the profile changes (also when a
+  // second click supersedes the first switch while its loop stops); Disconnect too.
+  for (const leave of ['dmm', 'dmm-gen', 'disconnect'] as const) {
+    const m = parState('DS1052', true);
+    useDev.setState({ workspace: { scope: 'decoder' } });
+    await start(m, 'scope');
+    await until(() => m.sent.includes('DEC:PROT?'), `${leave}: the Decoder reads the meter`);
+    m.sent.length = 0;
+    if (leave === 'dmm') await setMode('dmm');
+    if (leave === 'dmm-gen') { void setMode('dmm'); await setMode('gen'); }
+    const sent = leave === 'disconnect' ? null : [...m.sent];
+    await disconnect();
+    const seen = sent ?? m.sent, off = seen.indexOf('DEC:PROT OFF'), mode = seen.findIndex((c) => c.startsWith('SYST:MODE DMM'));
+    assert.ok(off >= 0 && (leave !== 'dmm' || (mode > off)), `${leave}: DEC:PROT OFF first: ${seen.filter((c) => /DEC:PROT|SYST:MODE/.test(c))}`);
+    check();
+  }
+  // An instrument tab clicked while disconnected, the Decoder saved as the Scope's workspace: nothing owed to
+  // the meter connected next (it never showed that Decoder).
+  {
+    useDev.setState({ link: 'disconnected', mode: 'scope', workspace: { scope: 'decoder' } });
+    await setMode('dmm');
+    const m = parState('XDM1041', false);
+    await start(m, 'dmm');
+    await setMode('gen');
+    await disconnect();
+    assert.ok(!m.sent.includes('DEC:PROT OFF'), 'no DEC:PROT OFF owed from a click while disconnected');
+    check();
+  }
+  useDev.setState({ workspace: {} });
+
+
   for (const m of [a, b, c]) assert.ok(!m.sent.some((x) => /^SYST:PAR (ON|OFF|1|0)/.test(x) && x !== 'SYST:PAR OFF'), 'the panel never sends SYST:PAR ON|OFF');
   check();
 }

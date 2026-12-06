@@ -85,7 +85,7 @@ export function parseSI(text: string, unit: string): number | null {
   const m = text.trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:[eE]([+-]?\d+))?\s*(.*)$/);
   if (!m) return null;
   let rest = m[3];
-  if (rest.toLowerCase().endsWith(unit.toLowerCase())) rest = rest.slice(0, -unit.length).trim();
+  if (unit && rest.toLowerCase().endsWith(unit.toLowerCase())) rest = rest.slice(0, -unit.length).trim();
   const p = rest === '' ? 0 : PREFIX_EXP.get(rest);
   if (p === undefined) return null;
   // Scaling the decimal exponent, not multiplying: 1.2 m is exactly 0.0012, not 0.0012000000000000001.

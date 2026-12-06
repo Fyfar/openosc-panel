@@ -5,8 +5,8 @@ import { sleep } from '../src/link.ts';
 import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
 import { scopeData, scopeLoop, scopeRun } from '../src/io/scope.ts';
-import { useDev } from '../src/store.ts';
-import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakePort, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
+import { setWorkspace, useDev } from '../src/store.ts';
+import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakeDecoder, fakePort, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
 
 // --- scope loop: 0.21.9 reads both channels with one WAV:FRAM? (PEAK when decimated) plus the device's readouts; 0.21.7 never gets a command it doesn't know (-113)
 function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record still filling
@@ -52,15 +52,13 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     'WAV:SOUR': (a) => (w.src = a), 'WAV:STAR': (a) => (w.star = +a), 'WAV:STOP': (a) => (w.stop = +a),
     'WAV:POIN': (a) => (w.poin = +a), 'WAV:POIN:MODE': (a) => (w.peak = a === 'PEAK'),
   };
-  // The meter's decoder (scpi/decode.cpp): an error query answers NAN and queues its code.
-  const decoder = { stat: '1', rev: 5, fail: false, csv: '# protocol=uart\r\nstart_s,kind,data_hex,data_ascii,flags\r\n0.001,uart_data,48,"H",\r\n' };
+  const { d: decoder, answer: decAnswer } = fakeDecoder(block);
+  decoder.prot = 'UART'; // on at the meter, set up on its menu
+  decoder.on = true;
   const wave: Record<string, () => Answer> = {
     'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew)), 'WAV:DATA?': data, 'WAV:FRAM?': () => frame(),
     // 0.22.7: the record is released once staged; -200 (NAN) when the WAV:MEAS? workspace is busy
     ...Object.fromEntries([320, 1024].map((n) => [`WAV:VIEW? ${n}`, () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop, n }), frame(n)))])),
-    'DEC:STAT?': () => decoder.stat,
-    'DEC:RES?': () => (decoder.stat === '1' ? `done,UART,1,0,0,0,0,10,10,1,${w.seq},1,0,0x0,0x0,1,1,${decoder.rev}` : 'NAN'),
-    'DEC:DATA?': () => (decoder.fail || decoder.stat !== '1' ? 'NAN' : block(enc.encode(decoder.csv))),
     // 0.22.9 grouped reads, from the same answers (cutField / extraField: a later firmware's list)
     'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, (q) => cfg[q]),
     'ACQ:SETT?': () => {
@@ -69,7 +67,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
       return grouped(sent, (q) => cfg[q]);
     },
   };
-  const dev = tableDevice(setting, wave, cfg);
+  const dev = tableDevice(setting, wave, cfg, decAnswer);
   return { dev, cfg, reads, knob, decoder, views };
 }
 
@@ -122,7 +120,26 @@ async function runScope(fw: string, fft: boolean, samples?: number) {
   assert.ok(!sent.some((c) => /^WAV:(MODE|FORM) /.test(c)), 'no no-op WAV:MODE / WAV:FORM');
   check(11);
 
-  const scale = { yinc: 0.01, zero: 0, yref: 128 }, win = { first: 22768, end: 42768, interval: 1e-8, start: 22768, len: 20000 };
+  // A workspace switch keeps the running loop (Trace -> Decoder -> Trace): statistics not reset, frames again.
+  {
+    const { dev } = fakeScope();
+    useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, fft: false });
+    await link.open(dev.port);
+    runLoop('scope', scopeLoop);
+    await until(() => scopeData.version >= 4, 'workspace: scope frames');
+    const stats = scopeData.stats;
+    setWorkspace('scope', 'decoder');
+    await until(() => !scopeData.frames.length, 'workspace: the Decoder shows no trace');
+    setWorkspace('scope', 'trace');
+    await until(() => scopeData.frames.length > 0, 'workspace: frames again on the Trace');
+    await stopLoop();
+    await link.close();
+    assert.equal(scopeData.stats, stats, 'workspace: measurement statistics kept (no loop restart)');
+    useDev.setState({ workspace: {} });
+    check(2);
+  }
+
+  const scale = { yinc: 0.01, zero: 0, yref: 128 }, win ={ first: 22768, end: 42768, interval: 1e-8, start: 22768, len: 20000 };
   assert.deepEqual(scopeData.frames.map((x) => [x.win, x.scale]), [[win, scale], [win, scale]], 'WAV:FRAM? frames say where they sit and how they scale');
 
   const fftSent = await runScope('0.21.9', true);
@@ -216,12 +233,12 @@ async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string
 
 // --- FFT data: every sample of the screen window, a second read at most every 500 ms ---------
 type Fake = ReturnType<typeof fakeScope>;
-type Setup = { fft: boolean; decode?: boolean; xy?: boolean; fw?: string; samples?: number; pulse?: boolean; cfg?: Record<string, string> };
-async function withScope({ fft, decode = false, xy = false, fw = '0.21.9', samples, pulse = false, cfg }: Setup, body: (s: Fake) => Promise<void>) {
+type Setup = { fft: boolean; decoder?: boolean; xy?: boolean; fw?: string; samples?: number; pulse?: boolean; cfg?: Record<string, string> };
+async function withScope({ fft, decoder = false, xy = false, fw = '0.21.9', samples, pulse = false, cfg }: Setup, body: (s: Fake) => Promise<void>) {
   const s = fakeScope(samples);
   s.knob.pulse = pulse;
   Object.assign(s.cfg, cfg);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft, fftSrc: 0, decode, xy });
+  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft, fftSrc: 0, xy, workspace: { scope: decoder ? 'decoder' : 'trace' } });
   await link.open(s.dev.port);
   runLoop('scope', scopeLoop);
   try {
@@ -239,25 +256,25 @@ const MIN_GAP = 450; // 500 ms, less the fake port's jitter on a loaded CI runne
 await withScope({ fft: false }, async (s) => {
   await sleep(1600);
   assert.deepEqual([s.reads.length, scopeData.fft], [0, null], 'FFT off: no full-window read');
-  assert.ok(!s.dev.written.some((c) => c.startsWith('DEC:')), 'Decode off: no DEC: command');
+  assert.ok(!s.dev.written.some((c) => c.startsWith('DEC:')), 'Trace, decoder on at the meter: no DEC: command');
   check(2);
 });
 
 // --- X-Y: evenly spaced samples (STR) at XY_PTS, never PEAK pairs; FFT and decoder stay silent ----------
-await withScope({ fft: true, decode: true, xy: true }, async (s) => {
+await withScope({ fft: true, xy: true }, async (s) => {
   await until(() => s.dev.written.includes('WAV:FRAM?'), 'XY frame read');
   await sleep(1600);
   const sent = s.dev.written;
   assert.ok(sent.includes('WAV:POIN:MODE STR') && sent.includes('WAV:POIN 8192'), 'XY asks for 8192 samples per channel (STR)');
   assert.ok(!sent.includes('WAV:POIN:MODE PEAK') && !scopeData.frames[0].lo, 'XY never pairs min/max buckets');
   assert.deepEqual([s.reads.length, scopeData.fft], [0, null], 'XY with FFT on: no full-window read');
-  assert.ok(!sent.some((c) => c.startsWith('DEC:')), 'XY with Decode on: no DEC: command');
+  assert.ok(!sent.some((c) => c.startsWith('DEC:')), 'XY: no DEC: command');
   check(4);
 });
 useDev.setState({ xy: false });
 
 // --- 0.22 level: the trace comes from WAV:VIEW? (the record is released once staged) on passes that read
-// nothing else from the record; a pass with readouts, settings, FFT or decoder due keeps it with WAV:FRAM?.
+// nothing else from the record; a pass with readouts, settings or FFT due keeps it with WAV:FRAM?.
 // Reads after a preview would be of another record: none may follow one before the next held read.
 function readsAfterPreview(sent: string[]) {
   let preview = false;
@@ -270,14 +287,14 @@ function readsAfterPreview(sent: string[]) {
   return bad;
 }
 const previews = (sent: string[]) => sent.filter((c) => c.startsWith('WAV:VIEW? ')).length;
-await withScope({ fft: true, decode: true, fw: '0.22.15' }, async (s) => {
+await withScope({ fft: true, fw: '0.22.15' }, async (s) => {
   await sleep(1600);
   const sent = s.dev.written, frams = sent.filter((c) => c === 'WAV:FRAM?').length;
   assert.ok(previews(sent) >= 3 && frams >= 2, `previews on idle passes, WAV:FRAM? when reads are due: ${previews(sent)} VIEW?, ${frams} FRAM?`);
-  assert.deepEqual(readsAfterPreview(sent), [], 'readouts, settings, FFT and decoder only read a held record');
-  assert.ok(scopeData.fft && scopeData.meas[0]?.freq === 1000 && useDev.getState().decoder, 'FFT, readouts and decoder still arrive');
+  assert.deepEqual(readsAfterPreview(sent), [], 'readouts, settings and FFT only read a held record');
+  assert.ok(scopeData.fft && scopeData.meas[0]?.freq === 1000, 'FFT and readouts still arrive');
   const n = (q: string) => sent.filter((c) => c === q).length;
-  assert.ok(n('WAV:MEAS? SCR') >= 3 && n('ACQ:STAT?') >= 2 && n('DEC:STAT?') >= 2, `and keep coming: ${n('WAV:MEAS? SCR')} MEAS?, ${n('ACQ:STAT?')} STAT?, ${n('DEC:STAT?')} DEC:STAT?`);
+  assert.ok(n('WAV:MEAS? SCR') >= 3 && n('ACQ:STAT?') >= 2, `and keep coming: ${n('WAV:MEAS? SCR')} MEAS?, ${n('ACQ:STAT?')} STAT?`);
   assert.ok(s.views.every((v) => v.star === 22769 && v.stop === 42768 && v.n === 1024), `each preview over the screen window, 1024 pairs over USB: ${JSON.stringify(s.views.slice(0, 2))}`);
   assert.match(useDev.getState().stats, /VIEW 1024 pairs\/ch · \d+% of frames/, 'status bar names the preview read');
   check(6);
@@ -498,19 +515,25 @@ await withScope({ fft: true, fw: '0.21.7' }, async (s) => {
   check();
 });
 
-// --- decoder: off sends nothing (above); on, the result is checked at most every 500 ms in the held-frame
-// window and its CSV downloaded once per new revision; a failed download keeps the table and retries ----
+// --- Decoder workspace: no trace read; DEC:STAT?/DEC:RES? every 500 ms, the CSV once per new revision; a
+// failed download keeps the table and retries; X-Y left on changes nothing here ----
 const dec_ = () => useDev.getState().decoder;
-await withScope({ fft: false, decode: true }, async (s) => {
+const decSent = (s: Fake, from = 0) => s.dev.written.slice(from).filter((c) => c.startsWith('DEC:'));
+await withScope({ fft: true, decoder: true, xy: true, fw: '0.21.19' }, async (s) => {
   const count = (q: string) => s.dev.written.filter((c) => c === q).length;
   await until(() => dec_()?.table?.events[0]?.ascii === 'H', 'decoded events reach the store');
-  assert.deepEqual(dec_()?.res, { status: 'done', protocol: 'UART', events: 1, lost: 0, dropped: 0, revision: 5 });
+  assert.deepEqual(dec_()?.res, { status: 'done', protocol: 'UART', events: 1, lost: 0, dropped: 0, hash: '0x1', revision: 5 });
+  assert.equal(dec_()?.table?.csv, s.decoder.csv, 'the meter\'s CSV text kept as sent, for the CSV button');
+  check();
   await sleep(1600);
+  assert.ok(!s.dev.written.some((c) => /^WAV:(FRAM\?|VIEW\?|MEAS\?|DATA\?)/.test(c)), 'no trace, readout or FFT read');
   assert.equal(count('DEC:DATA?'), 1, 'an unchanged result is downloaded once');
   assert.ok(count('DEC:RES?') >= 3 && count('DEC:RES?') <= 5, `${count('DEC:RES?')} checks in ~2 s, 500 ms apart`);
   const lead = s.dev.written.indexOf('DEC:STAT?');
   assert.deepEqual(s.dev.written.slice(lead, lead + 3), ['DEC:STAT?', 'DEC:RES?', '*CLS'], 'one batch; *CLS clears a -230');
-  check(3);
+  assert.ok(!decSent(s).some((c) => !c.includes('?')), 'below 0.22.12: read only, nothing set');
+  assert.match(useDev.getState().stats, /decoder [\d.]+ checks\/s/, 'status bar: decoder checks, not fps');
+  check(6);
 
   s.decoder.rev = 6;
   await until(() => count('DEC:DATA?') === 2 && dec_()?.table?.revision === 6, 'a new revision is downloaded', 1500);
@@ -523,19 +546,139 @@ await withScope({ fft: false, decode: true }, async (s) => {
   s.decoder.fail = false;
   await until(() => dec_()?.table?.revision === 7, 'and is retried at the next check', 1500);
 
-  s.decoder.stat = '0';
+  s.decoder.on = false;
   const before = count('DEC:DATA?');
   await until(() => dec_()?.on === false, 'decoder off at the meter is seen', 1500);
   assert.equal(dec_()?.table, null, 'no events with the meter decoder off');
   await sleep(700);
   assert.equal(count('DEC:DATA?'), before, 'nothing downloaded with the meter decoder off');
   check(2);
+});
+useDev.setState({ xy: false });
 
-  useDev.setState({ decode: false });
-  await until(() => dec_() === null, 'Decode off forgets the decoder state', 1500);
-  const sent = s.dev.written.length;
+// Trace → Decoder → Trace: same loop (statistics kept), no trace drawn from before; entering releases the
+// record the Trace held (WAV:SNAP before the first decoder check: capture goes on, not 10 s later), its status
+// read rides a lease (WAV:SEQ? first); the first trace pass reads its geometry again (WAV:PRE?), and nothing
+// of the decoder is sent on the Trace.
+await withScope({ fft: false, fw: '0.21.9' }, async (s) => {
+  await until(() => scopeData.version >= 4, 'trace frames');
+  const stats = scopeData.stats, mark = s.dev.written.length;
+  useDev.setState({ workspace: { scope: 'decoder' } });
+  await until(() => s.dev.written.slice(mark).includes('DEC:RES?'), 'the decoder is read');
+  assert.equal(scopeData.frames.length, 0, 'entering the Decoder drops the trace');
+  const entry = s.dev.written.slice(mark, mark + s.dev.written.slice(mark).indexOf('DEC:STAT?'));
+  const seq = entry.lastIndexOf('WAV:SEQ?'), snap = entry.lastIndexOf('WAV:SNAP');
+  assert.ok(seq >= 0 && snap > seq && entry.slice(seq).includes('TRIG:STAT?'), `entry: status on a lease, then the record released: ${entry.slice(-8)}`);
+  const back = s.dev.written.length;
+  useDev.setState({ workspace: { scope: 'trace' } });
+  await until(() => scopeData.frames.length > 0, 'the trace comes back');
+  await sleep(600);
+  const after = s.dev.written.slice(back);
+  assert.equal(scopeData.stats, stats, 'no loop restart, statistics kept');
+  assert.ok(after.includes('WAV:PRE?'), 'the first trace pass reads like after a setting change');
+  assert.ok(!after.slice(after.indexOf('WAV:PRE?')).some((c) => c.startsWith('DEC:')), 'no DEC: on the Trace');
+  assert.ok(!s.dev.written.some((c) => c.startsWith('DEC:PROT')), 'below 0.22.12 leaving sends nothing (no setup there)');
+  check(6);
+});
+
+// Setup (0.22.12+): opening changes nothing at the meter; a protocol click is the only thing that switches it
+// on; Off and leaving switch it off; the meter's own changes are adopted.
+const dec = () => useDev.getState().dec;
+const writes = (s: Fake, from = 0) => decSent(s, from).filter((c) => !c.includes('?'));
+await withScope({ fft: false, decoder: true, fw: '0.22.15' }, async (s) => {
+  useDev.setState({ link: 'connected' }); // edits reach the meter only on a connected link
+  s.decoder.vals['DEC:UART:BAUD'] = '9600';
+  await until(() => dec().prot === 'UART' && dec().baud === 9600, 'a protocol on at the meter is shown as chosen, with its settings');
+  assert.deepEqual(writes(s), [], 'opening sends no DEC: setting');
+  check(2);
+
+  let mark = s.dev.written.length;
+  s.decoder.vals['DEC:I2C:SDA'] = 'CHAN2'; // not the panel's default
+  useDev.getState().patch('dec', { prot: 'I2C' });
+  await until(() => s.decoder.prot === 'I2C', 'a click switches the protocol');
+  // The new settings hash brings the readback forward, once past the settle time (not dropped inside it)
+  await until(() => dec().i2cSda === 'CHAN2', 'the protocol\'s own settings are the meter\'s within ~2 s, not the defaults', 2500);
+  assert.deepEqual(writes(s, mark), ['DEC:PROT I2C'], 'a click sends DEC:PROT once, no setting');
+  check(2);
+
+  mark = s.dev.written.length;
+  useDev.getState().patch('dec', { thr1: 3.3 });
+  await until(() => s.decoder.vals['DEC:THR:CHAN1'] === '3.300', 'a setting is sent on the meter\'s step');
+  s.decoder.refuse['DEC:THR:CHAN2'] = '-222,"Data out of range"';
+  s.decoder.vals['DEC:THR:CHAN2'] = '1.650';
+  const errors = useDev.getState().errors;
+  useDev.getState().patch('dec', { thr2: 5 });
+  await until(() => useDev.getState().errors === errors + 1 && dec().thr2 === 1.65, 'a refusal: one toast, the field back to the meter\'s value');
+  check();
+
+  // The meter's menu changes a setting: shown after the next readback; a local edit isn't overwritten by one.
+  s.decoder.vals['DEC:THR:CHAN1'] = '2.500';
+  s.decoder.hash++;
+  await until(() => dec().thr1 === 2.5, 'a change on the meter shows within ~5 s', 6000);
+  useDev.getState().patch('dec', { thr1: 1.2 });
+  await sleep(300);
+  assert.equal(dec().thr1, 1.2, 'a readback right after an edit leaves it');
+  check(2);
+
+  mark = s.dev.written.length;
+  useDev.getState().patch('dec', { prot: 'OFF' });
+  await until(() => !s.decoder.on, 'Off switches the decoder off');
+  assert.deepEqual(writes(s, mark), ['DEC:PROT OFF'], 'Off sends DEC:PROT OFF only');
+  check();
+
+  // Turned on at the meter while shown: adopted, nothing written.
+  await sleep(1600);
+  mark = s.dev.written.length;
+  s.decoder.prot = 'SPI';
+  s.decoder.on = true;
+  await until(() => dec().prot === 'SPI', 'turned on at the meter: adopted', 6000);
+  assert.deepEqual(writes(s, mark), [], 'adopting writes nothing');
+  check();
+
+  // Another protocol chosen on the meter's menu: shown within about a second (the result names it), not at
+  // the next 5 s readback (the readbacks after the step above have run by then).
+  await sleep(1600);
+  s.decoder.prot = 'UART';
+  await until(() => dec().prot === 'UART', 'a protocol changed at the meter shows within ~1 s', 1500);
+  check();
+
+  // Turned off at the meter while shown: the message, the list, nothing sent.
+  mark = s.dev.written.length;
+  s.decoder.on = false;
+  await until(() => dec().prot === 'OFF' && dec_()?.offAtMeter === true, 'turned off at the meter: said so');
+  assert.deepEqual(writes(s, mark), [], 'no command to turn it back on');
+  check();
+
+  // A click, then Trace before its flush ran, on a link slower than the flush delay: the OFF is the last word.
+  s.decoder.lag = 150;
+  useDev.getState().patch('dec', { prot: 'SPI' });
+  useDev.setState({ workspace: { scope: 'trace' } });
+  await sleep(500);
+  s.decoder.lag = 0;
+  assert.equal(s.decoder.on, false, 'a protocol click just before leaving does not follow the OFF');
+  useDev.setState({ workspace: { scope: 'decoder' } });
+  await until(() => dec_() !== null, 'back on the Decoder');
+  check();
+
+  // Leaving (owner decision): DEC:PROT OFF once, no protocol kept in the panel; then no DEC: on the Trace, even
+  // when the meter turns it on meanwhile; back on the Decoder, the list (the meter's own state read again).
+  useDev.getState().patch('dec', { prot: 'UART' });
+  await until(() => s.decoder.on, 'chosen again');
+  await sleep(1600);
+  mark = s.dev.written.length;
+  useDev.setState({ workspace: { scope: 'trace' } });
+  await until(() => !s.decoder.on, 'leaving switches the meter\'s decoder off');
+  assert.deepEqual([writes(s, mark), dec().prot], [['DEC:PROT OFF'], 'OFF'], 'one DEC:PROT OFF, no protocol kept');
+  mark = s.dev.written.length;
+  s.decoder.on = true;
   await sleep(1200);
-  assert.ok(!s.dev.written.slice(sent).some((c) => c.startsWith('DEC:')), 'Decode turned off: no DEC: command after');
+  assert.deepEqual(decSent(s, mark), [], 'Trace: no DEC: command');
+  s.decoder.on = false;
+  useDev.setState({ workspace: { scope: 'decoder' } });
+  await until(() => dec_() !== null, 'back on the Decoder');
+  assert.equal(dec().prot, 'OFF', 'reopens on the list');
+  check(3);
+  useDev.setState({ link: 'disconnected' });
   check();
 });
 

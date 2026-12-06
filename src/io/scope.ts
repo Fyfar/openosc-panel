@@ -2,7 +2,8 @@
 import { fwHas, isBand, LINK_LABEL, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
 import { addMeas, measure, type Frame, type Meas, type MeasStat, type RecordWindow } from '../dsp';
 import { sleep, type Reply, type Run } from '../link';
-import type { DecEvent, Decoder, DecRes, DecTable, State } from '../store';
+import type { State } from '../store';
+import { enterDecoder, readDecoder } from './decoder';
 import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, onOff, remote, set } from './core';
 
 type Scope = State['scope'];
@@ -43,7 +44,6 @@ const livePts = () => (running() ? WIRELESS_PTS : LIVE_PTS);
 const xyPts = () => (running() ? WIRELESS_XY_PTS : XY_PTS);
 const queueViews = () => wireless() && /^(TD|AUTO)$/.test(get().scopeStatus.stat);
 const measMs = () => (wireless() ? WIRELESS_MEAS_MS : MEAS_MS);
-const DEC_MS = 500, DEC_DATA_MS = 5000; // a long capture's CSV is hundreds of KB
 // WAV:FRAM? waits for a fresh record and holds the link meanwhile; longer records use the
 // per-channel path, whose waits end after 1 s, so a settings change never queues behind a record.
 const FRAME_MAX_MS = 1000;
@@ -486,31 +486,6 @@ async function fetchFrame(geo: Geo, pts: number, peak: boolean, view = false, ea
   return framesOf(replies.at(-1)!);
 }
 
-// DEC:RES? (scpi/decode.cpp): status, protocol, events, lost, dropped, overflows, clipped, processed,
-// samples, then the record key, settings hash, Fs, revision. Anything else (-230: no result) is none.
-export function parseDecRes(text: string): DecRes | null {
-  const f = text.split(',');
-  if (f.length !== 18) return null;
-  return { status: f[0], protocol: f[1], events: +f[2], lost: +f[3], dropped: +f[4], revision: +f[17] };
-}
-
-// DEC:DATA? CSV: `# key=value` lines, a header row, one row per event. Columns by name: v3 (DMX512) adds
-// more. Only data_ascii is quoted (RFC 4180 doubled quotes); its \xHH escapes are the meter's, kept.
-const CELL = /("(?:[^"]|"")*"|[^,]*)(?:,|$)/g;
-const cells = (line: string) => Array.from(line.matchAll(CELL), ([, c]) => (c.startsWith('"') ? c.slice(1, -1).replaceAll('""', '"') : c));
-export function parseDecCsv(text: string): DecEvent[] {
-  const events: DecEvent[] = [];
-  let col: Map<string, number> | null = null;
-  for (const line of text.split(/\r?\n/)) {
-    if (!line || line.startsWith('#')) continue;
-    const c = cells(line);
-    if (!col) { col = new Map(c.map((name, i) => [name, i])); continue; }
-    const head = col, at = (name: string) => c[head.get(name) ?? -1] ?? '';
-    events.push({ start: parseFloat(at('start_s')), kind: at('kind'), id: at('id_hex'), hex: at('data_hex'), ascii: at('data_ascii'), flags: at('flags') });
-  }
-  return events;
-}
-
 // WAV:MEAS? fields (SCPI_DESKTOP.md): freq, Vpp, RMS, period, mean, min, max, AC RMS, duty, rising
 // edges, reserved, counter, amplitude, top, bottom, clipped 0|1, frequency source. NAN = unknown.
 export function parseMeas(text: string): Meas | null {
@@ -561,16 +536,16 @@ async function measureLive(got: Frame[], readUnder: string) {
 
 type Live = {
   ready: boolean; lastSeq: number; seen: number; missed: number; winN: number; winT: number; viewN: number;
-  geo: Geo | null; measDue: number; how: string; preview: boolean; fftCh: number; fftDue: number; decDue: number;
+  geo: Geo | null; measDue: number; how: string; preview: boolean; fftCh: number; fftDue: number;
+  decoder: boolean; // the last pass was the Decoder workspace's
 };
 
-// Does this pass read anything from the record after the trace (readouts, status/settings, FFT window,
-// decoder)? Then it must keep the record (WAV:FRAM?). The decoder needs only the cheap held-record reads.
+// Does this pass read anything from the record after the trace (readouts, status/settings, FFT window)?
+// Then it must keep the record (WAV:FRAM?).
 function readsDue(st: Live, chans: (0 | 1)[]) {
-  const t = now(), { fft, fftSrc, decode } = get();
+  const t = now(), { fft, fftSrc } = get();
   const fftCh = chans.includes(fftSrc) ? fftSrc : chans[0];
-  return t > st.measDue || t > due.status || t > due.settings
-    || (fft && (t >= st.fftDue || fftCh !== st.fftCh)) || (decode && t >= st.decDue);
+  return t > st.measDue || t > due.status || t > due.settings || (fft && (t >= st.fftDue || fftCh !== st.fftCh));
 }
 
 export async function scopeLoop(id: number) {
@@ -581,12 +556,13 @@ export async function scopeLoop(id: number) {
   scopeData.version++;
   set({ decoder: null });
   forgetWav();
-  const st: Live = { ready: false, lastSeq: NaN, seen: 0, missed: 0, winN: 0, winT: now(), viewN: 0, geo: null, measDue: 0, how: '', preview: false, fftCh: -1, fftDue: 0, decDue: 0 };
+  const st: Live = { ready: false, lastSeq: NaN, seen: 0, missed: 0, winN: 0, winT: now(), viewN: 0, geo: null, measDue: 0, how: '', preview: false, fftCh: -1, fftDue: 0, decoder: false };
   try {
     while (alive(id)) {
       if (paused) { await sleep(50); continue; }
       try {
-        await livePass(st);
+        if (get().workspace.scope === 'decoder') await decoderPass(st);
+        else { st.decoder = false; await livePass(st); }
       } catch {
         if (link.closed) break;
         st.geo = null;
@@ -603,6 +579,12 @@ export async function scopeLoop(id: number) {
 }
 
 function showStats(st: Live) {
+  if (st.decoder) {
+    set({ stats: `${LINK_LABEL[link.kind]} · decoder ${((st.winN * 1000) / (now() - st.winT)).toFixed(1)} checks/s · errors ${get().errors}` });
+    st.winN = 0;
+    st.winT = now();
+    return;
+  }
   const pct = st.seen ? Math.round((100 * st.seen) / (st.seen + st.missed)) : 100;
   const how = st.viewN ? `VIEW ${livePts()} pairs/ch · ${Math.round((100 * st.viewN) / st.winN)}% of frames` : st.how;
   set({ stats: `${LINK_LABEL[link.kind]} · ${((st.winN * 1000) / (now() - st.winT)).toFixed(1)} fps · ${pct}% frames seen · ${how} · errors ${get().errors}` });
@@ -628,13 +610,33 @@ async function livePass(st: Live) {
   if (get().scopeStatus.stat === 'STOP') await sleep(250); // nothing new is coming
 }
 
+// The Decoder workspace reads no trace (no WAV:FRAM?, WAV:VIEW?, WAV:MEAS?): the scope's status and settings
+// for the capture bar, and the decoder. Entering it drops the trace, so a return to Trace reads like after a
+// setting change and never draws an old frame as live. Same loop: statistics and the held frame stay.
+async function decoderPass(st: Live) {
+  if (!st.decoder) {
+    st.decoder = true;
+    st.geo = null;
+    scopeData.frames = [];
+    scopeData.version++;
+    due.status = 0; // the read below releases the record the Trace held: capture goes on at once, not 10 s later
+    enterDecoder();
+  }
+  const t = now();
+  if (t > due.status || t > due.settings) {
+    await readDue(false, true); // WAV:SEQ? first: ~1 ms a query on a held record, not ~42 (below 0.22: ~36 queries)
+    await link.run(['WAV:SNAP']); // then let it go: a held record pauses capture, and the decoder needs new ones
+  }
+  if (await readDecoder()) st.winN++;
+  await sleep(100);
+}
+
 // Still inside the held-frame window: device measurements and settings reads are cheap here, and they
 // describe the record just shown.
 async function readHeld(st: Live, got: Frame[], complete: boolean, readUnder: string) {
   if (got.length && now() > st.measDue) { await measureLive(got, readUnder); st.measDue = now() + measMs(); }
   await readDue(false, false, wireless() ? WIRELESS_MEAS_MS : 0);
   await readSpectrum(st, complete ? got : []);
-  await readDecode(st, got);
 }
 
 // PEAK keeps glitches visible in the decimated trace (the FFT reads its own full-rate window). X-Y pairs
@@ -734,30 +736,6 @@ async function readSpectrum(st: Live, got: Frame[]) {
     win, screen: live.win.end - live.win.first, clipped: bytes.includes(0) || bytes.includes(255),
   };
 }
-
-// The meter decodes (DEC:* is read-only, set up on its Analyze → Decoder menu). Checked right after a frame
-// read (held window: ~1 ms a query) at most every DEC_MS; the CSV only for a new revision. A failed
-// download (-200 busy, -230 gone: NAN) keeps the table and the next check retries it.
-async function readDecode(st: Live, got: Frame[]) {
-  if (!get().decode || get().xy) { if (get().decoder) set({ decoder: null }); return; }
-  if (paused || !got.length || now() < st.decDue) return;
-  st.decDue = now() + DEC_MS;
-  const [stat, text] = await link.texts(['DEC:STAT?', 'DEC:RES?', '*CLS']); // *CLS: RES? queues -230 with no result
-  const res = parseDecRes(text), prev = get().decoder;
-  const next: Decoder = { on: on(stat), res, table: await decodeTable(res, prev?.table ?? null) };
-  if (get().decode && !sameDecoder(prev, next)) set({ decoder: next });
-}
-
-// The events of `res`: the table held when it is that revision, else downloaded (the held one on failure).
-async function decodeTable(res: DecRes | null, held: DecTable | null): Promise<DecTable | null> {
-  if (!res) return null;
-  if (res.status !== 'done' || res.revision === held?.revision) return held;
-  const [data] = await link.run(['DEC:DATA?'], DEC_DATA_MS);
-  return data.bin ? { revision: res.revision, events: parseDecCsv(dec.decode(data.bin)) } : held;
-}
-
-const sameDecoder = (a: Decoder | null, b: Decoder) =>
-  a?.on === b.on && a.table === b.table && JSON.stringify(a.res) === JSON.stringify(b.res);
 
 // Suspends live frame reads (the loop keeps running) for work that must not race them.
 async function withReadsPaused<T>(fn: () => Promise<T>): Promise<T> {

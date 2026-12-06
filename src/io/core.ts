@@ -47,9 +47,9 @@ export async function ctl(cmds: string[], timeout = 3000, quiet = false): Promis
 }
 
 // ---- sync bookkeeping (the store subscription that sends edits lives in index.ts)
-export type Key = 'scope' | 'dmm' | 'gen';
+export type Key = 'scope' | 'dmm' | 'gen' | 'dec';
 export const lastSent: Partial<Pick<State, Key>> = {};
-export const localAt: Record<Key, number> = { scope: 0, dmm: 0, gen: 0 };
+export const localAt: Record<Key, number> = { scope: 0, dmm: 0, gen: 0, dec: 0 };
 export let applying = false;
 
 // Device → store without echoing back as commands. Skipped right after a local edit so a

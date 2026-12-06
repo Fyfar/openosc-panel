@@ -1,20 +1,21 @@
 import { clsx } from 'clsx';
 import {
-  Activity, AudioWaveform, Camera, ChartSpline, Check, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
+  Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
   Bluetooth, FolderOpen, Heart, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FW, fwHas, LINK_LABEL, reconnectMs, SHAPES, signalQuality, signalText, signalWarning, SWITCH_MS, type LinkKind, type Mode } from './device';
+import { FW, fwHas, LINK_LABEL, reconnectMs, SHAPES, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import { fmtHz } from './format';
 import * as io from './io';
-import { THEMES, unsavedData, useDev } from './store';
+import { setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { setTheme } from './theme';
 import { Btn, Seg } from './ui';
 import { FilesDialog } from './views/Files';
 import version from '../VERSION?raw';
 import { Dmm } from './views/Dmm';
 import { Scope } from './views/Scope';
+import { ScopeDecoder } from './views/ScopeDecode';
 import { Generator } from './views/Generator';
 import { Bode } from './views/Bode';
 
@@ -25,9 +26,20 @@ const TABS: { id: Mode; label: string; icon: React.ReactNode }[] = [
   { id: 'bode', label: 'Bode', icon: <ChartSpline size={15} /> },
 ];
 
+// Every workspace id (device.ts WORKSPACES) has its body here; the icon shows in the workspace row.
+const WORKSPACE_UI: Record<Workspace, { body: () => React.ReactNode; icon?: React.ReactNode }> = {
+  live: { body: Dmm, icon: <Gauge size={13} /> },
+  trace: { body: Scope, icon: <Activity size={13} /> },
+  decoder: { body: ScopeDecoder, icon: <Binary size={13} /> },
+  output: { body: Generator },
+  sweep: { body: Bode },
+};
+
+const useShownWorkspace = () => useDev((s) => shownWorkspace<Workspace>(WORKSPACES[s.mode], s.workspace[s.mode]));
+
 export function App() {
   const link = useDev((s) => s.link);
-  const mode = useDev((s) => s.mode);
+  const Body = WORKSPACE_UI[useShownWorkspace()].body;
   const shot = useDev((s) => s.shot);
   const lease = useDev((s) => s.lease);
   const consoleOpen = useDev((s) => s.console);
@@ -38,13 +50,13 @@ export function App() {
     <div className="flex h-dvh flex-col">
       <Header />
       <div className="flex min-h-0 flex-1">
-        <main className="relative min-w-0 flex-1 overflow-auto p-4">
-          {mode === 'dmm' && <Dmm />}
-          {mode === 'scope' && <Scope />}
-          {mode === 'gen' && <Generator />}
-          {mode === 'bode' && <Bode />}
-          {(link === 'switching' || link === 'reconnecting') && <SwitchingOverlay reconnecting={link === 'reconnecting'} />}
-        </main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <WorkspaceRow />
+          <main className="relative min-h-0 flex-1 overflow-auto p-4">
+            <Body />
+            {(link === 'switching' || link === 'reconnecting') && <SwitchingOverlay reconnecting={link === 'reconnecting'} />}
+          </main>
+        </div>
         {consoleOpen && <Console />}
       </div>
       <SignalWarning />
@@ -129,6 +141,34 @@ function Header() {
         </div>
       </div>
     </header>
+  );
+}
+
+// The instrument's second row (views over the same profile and loop): shown only when there is a choice.
+function WorkspaceRow() {
+  const mode = useDev((s) => s.mode);
+  const shown = useShownWorkspace();
+  const locked = useDev((s) => s.lease !== null || s.link !== 'connected');
+  const list: readonly { id: Workspace; label: string }[] = WORKSPACES[mode];
+  if (list.length < 2) return null;
+  return (
+    <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-panel px-4" aria-label="Workspace">
+      {list.map((w) => (
+        <button
+          key={w.id}
+          onClick={() => setWorkspace(mode, w.id)}
+          disabled={locked}
+          aria-current={shown === w.id}
+          className={clsx(
+            '-mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+            shown === w.id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg',
+          )}
+        >
+          {WORKSPACE_UI[w.id].icon}
+          {w.label}
+        </button>
+      ))}
+    </nav>
   );
 }
 

@@ -1,18 +1,18 @@
 // App-only view settings that survive a reload (localStorage). Device settings are never stored here:
 // the meter reports them on connect. The theme has its own key (theme.ts).
-import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeRangeError } from './device';
+import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeRangeError, WORKSPACES, type Mode } from './device';
 import { FFT_WINDOWS } from './dsp';
 import { CURSOR_MODES, FFT_SCALES, MEAS_MAX, MEAS_PICKS, SCOPE_FOLDS, TREND_WINDOWS, useDev, type State } from './store';
 
 const KEY = 'openosc-panel.prefs';
 type Bode = Pick<State['bode'], 'start' | 'stop' | 'custom' | 'ppd' | 'count'>;
-type Prefs = Pick<State, 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'scopeFolds' | 'scopeMeas' | 'trendWin' | 'trendY'> & { bode: Bode };
+type Prefs = Pick<State, 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'scopeFolds' | 'scopeMeas' | 'trendWin' | 'trendY' | 'workspace'> & { bode: Bode };
 
 const pick = (s: State): Prefs => {
   const { start, stop, custom, ppd, count } = s.bode;
   return {
-    cursors: s.cursors, fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan,
-    scopeFolds: s.scopeFolds, scopeMeas: s.scopeMeas, trendWin: s.trendWin, trendY: s.trendY, bode: { start, stop, custom, ppd, count },
+    cursors: s.cursors, fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, scopeFolds: s.scopeFolds,
+    scopeMeas: s.scopeMeas, trendWin: s.trendWin, trendY: s.trendY, workspace: s.workspace, bode: { start, stop, custom, ppd, count },
   };
 };
 
@@ -35,6 +35,17 @@ function bode(v: unknown): Bode | undefined {
   return { start: b.start, stop: b.stop, custom: b.custom, ppd, count };
 }
 
+// Each instrument's workspace, kept only if this build lists that id for that instrument.
+function workspace(v: unknown): Prefs['workspace'] | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Prefs['workspace'] = {};
+  for (const m of Object.keys(WORKSPACES) as Mode[]) {
+    const id = WORKSPACES[m].find((w) => w.id === (v as Obj)[m])?.id;
+    if (id) out[m] = id;
+  }
+  return out;
+}
+
 const FIELDS: { [K in keyof Prefs]: (v: unknown) => Prefs[K] | undefined } = {
   cursors: oneOf(CURSOR_MODES),
   fftWin: oneOf(FFT_WINDOWS),
@@ -44,6 +55,7 @@ const FIELDS: { [K in keyof Prefs]: (v: unknown) => Prefs[K] | undefined } = {
   scopeMeas: (v) => (Array.isArray(v) ? MEAS_PICKS.filter((p) => v.includes(p)).slice(0, MEAS_MAX) : undefined),
   trendWin: oneOf(TREND_WINDOWS),
   trendY,
+  workspace,
   bode,
 };
 

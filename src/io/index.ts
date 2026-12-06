@@ -8,6 +8,7 @@ import { matches, sleep, VID, type Transport } from '../link';
 import { blePipe, pickBle, wifiUrl, wsPipe } from '../transports';
 import { useDev, type State } from '../store';
 import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
+import { flushDec, leaveDecoder } from './decoder';
 import { dmmLoop, flushDmm } from './dmm';
 import { filesIdle } from './files';
 import { flushGen, readGen } from './gen';
@@ -16,6 +17,7 @@ import { flushScope, forgetWav, scopeLoop } from './scope';
 export { download } from './core';
 export { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 export { clearDmmData, exportDmmLog } from './dmm';
+export { exportDecCsv } from './decoder';
 export { discardSaved, restoreSaved } from './saved';
 export { exportScopeCsv, FFT_MAX, resetMeasStats, WIRELESS_FFT_MAX, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
 export { bodeStop, bodeSweep } from './bode';
@@ -24,11 +26,11 @@ export { choicesAt, here, linksAt, onModule } from '../transports';
 
 // ---------------------------------------------------------------- sync: store edits → SCPI
 const timers: Partial<Record<Key, ReturnType<typeof setTimeout>>> = {};
-const FLUSH: { [K in Key]: (a: State[K], b: State[K]) => Promise<void> } = { scope: flushScope, dmm: flushDmm, gen: flushGen };
+const FLUSH: { [K in Key]: (a: State[K], b: State[K]) => Promise<void> } = { scope: flushScope, dmm: flushDmm, gen: flushGen, dec: flushDec };
 
 useDev.subscribe((s, prev) => {
   if (applying || s.link !== 'connected') return;
-  for (const k of ['scope', 'dmm', 'gen'] as const) {
+  for (const k of ['scope', 'dmm', 'gen', 'dec'] as const) {
     if (s[k] === prev[k]) continue;
     localAt[k] = now();
     timers[k] ??= setTimeout(() => void flush(k), 60); // coalesce slider drags
@@ -57,6 +59,27 @@ async function flush<K extends Key>(k: K) {
   }
 }
 
+// The Scope's Decoder workspace is on screen. Leaving it for another workspace switches the meter's decoder
+// off (setMode and disconnect do it for the other ways out). `leaveOwed`: an instrument switch away from it
+// whose setMode a quicker click superseded; the surviving one sends it. A protocol click still waiting for
+// its flush must not follow the OFF.
+const decoderShown = () => get().mode === 'scope' && get().workspace.scope === 'decoder';
+let leaveOwed = false;
+function leave(quick = false) {
+  leaveOwed = false;
+  clearTimeout(timers.dec);
+  timers.dec = undefined;
+  return leaveDecoder(quick);
+}
+const oweLeave = (m: Mode) => { if (decoderShown() && m !== 'scope' && get().link === 'connected') leaveOwed = true; };
+async function payLeave() {
+  if (decoderShown()) leaveOwed = false; // back on it before the switch was done
+  else if (leaveOwed) await leave();
+}
+useDev.subscribe((s, prev) => {
+  if (s.link === 'connected' && s.mode === 'scope' && prev.mode === 'scope' && prev.workspace.scope === 'decoder' && s.workspace.scope !== 'decoder') void leave();
+});
+
 // Nothing reads the meter once the link leaves 'connected' (profile switch, disconnect, lost cable):
 // a log stops there and keeps its data. A lease belongs to its connection: left set, it would keep the
 // next session's loop from starting (startLoop). A Bode sweep takes it again once the same meter is back.
@@ -64,6 +87,7 @@ useDev.subscribe((s, prev) => {
   if (s.lease === 'files' && s.link !== 'connected') set({ lease: null });
   if (prev.link === 'connected' && s.link !== 'connected') {
     stopDmmLog();
+    leaveOwed = false; // a meter met later never saw this Decoder
     if (s.lease) set({ lease: null });
   }
 });
@@ -305,6 +329,7 @@ export async function disconnect() {
   session++;
   wireless = null;
   await stopLoop();
+  if ((decoderShown() || leaveOwed) && get().link === 'connected') await leave(true);
   expectClose = true;
   await link.close();
   // Its onLinkClosed has run by now (close waits for the read loop); during a switch or reconnect it
@@ -395,10 +420,12 @@ async function followProfile(idn: string) {
 
 export async function setMode(m: Mode) {
   if (get().link === 'switching' || get().link === 'reconnecting' || get().lease) return;
+  oweLeave(m);
   set({ mode: m });
   const id = await stopLoop(); // the scope loop releases its held frame on exit
   await filesIdle(); // right after Files was closed, a listing may still page
   if (get().link !== 'connected' || !current(id)) return;
+  await payLeave(); // before SYST:MODE: the decoder lives in the scope profile
   const want = PROFILE_OF[m];
   if (want) await toProfile(want);
   // A parallel switch never leaves `connected`, which ends a DMM log on a profile switch: end it here.

@@ -37,14 +37,13 @@ export function XyControls() {
   );
 }
 
-// What the scope view shows. X-Y has no time axis: cursors, FFT and Decode keep their Y-T settings but are
-// neither shown nor read (io/scope.ts skips the FFT and decoder reads under `xy` too).
+// What the scope view shows. X-Y has no time axis: cursors and FFT keep their Y-T settings but are
+// neither shown nor read (io/scope.ts skips the FFT reads under `xy` too).
 export function useShown() {
   const xy = useDev((st) => st.xy);
   const cursors = useDev((st): CursorMode => (st.xy ? 'OFF' : st.cursors));
   const fft = useDev((st) => st.fft && !st.xy);
-  const decode = useDev((st) => st.decode && !st.xy);
-  return { xy, cursors, fft, decode };
+  return { xy, cursors, fft };
 }
 
 // Back to Y-T when a channel goes off (panel click or the meter's keys), as the meter does.

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { SIGNAL_NONE, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type Shape, type Signal, type TrigType, type VoltWarn, type TrigWhen } from './device';
+import { DEC_DEFAULTS, SIGNAL_NONE, WORKSPACES, type DecSetup, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type Shape, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
 import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow } from './dsp';
 import type { TcType } from './thermocouple';
 
@@ -17,12 +17,14 @@ export const initialTheme = (saved: string | null): ThemeChoice => THEMES.find((
 export const resolveTheme = (choice: ThemeChoice, osDark: boolean): Theme =>
   choice !== 'system' ? choice : osDark ? 'dark' : 'datasheet';
 
-// The meter's decoder (io/scope.ts readDecode): `on` its DEC:STAT?, `res` its DEC:RES? (null: no result),
-// `table` the events of the last revision downloaded. Replaced at most twice a second, never per frame.
-export type DecRes = { status: string; protocol: string; events: number; lost: number; dropped: number; revision: number };
-export type DecEvent = { start: number; kind: string; id: string; hex: string; ascii: string; flags: string }; // id: id_hex, '' when none
-export type DecTable = { revision: number; events: DecEvent[] };
-export type Decoder = { on: boolean; res: DecRes | null; table: DecTable | null };
+// The meter's decoder (io/decoder.ts readDecoder): `on` its DEC:STAT?, `res` its DEC:RES? (null: no result),
+// `table` the events of the last revision downloaded, `offAtMeter` the meter switched it off while shown.
+// Replaced at most twice a second, never per frame.
+export type DecRes = { status: string; protocol: string; events: number; lost: number; dropped: number; hash: string; revision: number };
+// id: id_hex, '' when none; extra: the protocol's own non-empty columns (io/decoder.ts parseDecCsv).
+export type DecEvent = { start: number; kind: string; id: string; hex: string; ascii: string; flags: string; extra: Record<string, string> };
+export type DecTable = { revision: number; events: DecEvent[]; csv: string }; // csv: DEC:DATA? as sent (the CSV button)
+export type Decoder = { on: boolean; res: DecRes | null; table: DecTable | null; offAtMeter: boolean };
 
 type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching' | 'reconnecting';
 
@@ -83,6 +85,7 @@ export type State = {
   cursors: CursorMode;
   scopeFolds: ScopeFold[];
   scopeMeas: MeasPick[];
+  workspace: Partial<Record<Mode, Workspace>>; // the second row per instrument (device.ts WORKSPACES); unset = its first
   trendWin: number;
   trendY: TrendY | null;
   fft: boolean;
@@ -91,8 +94,7 @@ export type State = {
   fftSrc: 0 | 1;
   fftSpan: FftSpan;
   fftMarkers: boolean;
-  decode: boolean; // read the meter's decoder (DEC:*); never remembered, so off on every load
-  decoder: Decoder | null; // null: not read (or Decode off)
+  decoder: Decoder | null; // null: not read yet on the Decoder workspace
   xy: boolean; // the scope plots CH2 against CH1 (the meter itself stays Y-T); off on every load
   xyStyle: XyStyle;
   bodeCursors: boolean;
@@ -137,15 +139,21 @@ export type State = {
     capture: { active: boolean; seq: number; since: number }; // ACQ:PROG?; since = host time this record started
   };
 
+  // The meter's decoder setup (FW.v022, device.ts DEC_FIELDS), synced like the other slices (io/decoder.ts).
+  dec: DecSetup;
   gen: { shape: Shape; freq: number; duty: number; prof: 'DED' | 'LOW' | 'HIGH' | 'CUST'; low: number; high: number; drive: 'FACT' | 'PWM'; amp: number; out: boolean; startup: boolean };
   bode: { start: number; stop: number; custom: boolean; ppd: number; count: number; running: boolean; stopping: boolean; progress: number; at: number | null; points: { f: number; db: number; ph: number }[] };
 
   set: (p: Partial<State>) => void;
-  patch: <K extends 'dmm' | 'scope' | 'gen' | 'bode'>(k: K, p: Partial<State[K]>) => void;
+  patch: <K extends 'dmm' | 'scope' | 'gen' | 'dec' | 'bode'>(k: K, p: Partial<State[K]>) => void;
 };
 
 // What a reload or close would lose: the DMM log and Bode results exist only in memory.
 export const unsavedData = (s: State) => s.dstats.n > 0 || s.bode.running || s.bode.points.length > 0;
+
+// View-only: no SCPI, no loop restart, no profile change; the instrument's loop reads it each pass.
+export const setWorkspace = <M extends Mode>(mode: M, id: (typeof WORKSPACES)[M][number]['id']) =>
+  useDev.setState((s) => ({ workspace: { ...s.workspace, [mode]: id } }));
 
 export const useDev = create<State>((set) => ({
   link: 'disconnected',
@@ -172,6 +180,7 @@ export const useDev = create<State>((set) => ({
   cursors: 'OFF',
   scopeFolds: ['ch0', 'hor', 'trig'],
   scopeMeas: ['0:freq', '0:amp', '0:vpp', '0:duty', '1:freq', '1:amp', '1:vpp', '1:duty'], // the device's own set
+  workspace: {},
   trendWin: 60,
   trendY: null,
   fft: false,
@@ -180,7 +189,6 @@ export const useDev = create<State>((set) => ({
   fftSrc: 0,
   fftSpan: 'AUTO',
   fftMarkers: false,
-  decode: false,
   decoder: null,
   xy: false,
   xyStyle: 'dots',
@@ -217,6 +225,7 @@ export const useDev = create<State>((set) => ({
   },
   scopeStatus: { stat: '—', srate: NaN, lastSweep: 'AUTO', fcnt: [NaN, NaN], qual: '', interleave: null, capture: { active: false, seq: NaN, since: 0 } },
 
+  dec: { prot: 'OFF', ...DEC_DEFAULTS },
   gen: { shape: 'SIN', freq: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, out: false, startup: false },
   bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [] },
 
