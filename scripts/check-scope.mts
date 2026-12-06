@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { sleep } from '../src/link.ts';
 import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
-import { exportScope, scopeData, scopeLoop, scopeRun } from '../src/io/scope.ts';
+import { clearRef, exportScope, freezeRef, scopeData, scopeLoop, scopeRun } from '../src/io/scope.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakeDecoder, fakePort, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
 
@@ -563,6 +563,22 @@ for (const rail of [0, 255]) {
     await until(() => scopeData.fft?.clipped === true, `a byte at ${rail} marks the window clipped`);
   });
 }
+
+// Reference waveforms: a frozen copy of the trace on screen, kept when the loop restarts (a reconnect does).
+await withScope({ fft: false, cfg: { 'CHAN2:DISP?': '0' } }, async () => {
+  await until(() => scopeData.frames.some((f) => f.ch === 0), 'refs: a CH1 frame arrives');
+  assert.equal(freezeRef(1), false, 'refs: CH2 off, no trace to freeze');
+  assert.equal(freezeRef(0), true, 'refs: CH1 frozen');
+  const r1 = scopeData.refs[0], live = scopeData.frames.find((f) => f.ch === 0)!;
+  assert.ok(r1 && r1.volts !== live.volts && r1.lo !== live.lo && r1.volts.length === live.volts.length, 'refs: a copy, not the live buffers');
+  assert.equal(scopeData.refs[1], null, 'refs: R2 still empty');
+  await stopLoop();
+  runLoop('scope', scopeLoop);
+  assert.deepEqual([scopeData.frames.length, scopeData.refs[0]], [0, r1], 'refs: a loop restart clears the trace, keeps R1');
+  clearRef(0);
+  assert.deepEqual(scopeData.refs, [null, null], 'refs: R1 cleared');
+  check(6);
+});
 
 await withScope({ fft: true, cfg: { 'CHAN1:DISP?': '0' } }, async () => {
   await until(() => scopeData.fft?.ch === 1, 'source off: the other channel');

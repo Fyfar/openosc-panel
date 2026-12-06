@@ -5,8 +5,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decProtocols, decReadFields, decRefusal, decValue, type TrigType } from '../src/device.ts';
 import { decDiff, decMatch, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
-import { parseFrame, parseMeas, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
+import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
+import { parseFrame, parseMeas, scopeCsv, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
 import { genDiff } from '../src/io/gen.ts';
@@ -1344,6 +1344,55 @@ for (const [type, volts, junction, what] of [
   assert.equal(xyPair([a, f(1, 7, 5)]), null, 'xyPair: different lengths → none');
   assert.equal(xyPair([{ ...a, lo: a.volts, hi: a.volts }, b]), null, 'xyPair: PEAK buckets → none');
   checks += 5;
+}
+
+// --- Reference waveforms: the app's own scope CSV back into R1/R2 frames ---------------------------------
+{
+  const wave = (ch: 0 | 1, n: number, xorig: number, xinc: number, v: (i: number) => number): Frame =>
+    ({ ch, seq: 1, xorig, xinc, volts: Float32Array.from({ length: n }, (_, i) => v(i)) });
+  const ref = (csv: string) => {
+    const r = refsFromCsv(csv);
+    if ('error' in r) assert.fail(`refused: ${r.error}`);
+    return r.refs;
+  };
+  const c1 = wave(0, 100, -5e-4, 1e-5, (i) => Math.sin(i / 7)), c2 = wave(1, 100, -5e-4, 1e-5, (i) => 2 * Math.cos(i / 5));
+  const [r1, r2] = ref(scopeCsv([c1, c2]));
+  assert.ok(r1 && r2 && r1.ch === 0 && r2.ch === 1, 'two-channel export: R1 from CH1_V, R2 from CH2_V');
+  near(r1.xorig, -5e-4, 1e-12, 'ref xorig: the first time');
+  near(r1.xinc, 1e-5, 1e-11, 'ref xinc: (last − first) / (n − 1)');
+  assert.ok(r1.volts.every((v, i) => Math.abs(v - c1.volts[i]) < 1e-4) && r2.volts.every((v, i) => Math.abs(v - c2.volts[i]) < 1e-4), 'ref volts: the columns');
+  assert.ok(!r1.lo && !r1.hi, 'short file: samples, no buckets');
+  const only2 = ref(scopeCsv([c2]));
+  assert.ok(only2[0] === null && only2[1]?.ch === 1, 'CH2-only export: R1 untouched (null), R2 filled');
+  checks += 4;
+
+  for (const [csv, what] of [
+    ['time,CH1_V\n0,1\n1,2\n', 'foreign header'],
+    ['time_s,CH3_V\n0,1\n1,2\n', 'unknown channel column'],
+    ['time_s\n0\n1\n', 'no channel column'],
+    ['time_s,CH1_V\n0,1\n1,x\n', 'non-numeric cell'],
+    ['time_s,CH1_V\n0,1\n1\n', 'short row'],
+    ['time_s,CH1_V\n0,1\n', 'one row'],
+    ['', 'empty file'],
+  ] as const) {
+    assert.ok('error' in refsFromCsv(csv), `refused: ${what}`);
+    checks++;
+  }
+
+  // A full 512K record: reduced to 16 384 PEAK buckets that keep a one-sample spike and dip.
+  const N = 524288, spike = 300001, dip = 7;
+  const big = wave(0, N, -0.01, 2e-8, (i) => (i === spike ? 5 : i === dip ? -5 : 0.1 * Math.sin(i / 50)));
+  const text = scopeCsv([big]), t = performance.now();
+  const [b1] = ref(text);
+  const ms = performance.now() - t;
+  console.log(`refsFromCsv: ${N} rows (${(text.length / 1e6).toFixed(1)} MB) in ${ms.toFixed(0)} ms`);
+  assert.ok(b1 && b1.lo && b1.hi && b1.volts.length === 16384 && b1.lo.length === 16384, '512K rows → 16 384 buckets');
+  near(b1.xinc, 2e-8 * 32, 1e-12, 'bucket width: 32 samples');
+  assert.equal(b1.hi[Math.floor(spike / 32)], 5, 'a one-sample spike stays in its bucket max');
+  assert.equal(b1.lo[0], -5, 'a one-sample dip stays in its bucket min');
+  near(b1.volts[0], (b1.lo[0] + b1.hi[0]) / 2, 1e-6, 'bucket volts: the midpoint, as a live PEAK frame');
+  assert.ok(ms < 1500, `512K rows load in ${ms.toFixed(0)} ms (≤ ~1 s)`);
+  checks += 4;
 }
 
 console.log(`check-logic: ${checks} checks passed`);
