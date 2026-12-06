@@ -17,7 +17,7 @@ import { flushScope, forgetWav, scopeLoop } from './scope';
 export { download } from './core';
 export { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 export { clearDmmData, exportDmmLog, exportTestCsv } from './dmm';
-export { exportDecCsv } from './decoder';
+export { decDetails, decMatch, exportDecCsv } from './decoder';
 export { discardSaved, restoreSaved } from './saved';
 export { exportScope, FFT_MAX, resetMeasStats, WIRELESS_FFT_MAX, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
 export { bodeStop, bodeSweep } from './bode';

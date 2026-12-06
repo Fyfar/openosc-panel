@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decProtocols, decReadFields, decRefusal, decValue, type TrigType } from '../src/device.ts';
-import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
+import { decDiff, decMatch, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
 import { parseFrame, parseMeas, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
@@ -727,6 +727,23 @@ checks += 6;
   assert.deepEqual(parseDecCsv(modbus)[0].extra, { crc_model: 'crc16_modbus' }, 'Modbus: its CRC model in the details');
   assert.deepEqual(dmx[0].extra, { dmx_first_slot: '1', dmx_slots: '2', break_s: '0.000092', mab_s: '0.000012' }, 'DMX512 v3 columns in the details');
   checks += 7;
+
+  // The Decoder table's filter: text in any shown cell, case ignored; "flagged only" and text must both pass.
+  const [u0, u1, u2] = parseDecCsv(uart), [mb] = parseDecCsv(modbus);
+  const shown = (text: string, flagged = false) => [u0, u1, u2].map((e) => decMatch(e, text, flagged));
+  assert.deepEqual(shown(''), [true, true, true], 'empty filter: every row');
+  assert.equal(decMatch(mb, '6b', false), true, 'hex byte, case ignored');
+  assert.equal(decMatch(mb, '11', false), true, 'the ID cell');
+  assert.equal(decMatch(mb, 'CRC16', false), true, 'a details value');
+  assert.equal(decMatch(mb, 'model', false), true, 'a details name (shown as name=value)');
+  assert.deepEqual(shown('framing'), [false, true, false], 'a flag, case ignored');
+  assert.deepEqual(shown('uart_data'), [true, true, true], 'the kind');
+  assert.deepEqual(shown('"'), [false, false, true], 'ASCII cell');
+  assert.deepEqual(shown('zz'), [false, false, false], 'text in no cell');
+  assert.deepEqual(shown('', true), [false, true, false], 'flagged only');
+  assert.deepEqual(shown('48', true), [false, false, false], 'flagged only and text must both pass');
+  assert.deepEqual(shown('69', true), [false, true, false], 'flagged row with the text');
+  checks += 12;
 }
 
 // --- scopeDiff interleave: ACQ:INT does not release the panel's held record (0.23.10 scope.cpp, unlike
