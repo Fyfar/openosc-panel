@@ -149,3 +149,12 @@ export function parseDecCsv(csv: string): DecEvent[] {
   }
   return events;
 }
+
+export const decDetails = (extra: Record<string, string>) => Object.entries(extra).map(([k, v]) => `${k}=${v}`).join(' ');
+
+// The table filter: `text` in any shown cell (start time aside), case ignored; `flagged`: only rows with flags.
+export function decMatch(e: DecEvent, text: string, flagged: boolean) {
+  if (flagged && !e.flags) return false;
+  const q = text.trim().toLowerCase();
+  return !q || [e.kind, e.id, e.hex, e.ascii, e.flags, decDetails(e.extra)].some((c) => c.toLowerCase().includes(q));
+}

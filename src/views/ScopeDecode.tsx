@@ -7,7 +7,7 @@ import { DEC_FIELDS, decFields, decProtocol, decProtocols, decRefusal, fwHas, FW
 import { fmtTime, parseSI } from '../format';
 import * as io from '../io';
 import { useDev, type DecRes, type State } from '../store';
-import { Btn, CH_COLOR, Panel, Row, Seg, Select, SiField } from '../ui';
+import { Btn, CH_COLOR, Panel, Row, Seg, Select, SiField, Toggle } from '../ui';
 import { CAPTURE_KEYS_HELP, CaptureButtons, ChannelSwitch, Coupling, HorizontalFold, TriggerFold, useScopeKeys } from './ScopeCapture';
 
 export function ScopeDecoder() {
@@ -133,26 +133,43 @@ function message(d: State['decoder'], setup: boolean): string | null {
   return d.table.events.length ? null : 'No events in this capture.';
 }
 
-const details = (extra: Record<string, string>) => Object.entries(extra).map(([k, v]) => `${k}=${v}`).join(' ');
-
-function EventsTitle({ r }: { r: DecRes | null | undefined }) {
+// shown: rows passing the filter, null when no filter is in force.
+function EventsTitle({ r, shown, total }: { r: DecRes | null | undefined; shown: number | null; total: number }) {
   const counts = r && [r.lost && `${r.lost} lost (the meter keeps 512)`, r.dropped && `${r.dropped} dropped`].filter(Boolean).join(' · ');
-  return <>Events{r && <span className="ml-2 font-mono text-xs font-normal text-muted">{r.protocol} · {r.events} events{counts && <span className="text-amber"> · {counts}</span>}</span>}</>;
+  const n = shown === null ? `${r?.events} events` : `${shown} of ${total} events shown`;
+  return <>Events{r && <span className="ml-2 font-mono text-xs font-normal text-muted">{r.protocol} · {n}{counts && <span className="text-amber"> · {counts}</span>}</span>}</>;
 }
 
 function Events() {
   const d = useDev((s) => s.decoder);
   const setup = useDev((s) => fwHas(s.idn?.fw, 'v022'));
+  const [text, setText] = useState('');
+  const [flagged, setFlagged] = useState(false);
   if (setup && !d?.on) return null; // the protocol list says it
   const r = d?.res, msg = message(d, setup), events = d?.table?.events ?? [];
   const ids = events.some((e) => e.id); // I2C address, CAN ID, Modbus address…: only when there are any
   const more = events.some((e) => Object.keys(e.extra).length);
+  const filtering = flagged || text.trim() !== '';
+  // ≤ 512 events: filtering on each render is cheap. The index is the result's, so a row keeps its number.
+  const rows = events.map((e, i) => [e, i] as const).filter(([e]) => io.decMatch(e, text, flagged));
   return (
     <Panel
-      title={<EventsTitle r={r} />}
+      title={<EventsTitle r={r} shown={filtering ? rows.length : null} total={events.length} />}
       right={!msg && <Btn title="Save these events as the meter's CSV" onClick={io.exportDecCsv}><Download size={13} /> CSV</Btn>}
     >
-      {msg ? <p className="text-sm text-muted">{msg}</p> : (
+      {msg ? <p className="text-sm text-muted">{msg}</p> : <>
+        <div className="mb-2 flex flex-wrap items-center gap-4">
+          <input
+            type="search"
+            value={text}
+            onChange={(ev) => setText(ev.target.value)}
+            placeholder="Filter: byte, text, ID, kind, flag…"
+            aria-label="Filter events"
+            className="w-64 rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-fg"
+          />
+          <Toggle on={flagged} onChange={setFlagged} label="Flagged only" />
+        </div>
+        {!rows.length ? <p className="text-sm text-muted">No event matches the filter.</p> : (
         <div className="max-h-96 overflow-auto">
           <table className="font-mono text-xs">
             <thead className="sticky top-0 bg-panel text-left text-muted">
@@ -163,7 +180,7 @@ function Events() {
               </tr>
             </thead>
             <tbody>
-              {events.map((e, i) => (
+              {rows.map(([e, i]) => (
                 <tr key={i} className="border-t border-border/50">
                   <td className="pr-3 text-muted">{i}</td>
                   <td className="whitespace-nowrap pr-3">{Number.isFinite(e.start) ? fmtTime(e.start) : ''}</td>
@@ -172,13 +189,14 @@ function Events() {
                   <td className="pr-3">{e.hex}</td>
                   <td className="whitespace-pre pr-3">{e.ascii}</td>
                   <td className="pr-3 text-amber">{e.flags}</td>
-                  {more && <td className="text-muted">{details(e.extra)}</td>}
+                  {more && <td className="text-muted">{io.decDetails(e.extra)}</td>}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      )}
+        )}
+      </>}
     </Panel>
   );
 }
