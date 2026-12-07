@@ -2,7 +2,7 @@
 // SCPI sync subscription, and system commands. Instruments live in ./dmm ./scope ./gen ./bode,
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
-import { capsModel, fwHas, LINK_LABEL, nextSignal, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
+import { capsModel, fwHas, LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
 import { stopDmmLog } from '../dmmlog';
 import { matches, sleep, VID, type Transport } from '../link';
 import { blePipe, pickBle, wifiUrl, wsPipe } from '../transports';
@@ -121,8 +121,16 @@ async function handshake(probe: boolean) {
   if (!idn) { await link.close(); throw new Error('No OpenOSC reply to *IDN?'); }
   link.onClose = onLinkClosed;
   // par: read again before a switch that needs it (SYST:PAR?), never at connect.
+  link.swapped = false;
   set({ ...identity(idn), via: link.kind, par: false, signal: SIGNAL_NONE, voltWarn: null });
   if (probe) await probeBoard();
+  await readSwap();
+}
+
+// Swap CH1/CH2 is a display setting of the meter; SCPI keeps the physical inputs, so the link maps them (Link.swapped).
+// Read once per link: a change made on the meter meanwhile shows after the next connect, and never misroutes a command.
+async function readSwap() {
+  if (fwHas(get().idn?.fw, 'settings')) link.swapped = parseSwap(await link.q('SYST:SET? "display.swap_channels"').catch(() => ''));
 }
 
 function identity(idn: string) {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { sleep } from '../src/link.ts';
 import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
-import { clearRef, exportScope, freezeRef, heldZoom, nextZoom, scopeData, scopeLoop, scopeRun, scopeSingle, screenWindow, zoomScope } from '../src/io/scope.ts';
+import { clearRef, exportScope, freezeRef, heldZoom, nextZoom, scopeData, scopeLoop, scopeRun, scopeSingle, screenWindow, swapGrouped, zoomScope } from '../src/io/scope.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
 import { TIMEBASES, XY_TB_MAX } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakeDecoder, fakePort, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
@@ -255,6 +255,63 @@ for (const [fw, knobs, grouped, single] of [
   const setts = dev.written.filter((c) => c === 'ACQ:SETT?').length;
   assert.ok(single ? setts === 1 : setts >= 3, `${fw}: ${setts} ACQ:SETT? (one short reply ends them; an extra field doesn't)`);
   check(2);
+}
+
+// --- Swap CH1/CH2 (Link.swapped): the store numbers channels as the screen does, so the meter's input 2 fills ch[0]
+// (settings, counter, trigger source) whether the settings come grouped or as single queries, and the panel's own
+// ch[0] edits go to the meter's CHAN2. The meter has input 1 at 1 V/div ×1 and input 2 at 0.2 V/div ×10 (20 mV on the
+// probe tip), offset 0.4 V = 2 div.
+for (const [what, knobs] of [['grouped', {}], ['single queries', { cutField: 1 }]] as const) {
+  const { dev, cfg, knob } = fakeScope();
+  Object.assign(knob, knobs);
+  Object.assign(cfg, {
+    'CHAN2:SCAL?': '0.2', 'CHAN2:PROB?': '10', 'CHAN2:OFFS?': '0.4', 'CHAN2:FCNT?': '250', 'TRIG:EDGE:SOUR?': 'CHAN2',
+  });
+  const st0 = useDev.getState().scope; // scrambled, so what it ends as came from the meter
+  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.22.15' }, fft: false, scope: { ...st0, ch: [{ ...st0.ch[0], probe: 100, vdivMv: 500 }, { ...st0.ch[1], probe: 100, vdivMv: 500 }], trig: { ...st0.trig, src: 2 } } });
+  await link.open(dev.port);
+  link.swapped = true;
+  runLoop('scope', scopeLoop);
+  await until(() => scopeData.version >= 4 && (what === 'grouped' || dev.written.includes('CHAN2:SCAL?')), `swapped ${what}: frames`);
+  await stopLoop();
+  const s = useDev.getState().scope, fcnt = useDev.getState().scopeStatus.fcnt.map(String);
+  assert.deepEqual([s.ch[0].vdivMv, s.ch[0].probe, s.ch[0].offsetDiv], [20, 10, 2], `swapped ${what}: ch[0] is the meter's input 2`);
+  assert.deepEqual([s.ch[1].vdivMv, s.ch[1].probe], [1000, 1], `swapped ${what}: ch[1] is the meter's input 1`);
+  assert.equal(s.trig.src, 1, `swapped ${what}: a trigger on the meter's input 2 is the screen's CH1`);
+  assert.deepEqual(fcnt, ['250', '1000.5'], `swapped ${what}: the counters follow`);
+  assert.deepEqual(scopeData.frames.map((f) => f.ch).sort(), [0, 1], `swapped ${what}: both frames present`);
+  if (what !== 'grouped') assert.ok(dev.written.includes('CHAN2:SCAL?'), 'the screen\'s CH1 settings are asked of CHAN2');
+  await link.close();
+  link.swapped = false;
+  check(6);
+}
+{
+  // the overview strip's WAV:ENV? frames are named by the meter's inputs too: with only its input 2 shown, they are ch 0
+  const { dev, cfg } = fakeScope();
+  Object.assign(cfg, { 'TRIG:STAT?': 'STOP', 'CHAN1:DISP?': '0', 'CHAN2:DISP?': '1' });
+  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.22.15' }, fft: false, xy: false, workspace: { scope: 'trace' } });
+  await link.open(dev.port);
+  link.swapped = true;
+  runLoop('scope', scopeLoop);
+  await until(() => (scopeData.overview?.frames.length ?? 0) > 0, 'swapped: the overview read');
+  await stopLoop();
+  assert.deepEqual(scopeData.overview!.frames.map((f) => f.ch), [0], 'swapped overview: the meter\'s input 2 is the screen\'s CH1');
+  await link.close();
+  link.swapped = false;
+  check();
+}
+{
+  // the grouped permutation on its own: fields of input 1 and 2 trade places, and the trigger source names the other
+  const st = { stat: 'TD', swe: 'AUTO', srate: '1e8', ist: '0,12', prog: '0,7,0,0', fc1: '1', fc2: '2', qual: 'NAN', rem: '0' };
+  const se = { tb: '2e-5', hoff: '0', src: 'CHAN2', slope: 'POS', lev: '0', nrej: '0', pos: '50', mdep: '65536', roll: '0', int: '0',
+    d1: '1', c1: 'DC', p1: '1', s1: '1', o1: '0', d2: '0', c2: 'AC', p2: '10', s2: '0.2', o2: '0.4' };
+  const r = swapGrouped({ status: st, settings: se, qual: null });
+  assert.deepEqual([r.status.fc1, r.status.fc2], ['2', '1']);
+  assert.deepEqual([r.settings!.d1, r.settings!.c1, r.settings!.p1, r.settings!.s1, r.settings!.o1], ['0', 'AC', '10', '0.2', '0.4']);
+  assert.deepEqual([r.settings!.d2, r.settings!.c2, r.settings!.p2, r.settings!.s2, r.settings!.o2], ['1', 'DC', '1', '1', '0']);
+  assert.equal(r.settings!.src, 'CHAN1');
+  assert.deepEqual([r.status.stat, r.settings!.tb, r.settings!.mdep], ['TD', '2e-5', '65536'], 'shared fields untouched');
+  check(5);
 }
 
 // --- settings follow the device keys: every 500 ms while they work; under SYST:REM (keys locked) only

@@ -1,7 +1,7 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
 import { fwHas, isBand, isRolling, LINK_LABEL, oneInput, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
 import { addMeas, mathFrame, type MathOp, measure, phaseDelay, pretrigIdx, refsFromCsv, trigShift, xyPair, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
-import { sleep, type Reply, type Run } from '../link';
+import { sleep, swapChan, type Reply, type Run } from '../link';
 import { sigrokSession } from '../srzip';
 import { mathShown, useDev, type State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
@@ -278,6 +278,20 @@ function splitReplies(vals: string[], settings: boolean, qual: boolean): ScopeRe
   };
 }
 
+// A grouped reply on a swapped link (Link.swapped): the fields of input 1 and 2 trade places, as the single
+// queries' CHAN1/CHAN2 do in Link, and the trigger source names the other channel.
+const PAIRS: [keyof StatusReply, keyof StatusReply][] = [['fc1', 'fc2']];
+const SETTING_PAIRS: [keyof Settings, keyof Settings][] = [['d1', 'd2'], ['c1', 'c2'], ['p1', 'p2'], ['s1', 's2'], ['o1', 'o2']];
+export function swapGrouped(r: ScopeReplies): ScopeReplies {
+  const status = { ...r.status }, settings = r.settings && { ...r.settings };
+  for (const [a, b] of PAIRS) [status[a], status[b]] = [status[b], status[a]];
+  if (settings) {
+    for (const [a, b] of SETTING_PAIRS) [settings[a], settings[b]] = [settings[b], settings[a]];
+    settings.src = swapChan(settings.src);
+  }
+  return { ...r, status, settings };
+}
+
 // The connection (`link.opens`) whose grouped reply came back short: single queries until the next one.
 let groupedOff = -1;
 const groupedReads = () => fwHas(get().idn?.fw, 'v022') && link.opens !== groupedOff;
@@ -285,7 +299,10 @@ const groupedReads = () => fwHas(get().idn?.fw, 'v022') && link.opens !== groupe
 async function readGrouped(settings: boolean, head: string[]): Promise<ScopeReplies | null> {
   const [stat, sett] = (await link.texts([...head, 'ACQ:STAT?', ...(settings ? ['ACQ:SETT?'] : []), '*CLS'])).slice(head.length);
   const status = fields(stat, STATUS_N), rest = settings ? fields(sett, SETTINGS_N + QUAL_N) : [];
-  if (status && rest) return splitReplies([...status, ...rest], settings, true); // ACQ:SETT? always carries the qualified fields
+  if (status && rest) { // ACQ:SETT? always carries the qualified fields
+    const r = splitReplies([...status, ...rest], settings, true);
+    return link.swapped ? swapGrouped(r) : r; // its per-channel fields come in the meter's input order, unlike the single queries
+  }
   // A whole NAN is a query that failed this once (busy, -230): drop the read. Too few fields: the format moved.
   if (stat !== 'NAN' && sett !== 'NAN') {
     groupedOff = link.opens;
@@ -411,7 +428,7 @@ function toFrame(ch: 0 | 1, seq: number, p: Pre, b: Uint8Array): Frame {
 
 // WAV:FRAM? payload: "seq,count\n", one "CHANn,<preamble of the points sent>\n" per channel, then
 // each channel's points in that order (SCPI_DESKTOP.md).
-export function parseFrame(bin: Uint8Array): Frame[] {
+export function parseFrame(bin: Uint8Array, swapped = false): Frame[] {
   let at = 0;
   const line = () => {
     const i = bin.indexOf(0x0a, at);
@@ -424,7 +441,8 @@ export function parseFrame(bin: Uint8Array): Frame[] {
   const heads: { ch: 0 | 1; pre: Pre }[] = [];
   for (let k = 0; k < count; k++) {
     const text = line(), comma = text.indexOf(',');
-    heads.push({ ch: text.startsWith('CHAN2') ? 1 : 0, pre: parsePre(text.slice(comma + 1)) });
+    const input = text.startsWith('CHAN2') ? 1 : 0;
+    heads.push({ ch: swapped ? (input ? 0 : 1) : input, pre: parsePre(text.slice(comma + 1)) }); // swapped: as the screen numbers it
   }
   return heads.map(({ ch, pre }) => {
     const n = pre.points * (pre.type === 1 ? 2 : 1), bytes = bin.subarray(at, at + n);
@@ -583,7 +601,7 @@ async function fetchFrame(geo: Geo, pts: number, peak: boolean, view = false, ea
   const xinc = geo.interval * strideOf(w.end - w.first, pts);
   const framesOf = (r: Reply) => {
     if (!r.bin) throw new Error(`${read.at(-1)} gave "${r.text}"`);
-    const frames = parseFrame(r.bin);
+    const frames = parseFrame(r.bin, link.swapped);
     if (frames.some((f) => Math.abs(f.xinc / xinc - 1) > 0.01)) throw new Error('the record changed its sample interval');
     return frames.map((f) => ({ ...f, win: { ...w, interval: geo.interval } }));
   };
@@ -880,7 +898,7 @@ async function readOverview(seq: number) {
   const o = { seq, key: geoKey(), frames: [] as Frame[] };
   scopeData.overview = o;
   const [r] = await link.run([`WAV:ENV? ${overviewN}`], OVERVIEW_MS);
-  const frames = r.bin ? parseFrame(r.bin) : [];
+  const frames = r.bin ? parseFrame(r.bin, link.swapped) : [];
   if (frames[0]?.seq === seq) scopeData.overview = { ...o, frames };
 }
 
