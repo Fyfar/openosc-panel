@@ -41,8 +41,10 @@ export const CURSOR_MODES = ['OFF', 'T', 'V', 'TV'] as const; // the device's Of
 export type CursorMode = (typeof CURSOR_MODES)[number];
 export const SCOPE_FOLDS = ['ch0', 'ch1', 'hor', 'trig', 'acq'] as const; // the Scope sidebar sections
 export type ScopeFold = (typeof SCOPE_FOLDS)[number];
-// The Scope readouts on show, `${ch}:${key}` (FC: the channel's hardware counter, not in WAV:MEAS?).
-export const MEAS_PICKS = ([0, 1] as const).flatMap((ch) => ['fc', ...MEAS_KEYS].map((k) => `${ch}:${k}` as const));
+// The Scope readouts on show, `${ch}:${key}` (FC: the channel's hardware counter, not in WAV:MEAS?). Phase and
+// delay are CH2 against CH1: CH2's only.
+const PAIR_KEYS: readonly string[] = ['phase', 'delay'];
+export const MEAS_PICKS = ([0, 1] as const).flatMap((ch) => ['fc', ...MEAS_KEYS].filter((k) => ch || !PAIR_KEYS.includes(k)).map((k) => `${ch}:${k}` as const));
 export type MeasPick = (typeof MEAS_PICKS)[number];
 export const MEAS_MAX = 8;
 export const TREND_WINDOWS = [10, 60, 600, 3600, 0] as const; // DMM trend, seconds (0: all)

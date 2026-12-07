@@ -8,6 +8,7 @@ import { MEAS_MAX, MEAS_PICKS, useDev, type MeasPick } from '../store';
 import { CH_COLOR } from '../ui';
 
 type Kind = MeasKey | 'fc';
+const PAIR_HINT = 'Rising-edge delay: for a non-sine (square, pulse) it is the edge delay, not the phase of the fundamental the Bode view shows. Computed in the browser from the screen trace (≤ 1024 points, 320 over Wi-Fi or Bluetooth), so a delay is about one point precise; — when CH1 and CH2 come from different records (running, records over 1 s), a channel has no rising edge, or its trace is under 12 ADC counts.';
 type Spec = { l: string; unit: string; digits: number; hint?: string };
 
 const SPECS: Record<Kind, Spec> = {
@@ -28,6 +29,8 @@ const SPECS: Record<Kind, Spec> = {
   rise: { l: 'Rise', unit: 's', digits: 4, hint: '10–90 %, computed in the browser from the live frame (≤ 1024 points): an edge sharper than one point reads about one point' },
   pwid: { l: '+Width', unit: 's', digits: 4, hint: 'rising to falling edge at 50 %, mean of the complete high pulses on screen; computed in the browser from the screen trace (≤ 1024 points, 320 over Wi-Fi or Bluetooth), so about one point precise; — when no pulse is complete, it is narrower than about 2 points, or the trace is under 12 ADC counts' },
   nwid: { l: '−Width', unit: 's', digits: 4, hint: 'falling to rising edge at 50 %, mean of the complete low pulses on screen; computed in the browser from the screen trace (≤ 1024 points, 320 over Wi-Fi or Bluetooth), so about one point precise; — when no pulse is complete, it is narrower than about 2 points, or the trace is under 12 ADC counts' },
+  phase: { l: 'Phase', unit: '°', digits: 1, hint: `CH2 vs CH1, lag negative (as Bode): −Delay ÷ CH1 period × 360, wrapped to ±180°. ${PAIR_HINT} Near ±180° the sign flips between records, so Mean and σ mean little there; — also with only one CH1 edge (no period)` },
+  delay: { l: 'Delay', unit: 's', digits: 4, hint: `CH2 vs CH1: CH2's nearest rising 50 % crossing minus CH1's, mean over CH1's rising edges; positive when CH2 is later. ${PAIR_HINT}` },
 };
 
 const SRC_HINT: Record<string, string> = {
@@ -44,7 +47,7 @@ const split = (p: MeasPick) => [+p[0] as 0 | 1, p.slice(2) as Kind] as const;
 // `exp` keeps an SI prefix (fmtStable); σ passes none and gets its own, with fewer digits.
 function cell(s: Spec, v: number, exp?: number, sd = false): { text: string; exp: number } {
   if (!Number.isFinite(v)) return { text: '—', exp: exp ?? 0 };
-  if (s.unit === '%') return { text: `${v.toFixed(sd ? 2 : 1)} %`, exp: 0 };
+  if (s.unit === '%' || s.unit === '°') return { text: `${v.toFixed(sd ? 2 : 1)} ${s.unit}`, exp: 0 };
   if (s.unit === '') return { text: String(+v.toFixed(2)), exp: 0 };
   return fmtStable(v, s.unit, sd ? 3 : s.digits, exp);
 }
@@ -87,7 +90,7 @@ export function MeasTable() {
   return (
     <div className="overflow-x-auto">
       {clipped.map((ch) => (
-        <p key={ch} className="text-danger"><b>CH{ch + 1} CLIP</b>: the ADC clipped. Levels, rise time and pulse widths read wrong and stay out of the statistics.</p>
+        <p key={ch} className="text-danger"><b>CH{ch + 1} CLIP</b>: the ADC clipped. Levels, rise time, pulse widths and CH2's phase and delay read wrong and stay out of the statistics.</p>
       ))}
       <table className="w-full font-mono text-xs">
         <thead>
@@ -131,7 +134,7 @@ function StatCells({ spec, st, exp }: { spec: Spec; st?: MeasStat; exp: number }
   );
 }
 
-const KINDS = MEAS_PICKS.filter((p) => p.startsWith('0:')).map((p) => split(p)[1]);
+const KINDS = [...new Set(MEAS_PICKS.map((p) => split(p)[1]))];
 
 // Every readout of both channels with its current value; the ticked ones (at most MEAS_MAX) show
 // under the trace with statistics. Inside the plot area: the trace stays visible around it.
@@ -171,6 +174,7 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
                 <td className="pr-2 text-muted" title={SPECS[k].hint}>{SPECS[k].l}</td>
                 {([0, 1] as const).map((i) => {
                   const p = `${i}:${k}` as MeasPick, picked = picks.includes(p);
+                  if (!MEAS_PICKS.includes(p)) return <td key={i} />; // phase/delay: CH2 against CH1, no CH1 box
                   return (
                     <td key={i} className="px-2">
                       <label className={clsx('flex items-center gap-2', !picked && full && 'opacity-40')}>

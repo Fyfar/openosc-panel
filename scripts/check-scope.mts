@@ -13,7 +13,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, meas2: '' }; // meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
+  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, meas2: '', clip1: false }; // clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -58,7 +58,10 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   decoder.on = true;
   const wave: Record<string, () => Answer> = {
     'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew + (knob.drift ? reads.length : 0))), 'WAV:DATA?': data, 'WAV:FRAM?': () => frame(),
-    'WAV:MEAS? SCR': () => (knob.meas2 && w.src === 'CHAN2' ? cfg['WAV:MEAS? SCR'].replace(/^[^,]*/, knob.meas2) : cfg['WAV:MEAS? SCR']),
+    'WAV:MEAS? SCR': () => {
+      const r = knob.meas2 && w.src === 'CHAN2' ? cfg['WAV:MEAS? SCR'].replace(/^[^,]*/, knob.meas2) : cfg['WAV:MEAS? SCR'];
+      return knob.clip1 && w.src === 'CHAN1' ? r.replace(/,0,(\w+)$/, ',1,$1') : r;
+    },
     // 0.22.7: the record is released once staged; -200 (NAN) when the WAV:MEAS? workspace is busy
     ...Object.fromEntries([320, 1024].map((n) => [`WAV:VIEW? ${n}`, () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop, n }), frame(n)))])),
     // 0.22.9 grouped reads, from the same answers (cutField / extraField: a later firmware's list)
@@ -530,6 +533,23 @@ await withScope({ fft: false, pulse: true, cfg: { 'TRIG:STAT?': 'STOP' } }, asyn
   assert.equal(freq(), undefined, 'running: the record of the changing pass stays out');
   s.cfg['WAV:MEAS? SCR'] = reply;
   await until(() => freq()?.n === 1 && freq()?.mean === 1000, 'running: the next pass measures again');
+  check(3);
+});
+
+// --- phase/delay (CH2 vs CH1): on CH2's readouts, from one held record, counted once; a CH1 clip keeps them out of
+// the statistics (CH2's own clip does already: they aren't clip safe)
+await withScope({ fft: false, pulse: true, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
+  const delay = () => scopeData.stats.get('1:delay');
+  await until(() => delay()?.run.n === 1, 'stopped: the pair measured');
+  assert.equal(scopeData.meas[1]?.delay, 0, 'the same edge on both channels: delay 0');
+  assert.ok(Number.isNaN(scopeData.meas[0]?.delay ?? 0), "CH1's readouts carry no delay");
+  const frames = () => s.dev.written.filter((c) => c === 'WAV:FRAM?').length, f0 = frames();
+  await until(() => frames() >= f0 + 3, 'stopped: the held record still read');
+  assert.equal(delay()?.run.n, 1, 'stopped: the pair counted once');
+  s.knob.clip1 = true;
+  s.cfg['TIM:SCAL?'] = '1e-5'; // a new window: statistics restart, measured again
+  await until(() => (delay()?.skipped ?? 0) >= 1, 'CH1 clipped: the delay reading left out');
+  assert.deepEqual([delay()?.run.n, scopeData.meas[0]?.clipped, Number.isFinite(scopeData.meas[1]?.delay)], [0, true, true], 'a CH1 clip keeps the delay out of the statistics, still shown');
   check(3);
 });
 
