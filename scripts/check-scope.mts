@@ -6,6 +6,7 @@ import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
 import { clearRef, exportScope, freezeRef, scopeData, scopeLoop, scopeRun } from '../src/io/scope.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
+import { XY_TB_MAX } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakeDecoder, fakePort, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
 
 // --- scope loop: 0.21.9 reads both channels with one WAV:FRAM? (PEAK when decimated) plus the device's readouts; 0.21.7 never gets a command it doesn't know (-113)
@@ -13,7 +14,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, meas2: '', clip1: false }; // clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
+  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, meas2: '', clip1: false, chSeq: false }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -57,7 +58,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   decoder.prot = 'UART'; // on at the meter, set up on its menu
   decoder.on = true;
   const wave: Record<string, () => Answer> = {
-    'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew + (knob.drift ? reads.length : 0))), 'WAV:DATA?': data, 'WAV:FRAM?': () => frame(),
+    'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew + (knob.drift ? reads.length : 0)) + (knob.chSeq && w.src === 'CHAN2' ? 1 : 0)), 'WAV:DATA?': data, 'WAV:FRAM?': () => frame(),
     'WAV:MEAS? SCR': () => {
       const r = knob.meas2 && w.src === 'CHAN2' ? cfg['WAV:MEAS? SCR'].replace(/^[^,]*/, knob.meas2) : cfg['WAV:MEAS? SCR'];
       return knob.clip1 && w.src === 'CHAN1' ? r.replace(/,0,(\w+)$/, ',1,$1') : r;
@@ -348,6 +349,53 @@ await withScope({ fft: true, fw: '0.22.15' }, async (s) => {
   assert.equal(queued(s.dev.writes.slice(w)), 1, 'armed: one preview at a time');
   check(4);
 });
+// --- MATH: samples of one WAV:FRAM? (never PEAK pairs or a WAV:VIEW? preview), one MATH frame per pair shown;
+// off again: the preview; slower than 100 ms/div: not shown, read as without it -------------------------------
+const MATH_ON = { op: 'SUB', scale: 1, offsetDiv: 0 } as const, MATH_OFF = { ...MATH_ON, op: 'OFF' } as const;
+await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
+  await until(() => previews(s.dev.written) >= 2, 'MATH off: previews');
+  useDev.setState({ math: MATH_ON });
+  await until(() => !!scopeData.math, 'MATH on: a MATH frame');
+  let at = s.dev.written.length;
+  await sleep(1200);
+  const sent = s.dev.written.slice(at);
+  assert.ok(previews(sent) === 0 && !sent.includes('WAV:POIN:MODE PEAK') && sent.includes('WAV:FRAM?'), 'MATH on: samples from WAV:FRAM?, no preview, no PEAK');
+  const [a] = scopeData.frames, m = scopeData.math!;
+  assert.ok(!a.lo && m.seq === a.seq && m.volts.length === a.volts.length, 'MATH of the sample pair on screen');
+  useDev.setState({ math: MATH_OFF });
+  at = s.dev.written.length;
+  await until(() => previews(s.dev.written.slice(at)) >= 2 && !scopeData.math, 'MATH off: previews again, no MATH frame');
+  useDev.setState({ math: MATH_ON });
+  s.cfg['TIM:SCAL?'] = '0.2';
+  await until(() => useDev.getState().scope.tb > XY_TB_MAX, '200 ms/div read back');
+  await sleep(1200);
+  const mode = s.dev.written.filter((c) => c.startsWith('WAV:POIN:MODE')).at(-1); // sent only when it changes
+  assert.ok(scopeData.math === null && mode === 'WAV:POIN:MODE PEAK', `MATH at 200 ms/div: not shown, PEAK reads as without it (${mode})`);
+  check(4);
+});
+// Per-channel reads (a record shorter than the depth): a pair of two records draws no MATH, never the last good one.
+await withScope({ fft: false, samples: 32768 }, async (s) => {
+  useDev.setState({ math: MATH_ON });
+  await until(() => !!scopeData.math, 'one record: MATH');
+  s.knob.chSeq = true;
+  await until(() => scopeData.frames.length === 2 && scopeData.frames[0].seq !== scopeData.frames[1].seq, 'two records');
+  assert.equal(scopeData.math, null, 'two records: no MATH frame');
+  check();
+});
+// MATH readouts (meas[2]): the browser's levels of the MATH frame, counted like a channel's; a clip on either
+// channel keeps them out of the statistics.
+await withScope({ fft: false, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
+  useDev.setState({ math: MATH_ON });
+  const vpp = () => scopeData.stats.get('2:vpp');
+  await until(() => vpp()?.run.n === 1, 'MATH Vpp counted');
+  assert.ok(scopeData.meas[2] && Number.isFinite(scopeData.meas[2].mean), 'MATH readouts in meas[2]');
+  s.knob.clip1 = true;
+  s.cfg['TIM:SCAL?'] = '1e-5'; // a new window: statistics restart, measured again
+  await until(() => (vpp()?.skipped ?? 0) >= 1, 'CH1 clipped: the MATH reading left out');
+  assert.deepEqual([vpp()?.run.n, scopeData.meas[2]?.clipped], [0, true], 'a CH1 clip keeps MATH out of the statistics');
+  check(2);
+});
+useDev.setState({ math: MATH_OFF });
 // Wireless X-Y while records flow: 1024 samples a channel, three WAV:FRAM? queued and each drawn; stopped: 8192.
 await withScope({ fft: false, xy: true, fw: '0.22.15' }, async (s) => {
   link.kind = 'wifi';

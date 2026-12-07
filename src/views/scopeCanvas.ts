@@ -17,8 +17,11 @@ export type Cur = Record<CurLine, number> & { drag: CurLine | null };
 export const hasT = (m: CursorMode) => m === 'T' || m === 'TV';
 export const hasV = (m: CursorMode) => m === 'V' || m === 'TV';
 
-// xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors, no references).
-export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null) {
+// The MATH trace to draw (only while shown: mathShown) on its own scale and position.
+type MathTrace = { frame: Frame | null } & State['math'];
+
+// xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors, no references, no MATH).
+export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null) {
   const dpr = devicePixelRatio || 1;
   const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
   if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -30,16 +33,22 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], r
     return;
   }
 
-  // io.fetchChannel returns the 10-div screen window (or the whole record when it's shorter).
-  // ponytail: no zoom into the full record yet.
-  const f0 = frames[0], { t0, span } = timeWindow(s, f0);
-  if (f0?.win && !rolls(s, f0)) recordGaps(g, W, H, f0.win, dpr);
-  // References under the live traces, each on its channel's scale whether that channel is on or not.
-  for (const r of refs) if (r) drawTrace(g, W, H, r, yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', t0, span, dpr);
-  for (const f of frames) drawTrace(g, W, H, f, yOf(H, s.ch[f.ch]), colors().ch[f.ch], 'live', t0, span, dpr);
+  drawTraces(g, W, H, s, frames, refs, math, dpr);
   drawMarkers(g, W, H, s, dpr);
+  if (math) marker(g, 0, clampY(yAt(H, math.scale, math.offsetDiv)(0), H), colors().math, 'M', 'right', dpr);
   if (!frames.length) waiting(g, W, H, dpr);
   if (cursors !== 'OFF') drawCursors(g, W, H, cur, cursors, dpr);
+}
+
+// Bottom up: references (each on its channel's scale whether that channel is on or not), CH1/CH2, MATH.
+// io.fetchChannel returns the 10-div screen window (or the whole record when it's shorter).
+// ponytail: no zoom into the full record yet.
+function drawTraces(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, dpr: number) {
+  const f0 = frames[0], { t0, span } = timeWindow(s, f0);
+  if (f0?.win && !rolls(s, f0)) recordGaps(g, W, H, f0.win, dpr);
+  for (const r of refs) if (r) drawTrace(g, W, H, r, yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', t0, span, dpr);
+  for (const f of frames) drawTrace(g, W, H, f, yOf(H, s.ch[f.ch]), colors().ch[f.ch], 'live', t0, span, dpr);
+  if (math?.frame) drawTrace(g, W, H, math.frame, yAt(H, math.scale, math.offsetDiv), colors().math, 'live', t0, span, dpr);
 }
 
 function waiting(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {
@@ -110,10 +119,11 @@ function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number
 
 // Volts → canvas Y on a channel's V/div and position. Unclamped: a line off the edge keeps its slope (the canvas
 // clips); markers clamp it themselves.
-const yOf = (H: number, ch: Channel) => {
-  const vd = vdiv(ch), offs = ch.offsetDiv * vd, dy = H / 8;
+const yAt = (H: number, vd: number, offsetDiv: number) => {
+  const offs = offsetDiv * vd, dy = H / 8;
   return (v: number) => H / 2 - ((v + offs) / vd) * dy;
 };
+const yOf = (H: number, ch: Channel) => yAt(H, vdiv(ch), ch.offsetDiv);
 
 // Samples wider apart than a pixel (undecimated) are joined by lines: the device's default Linear (its
 // Sinc/Spline choice has no SCPI to read). Otherwise min/max of the samples (or PEAK buckets) per pixel column.

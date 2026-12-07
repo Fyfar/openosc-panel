@@ -187,12 +187,12 @@ export const approxFreq = (src: string) => src === 'SPEC' || src === 'CNT?';
 export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise', 'pwid', 'nwid', 'phase', 'delay'] as const;
 export type MeasKey = (typeof MEAS_KEYS)[number];
 
-// Statistics per `${ch}:${key}`. `skipped`: readings left out, not measured (NaN) or read while the ADC
+// Statistics per `${ch}:${key}` (ch 2: MATH). `skipped`: readings left out, not measured (NaN) or read while the ADC
 // clipped; frequency, period, duty and edges stand through a clip, as the device marks them.
 export type MeasStat = { run: Run; skipped: number };
 const CLIP_SAFE: ReadonlySet<MeasKey> = new Set(['freq', 'period', 'duty', 'edges']);
 
-export function addMeas(stats: Map<string, MeasStat>, ch: 0 | 1, m: Meas) {
+export function addMeas(stats: Map<string, MeasStat>, ch: 0 | 1 | 2, m: Meas) {
   for (const k of MEAS_KEYS) {
     const id = `${ch}:${k}`, s = stats.get(id) ?? { run: emptyRun(), skipped: 0 }, v = m[k];
     const ok = Number.isFinite(v) && (!m.clipped || CLIP_SAFE.has(k));
@@ -573,6 +573,21 @@ export function xyPair(frames: Frame[]): [Frame, Frame] | null {
   const x = frames.find((f) => f.ch === 0), y = frames.find((f) => f.ch === 1);
   return x && y && !x.lo && !y.lo && x.seq === y.seq && x.volts.length === y.volts.length ? [x, y] : null;
 }
+
+// MATH (the meter's ui/scope/source.cpp combines per sample too): CH1 op CH2 on the pair's own time axis.
+// Samples only (xyPair): the min of a sum is not the sum of the mins. `ch` stays CH1's: unused by draw and measure.
+export type MathOp = 'ADD' | 'SUB' | 'MUL';
+const COMBINE: Record<MathOp, (x: number, y: number) => number> = { ADD: (x, y) => x + y, SUB: (x, y) => x - y, MUL: (x, y) => x * y };
+export function mathFrame(a: Frame, b: Frame, op: MathOp): Frame {
+  const f = COMBINE[op], volts = new Float32Array(a.volts.length);
+  for (let i = 0; i < volts.length; i++) volts[i] = f(a.volts[i], b.volts[i]);
+  return { ch: a.ch, seq: a.seq, xinc: a.xinc, xorig: a.xorig, win: a.win, volts };
+}
+
+// MATH V/div (V²/div for ×): 1-2-5 over 1 mV…1 kV. Never sent, so not the firmware's VDIV_MV list.
+export const MATH_SCALES = [...[-3, -2, -1, 0, 1, 2].flatMap((e) => [1, 2, 5].map((m) => +(m * 10 ** e).toPrecision(1))), 1000];
+export const mathScaleNear = (x: number) =>
+  MATH_SCALES.reduce((best, s) => (Math.abs(Math.log(s / x)) < Math.abs(Math.log(best / x)) ? s : best));
 
 export type Refs = readonly [Frame | null, Frame | null]; // R1 (CH1's scale), R2 (CH2's)
 const REF_MAX = 16384; // 200 KB a slot; a 1024-column screen can zoom 16× into it before steps show

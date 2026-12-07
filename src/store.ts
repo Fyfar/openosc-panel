@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { DEC_DEFAULTS, SIGNAL_NONE, WORKSPACES, type DecSetup, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type Shape, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
-import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow } from './dsp';
+import { DEC_DEFAULTS, fwHas, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type Shape, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
+import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow, type MathOp } from './dsp';
 import type { TcType } from './thermocouple';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
 
@@ -39,12 +39,16 @@ export type ScopeTrig = {
 };
 export const CURSOR_MODES = ['OFF', 'T', 'V', 'TV'] as const; // the device's Off / Time / Level / Time+Level
 export type CursorMode = (typeof CURSOR_MODES)[number];
-export const SCOPE_FOLDS = ['ch0', 'ch1', 'hor', 'trig', 'acq'] as const; // the Scope sidebar sections
+export const SCOPE_FOLDS = ['ch0', 'ch1', 'math', 'hor', 'trig', 'acq'] as const; // the Scope sidebar sections
 export type ScopeFold = (typeof SCOPE_FOLDS)[number];
 // The Scope readouts on show, `${ch}:${key}` (FC: the channel's hardware counter, not in WAV:MEAS?). Phase and
 // delay are CH2 against CH1: CH2's only.
 const PAIR_KEYS: readonly string[] = ['phase', 'delay'];
-export const MEAS_PICKS = ([0, 1] as const).flatMap((ch) => ['fc', ...MEAS_KEYS].filter((k) => ch || !PAIR_KEYS.includes(k)).map((k) => `${ch}:${k}` as const));
+// 2: MATH, the browser's levels of its trace.
+export const MEAS_PICKS = [
+  ...([0, 1] as const).flatMap((ch) => ['fc', ...MEAS_KEYS].filter((k) => ch || !PAIR_KEYS.includes(k)).map((k) => `${ch}:${k}` as const)),
+  ...(['vpp', 'mean', 'rms'] as const).map((k) => `2:${k}` as const),
+];
 export type MeasPick = (typeof MEAS_PICKS)[number];
 export const MEAS_MAX = 8;
 export const TREND_WINDOWS = [10, 60, 600, 3600, 0] as const; // DMM trend, seconds (0: all)
@@ -103,6 +107,8 @@ export type State = {
   decoder: Decoder | null; // null: not read yet on the Decoder workspace
   xy: boolean; // the scope plots CH2 against CH1 (the meter itself stays Y-T); off on every load
   xyStyle: XyStyle;
+  // MATH trace (view-only, off on every load): CH1 op CH2 on its own scale (V/div, V²/div for MUL) and position.
+  math: { op: 'OFF' | MathOp; scale: number; offsetDiv: number };
   bodeCursors: boolean;
   logging: boolean;
   armed: boolean; // waiting for `trig.start`; never while logging
@@ -157,6 +163,16 @@ export type State = {
 // What a reload or close would lose: the DMM log and Bode results exist only in memory.
 export const unsavedData = (s: State) => s.dstats.n > 0 || s.bode.running || s.bode.points.length > 0;
 
+// Why MATH can't be shown now, null when it can. MATH pairs both channels of one WAV:FRAM? acquisition (as X-Y):
+// slower records come per channel, two acquisitions while running.
+export function mathBlocker(st: Pick<State, 'scope' | 'idn' | 'xy'>): string | null {
+  if (!fwHas(st.idn?.fw, 'desktop')) return 'MATH needs firmware 0.21.9 or newer (both channels from one acquisition)';
+  if (!(st.scope.ch[0].on && st.scope.ch[1].on)) return 'MATH needs CH1 and CH2 on';
+  if (st.scope.tb > XY_TB_MAX) return 'MATH needs 100 ms/div or faster';
+  return st.xy ? 'MATH is a Y-T trace' : null;
+}
+export const mathShown = (st: State) => st.math.op !== 'OFF' && !mathBlocker(st);
+
 // View-only: no SCPI, no loop restart, no profile change; the instrument's loop reads it each pass.
 export const setWorkspace = <M extends Mode>(mode: M, id: (typeof WORKSPACES)[M][number]['id']) =>
   useDev.setState((s) => ({ workspace: { ...s.workspace, [mode]: id } }));
@@ -199,6 +215,7 @@ export const useDev = create<State>((set) => ({
   decoder: null,
   xy: false,
   xyStyle: 'dots',
+  math: { op: 'OFF', scale: 1, offsetDiv: 0 },
   bodeCursors: false,
   logging: false,
   armed: false,

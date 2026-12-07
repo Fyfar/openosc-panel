@@ -1,9 +1,9 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
 import { fwHas, isBand, LINK_LABEL, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
-import { addMeas, measure, phaseDelay, refsFromCsv, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
+import { addMeas, mathFrame, type MathOp, measure, phaseDelay, refsFromCsv, xyPair, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
 import { sleep, type Reply, type Run } from '../link';
 import { sigrokSession } from '../srzip';
-import type { State } from '../store';
+import { mathShown, type State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
 import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, onOff, remote, set } from './core';
 
@@ -13,9 +13,10 @@ type Status = State['scopeStatus'];
 // meas: the readouts per channel (null: off), the device's own (WAV:MEAS?, firmware ≥ 0.21.9) with the
 // browser's rise time and pulse widths, all the browser's before that. stats: theirs since the last reset (dsp addMeas).
 // fft: every sample of one channel's screen window, for the spectrum; null with FFT off.
+// math: CH1 op CH2 of `frames` (null: MATH not shown, or this pass's frames don't pair); its readouts are meas[2].
 // refs: the reference waveforms R1/R2 (view-only, never sent), kept for the page session, across reconnects.
 export const scopeData = {
-  frames: [] as Frame[], meas: [null, null] as (Meas | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
+  frames: [] as Frame[], math: null as Frame | null, meas: [null, null, null] as (Meas | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
   refs: [null, null] as Refs,
 };
 
@@ -531,7 +532,8 @@ export function parseMeas(text: string): Meas | null {
 // that pass, which may predate the change, unless stopped and read under the new settings: then it is the
 // only record there will be. Run/Single/Stop don't restart them.
 const statsOf = { key: '', seq: [NaN, NaN] };
-const statsKey = () => JSON.stringify({ ...get().scope, sweep: '', xy: get().xy }); // X-Y reads samples, not PEAK pairs
+// X-Y and MATH read samples, not PEAK pairs; MATH's readouts follow its operation.
+const statsKey = () => JSON.stringify({ ...get().scope, sweep: '', xy: get().xy, math: mathShown(get()) && get().math.op });
 
 export function resetMeasStats() {
   scopeData.stats = new Map();
@@ -552,7 +554,7 @@ async function measureLive(got: Frame[], readUnder: string) {
   // The channel WAV:SOUR already names first: one source change a pass, not two (each a device pass, capture paused).
   const src = wavSent.get('WAV:SOUR'), order = [...got].sort((a, b) => +(`CHAN${b.ch + 1}` === src) - +(`CHAN${a.ch + 1}` === src));
   const replies = desktop() ? await wavRun(order.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:MEAS? SCR']), 3000) : [];
-  const meas = scopeData.meas.map((m, i) => (s.ch[i].on ? m : null)); // a channel whose frame failed keeps its last
+  const meas = scopeData.meas.map((m, i) => (s.ch[i]?.on ? m : null)); // a channel whose frame failed keeps its last; MATH below
   const ms = order.map((f, k) => {
     const host = measure(f), dev = parseMeas(replies[k]?.text ?? '');
     return dev ? { ...dev, rise: host.rise, pwid: host.pwid, nwid: host.nwid, pt: host.pt } : host;
@@ -566,6 +568,10 @@ async function measureLive(got: Frame[], readUnder: string) {
     // A clip on CH1 moves its edges too: CH2's phase and delay stay out of the statistics, still shown.
     addMeas(stats, f.ch, f.ch === 1 && ms[a]?.clipped ? { ...ms[k], phase: NaN, delay: NaN } : ms[k]);
   });
+  // MATH of this pass's frames (publish): the browser's readouts, clipped when either channel is.
+  const math = scopeData.math && { ...measure(scopeData.math), clipped: ms.some((m) => m.clipped) };
+  meas[2] = math;
+  if (math && !skip && stats === scopeData.stats) addMeas(stats, 2, math);
   scopeData.meas = meas;
 }
 
@@ -585,7 +591,8 @@ function readsDue(st: Live, chans: (0 | 1)[]) {
 
 export async function scopeLoop(id: number) {
   scopeData.frames = []; // don't show a previous session's trace as live
-  scopeData.meas = [null, null];
+  scopeData.math = null;
+  scopeData.meas = [null, null, null];
   resetMeasStats();
   scopeData.fft = null;
   scopeData.version++;
@@ -659,6 +666,7 @@ async function decoderPass(st: Live) {
     st.decoder = true;
     st.geo = null;
     scopeData.frames = [];
+    scopeData.math = null;
     scopeData.version++;
     due.status = 0; // the read below releases the record the Trace held: capture goes on at once, not 10 s later
     enterDecoder();
@@ -680,11 +688,12 @@ async function readHeld(st: Live, got: Frame[], complete: boolean, readUnder: st
   await readSpectrum(st, complete ? got : []);
 }
 
-// PEAK keeps glitches visible in the decimated trace (the FFT reads its own full-rate window). X-Y pairs
-// samples of both channels, so it asks for samples (STR): a bucket's CH1 and CH2 minima are different instants.
+// PEAK keeps glitches visible in the decimated trace (the FFT reads its own full-rate window). X-Y and MATH pair
+// samples of both channels, so they ask for samples (STR): a bucket's CH1 and CH2 minima are different instants.
+const samples = () => get().xy || mathShown(get());
 // `keep`: this pass reads from the record afterwards (readsDue), so it never takes the preview (0.22 level).
 async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Frame[]> {
-  const xy = get().xy, pts = xy ? xyPts() : livePts(), peak = !xy;
+  const smp = samples(), pts = smp ? xyPts() : livePts(), peak = !smp;
   const key = geoKey(), g = frameGeo(st.geo, key); // the settings this pass reads under, before any edit lands mid-pass
   if (g) return fetchAcquisition(st, g, chans, keep, pts);
   st.how = `${pts} ${desktop() && peak ? 'peak' : 'pts'}/ch`;
@@ -699,10 +708,10 @@ async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Fra
 
 // Both channels of one acquisition: a preview (0.22: nothing is read after it) or a held WAV:FRAM?.
 function fetchAcquisition(st: Live, g: Geo, chans: (0 | 1)[], keep: boolean, pts: number) {
-  const xy = get().xy;
-  if (!keep && !xy && fwHas(get().idn?.fw, 'v022')) return fetchPreview(st, g, chans, pts);
-  st.how = `FRAM ${pts} ${xy ? 'pts' : 'peak'}/ch`;
-  return fetchFrame(g, pts, !xy, false, xy && !keep ? drawQueued(st, chans) : undefined); // X-Y queues like a preview
+  const smp = samples();
+  if (!keep && !smp && fwHas(get().idn?.fw, 'v022')) return fetchPreview(st, g, chans, pts);
+  st.how = `FRAM ${pts} ${smp ? 'pts' : 'peak'}/ch`;
+  return fetchFrame(g, pts, !smp, false, smp && !keep ? drawQueued(st, chans) : undefined); // X-Y and MATH queue like a preview
 }
 
 // WAV:VIEW? releases the record.
@@ -729,6 +738,8 @@ function show(got: Frame[], chans: (0 | 1)[], st: Live) {
 
 function publish(got: Frame[], st: Live) {
   scopeData.frames = got;
+  const pair = mathShown(get()) ? xyPair(got) : null; // two records, or PEAK frames: no MATH this pass
+  scopeData.math = pair && mathFrame(pair[0], pair[1], get().math.op as MathOp);
   scopeData.version++;
   const seq = got[0].seq;
   if (seq !== st.lastSeq) {
