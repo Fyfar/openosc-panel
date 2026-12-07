@@ -3,7 +3,7 @@
 import { clsx } from 'clsx';
 import { ChevronRight, Play, Square, StepForward } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { TIMEBASES, VDIV_MV, XY_TB_MAX } from '../device';
+import { modelChannels, TIMEBASES, VDIV_MV, XY_TB_MAX } from '../device';
 import { fmtTime } from '../format';
 import * as io from '../io';
 import { useDev, type Channel, type ScopeFold } from '../store';
@@ -110,9 +110,10 @@ const SWEEP_LABEL = { AUTO: 'Auto', NORM: 'Normal', SING: 'Single' };
 
 export function TriggerFold({ say }: { say: (m: string) => void }) {
   const s = useDev((st) => st.scope);
+  const chans = modelChannels(useDev((st) => st.model));
   return (
     <Fold title="Trigger" summary={`${trigText(s.trig)} · ${SWEEP_LABEL[s.sweep]}`} {...useFold('trig')}
-      tail={<Seg size="xs" value={s.trig.src} options={[{ id: 1, label: 'CH1', disabled: !s.ch[0].on }, { id: 2, label: 'CH2', disabled: !s.ch[1].on }]} onChange={(src) => setScope({ trig: { ...s.trig, src } })} />}
+      tail={<Seg size="xs" value={s.trig.src} options={chans.map((i) => ({ id: (i + 1) as 1 | 2, label: `CH${i + 1}`, disabled: !s.ch[i].on }))} onChange={(src) => setScope({ trig: { ...s.trig, src } })} />}
     >
       <TriggerBody s={s} set={setScope} say={say} />
     </Fold>
@@ -154,8 +155,7 @@ export function useScopeKeys(say: (m: string) => void, channels: boolean) {
         ArrowLeft: () => tb(-1), ArrowRight: () => tb(1),
         ...(channels ? {
           ArrowDown: () => vdiv(-1), ArrowUp: () => vdiv(1),
-          1: () => { sel.current = 0; say('CH1: ↑/↓ step its Volts/div'); },
-          2: () => { sel.current = 1; say('CH2: ↑/↓ step its Volts/div'); },
+          ...Object.fromEntries(modelChannels(st.model).map((c) => [c + 1, () => { sel.current = c; say(`CH${c + 1}: ↑/↓ step its Volts/div`); }])),
         } : {}),
       };
       const run = act[e.key.length === 1 ? e.key.toLowerCase() : e.key];

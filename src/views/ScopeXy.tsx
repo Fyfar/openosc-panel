@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { fwHas, vdiv, XY_TB_MAX } from '../device';
+import { fwHas, MODELS, vdiv, XY_TB_MAX } from '../device';
 import { xyAxis, xyPair, type Frame } from '../dsp';
 import { useDev, type CursorMode, type State, type XyStyle } from '../store';
 import { colors } from '../theme';
@@ -21,11 +21,13 @@ export function XyControls() {
   const xy = useDev((st) => st.xy);
   const style = useDev((st) => st.xyStyle);
   const why = blocker(s, useDev((st) => st.idn?.fw));
+  const one = MODELS[useDev((st) => st.model)].channels === 1; // ZT702S: no CH2, no X-Y
   const choose = (on: boolean) => {
     const { set, patch } = useDev.getState();
     if (on) patch('scope', { sweep: 'AUTO', tb: Math.min(s.tb, XY_TB_MAX) });
     set({ xy: on });
   };
+  if (one) return null;
   return (
     <>
       <Seg size="xs" value={xy ? 'XY' : 'YT'} onChange={(m) => choose(m === 'XY')} options={[

@@ -1,6 +1,7 @@
 import { clsx } from 'clsx';
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { modelChannels } from '../device';
 import { approxFreq, stdDev, type MeasKey, type MeasStat } from '../dsp';
 import { fmtStable } from '../format';
 import * as io from '../io';
@@ -139,6 +140,7 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
   useFrameTick();
   const picks = useDev((st) => st.scopeMeas);
   const ch = useDev((st) => st.scope.ch);
+  const chans = modelChannels(useDev((st) => st.model));
   const fcnt = useDev((st) => st.scopeStatus.fcnt);
   const full = picks.length >= MEAS_MAX;
   useEffect(() => {
@@ -161,7 +163,7 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
         </div>
         <table className="font-mono text-xs">
           <thead>
-            <tr><th />{([0, 1] as const).map((i) => (
+            <tr><th />{chans.map((i) => (
               <th key={i} className="px-2 pb-1 text-left font-bold" style={{ color: CH_COLOR[i] }}>CH{i + 1}{!ch[i].on && <span className="font-normal text-muted"> (off)</span>}</th>
             ))}</tr>
           </thead>
@@ -169,7 +171,7 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
             {KINDS.map((k) => (
               <tr key={k}>
                 <td className="pr-2 text-muted" title={SPECS[k].hint}>{SPECS[k].l}</td>
-                {([0, 1] as const).map((i) => {
+                {chans.map((i) => {
                   const p = `${i}:${k}` as MeasPick, picked = picks.includes(p);
                   return (
                     <td key={i} className="px-2">

@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FW, fwHas, LINK_LABEL, reconnectMs, SHAPES, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
+import { FW, fwHas, LINK_LABEL, MODELS, reconnectMs, SHAPES, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import { fmtHz } from './format';
 import * as io from './io';
 import { setWorkspace, THEMES, unsavedData, useDev } from './store';
@@ -87,7 +87,7 @@ function Header() {
       </div>
 
       <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label="Instrument">
-        {TABS.map((t) => (
+        {TABS.filter((t) => t.id !== 'bode' || MODELS[model].bode).map((t) => (
           <button
             key={t.id}
             onClick={() => void io.setMode(t.id)}
