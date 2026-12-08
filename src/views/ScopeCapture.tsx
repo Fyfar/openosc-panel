@@ -119,8 +119,13 @@ export function TriggerFold({ say }: { say: (m: string) => void }) {
   );
 }
 
-export const KEYS_HELP = 'Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1/2 pick the channel for ↑/↓';
+export const KEYS_HELP = 'Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1/2 pick the channel for ↑/↓ · Esc end the zoom';
 export const CAPTURE_KEYS_HELP = 'Keys: Space Run/Stop · S Single · ←/→ Time/div';
+
+// Esc ends a zoom, unless it closes an open menu (Export, Reference) first: one Esc, one thing.
+// Trace only (`channels`): the Decoder has no zoom.
+const zoomKeys = (st: ReturnType<typeof useDev.getState>, channels: boolean) =>
+  (channels && io.heldZoom(st) && !document.querySelector(':popover-open') ? { Escape: io.resetZoom } : {});
 
 // Hands on the probes: the keys step the same lists as the sidebar steppers (← → and ↓ ↑ as its ‹ ›).
 // Same guards as the generator's type-to-focus: no modifier key, not typing in a field, no dialog open.
@@ -158,6 +163,7 @@ export function useScopeKeys(say: (m: string) => void, channels: boolean) {
           2: () => { sel.current = 1; say('CH2: ↑/↓ step its Volts/div'); },
         } : {}),
       };
+      Object.assign(act, zoomKeys(st, channels));
       const run = act[e.key.length === 1 ? e.key.toLowerCase() : e.key];
       if (!run) return;
       e.preventDefault(); // no page scroll, and Space doesn't also click the focused button

@@ -3,7 +3,7 @@ import { fwHas, isBand, LINK_LABEL, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, t
 import { addMeas, mathFrame, type MathOp, measure, phaseDelay, refsFromCsv, xyPair, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
 import { sleep, type Reply, type Run } from '../link';
 import { sigrokSession } from '../srzip';
-import { mathShown, type State } from '../store';
+import { mathShown, useDev, type State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
 import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, onOff, remote, set } from './core';
 
@@ -15,9 +15,11 @@ type Status = State['scopeStatus'];
 // fft: every sample of one channel's screen window, for the spectrum; null with FFT off.
 // math: CH1 op CH2 of `frames` (null: MATH not shown, or this pass's frames don't pair); its readouts are meas[2].
 // refs: the reference waveforms R1/R2 (view-only, never sent), kept for the page session, across reconnects.
+// record: the record `frames` come from, what a zoom is measured against. overview: a stopped record whole, as
+// min/max columns per channel (WAV:ENV?, `frames` empty when that read failed), and the geometry it was read under.
 export const scopeData = {
   frames: [] as Frame[], math: null as Frame | null, meas: [null, null, null] as (Meas | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
-  refs: [null, null] as Refs,
+  refs: [null, null] as Refs, record: null as (Rec & { seq: number }) | null, overview: null as { seq: number; key: string; frames: Frame[] } | null,
 };
 
 // Refs are replaced, never mutated: the draw loop keys on their identity.
@@ -433,17 +435,81 @@ export function parseFrame(bin: Uint8Array): Frame[] {
 // place and takes the sample past each edge, so the trace is drawn between samples across the whole
 // screen, as the device does. Under LIVE_PTS either way: the stride stays 1. A screen longer than the
 // record (a stopped record viewed at a slower timebase) reads all of it, placed by its trigger.
-export function screenWindow(samples: number, interval: number, origin0: number, s: Pick<Scope, 'tb' | 'trig'>) {
+// `zoom` (a stopped record's, heldZoom): that window instead, cut the same way.
+export function screenWindow(samples: number, interval: number, origin0: number, s: Pick<Scope, 'tb'> & { trig: Pick<Scope['trig'], 'pos'> }, zoom: View | null = null) {
+  if (zoom) return cut(samples, zoom.start, zoom.len);
   const pos = s.trig.pos / 100, len = (10 * TIMEBASES[s.tb]) / interval, S = Math.round(len);
   const idx = Math.round(-origin0 / interval), trig = idx > 0 ? idx : pos * samples; // the firmware's index is whole
-  if (S >= samples) return { first: 0, end: samples, start: trig - pos * len, len };
+  return cut(samples, trig - pos * (S < samples && len + 3 > LIVE_PTS ? S : len), len); // whole samples: placed by S
+}
+
+function cut(samples: number, start: number, len: number) {
+  const S = Math.round(len);
+  if (S >= samples) return { first: 0, end: samples, start, len };
   if (len + 3 <= LIVE_PTS) {
-    const start = Math.min(samples - len, Math.max(0, trig - pos * len));
+    start = Math.min(samples - len, Math.max(0, start));
     return { first: Math.floor(start), end: Math.min(samples, Math.ceil(start + len) + 1), start, len };
   }
-  const first = Math.round(Math.min(samples - S, Math.max(0, trig - pos * S)));
+  const first = Math.round(Math.min(samples - S, Math.max(0, start)));
   return { first, end: first + S, start: first, len: S };
 }
+
+// ---- Record zoom (store `zoom`): a window of the held record, in samples.
+type View = { start: number; len: number };
+type Rec = { samples: number; interval: number; origin0: number };
+type ZoomAct = { step: 1 | -1; at: number } | { pan: number } | { fit: true } | { to: View };
+const MIN_ZOOM = 10; // samples across the screen
+
+// Only a stopped record is zoomed; a running scope reads the normal screen.
+export const heldZoom = <Z,>(st: { zoom: Z | null; scopeStatus: { stat: string } }) => (st.scopeStatus.stat === 'STOP' ? st.zoom : null);
+
+// The next 1-2-5 value above (dir 1) or below (-1) v.
+function step125(v: number, dir: 1 | -1) {
+  const d = 10 ** Math.floor(Math.log10(v)), all = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].map((m) => m * d);
+  return dir > 0 ? all.find((x) => x > v * (1 + 1e-9))! : all.findLast((x) => x < v * (1 - 1e-9))!;
+}
+
+// `cur` null: the normal screen window. A step snaps the time/div to 1-2-5 around the screen fraction `at`; pan
+// moves by screens; Fit is the whole record, unsnapped. Clamped to [MIN_ZOOM, the record or the normal screen,
+// whichever is longer] and to the record's ends. null: back on the normal screen (a record shorter than it).
+export function nextZoom(rec: Rec, s: Pick<Scope, 'tb'> & { trig: Pick<Scope['trig'], 'pos'> }, cur: View | null, act: ZoomAct): View | null {
+  const normal = screenWindow(rec.samples, rec.interval, rec.origin0, s), N = rec.samples;
+  const from = cur ?? { start: normal.start, len: normal.len }, max = Math.max(N, normal.len);
+  let { start, len } = from;
+  if ('step' in act) {
+    const anchor = start + act.at * len;
+    len = Math.min(max, Math.max(MIN_ZOOM, (10 * step125((len * rec.interval) / 10, act.step)) / rec.interval));
+    start = anchor - act.at * len;
+  } else if ('pan' in act) start += act.pan * len;
+  else if ('fit' in act) ({ start, len } = { start: 0, len: N });
+  else ({ start, len } = { start: act.to.start, len: Math.min(max, Math.max(MIN_ZOOM, act.to.len)) });
+  if (len >= normal.len && normal.len >= N) return null;
+  return { start: len <= N ? Math.min(N - len, Math.max(0, start)) : Math.min(0, Math.max(N - len, start)), len };
+}
+
+// A zoom action on the record shown: only stopped, in Y-T.
+export function zoomScope(act: ZoomAct) {
+  const st = get(), r = scopeData.record;
+  if (!r || st.scopeStatus.stat !== 'STOP' || st.xy) return;
+  const z = nextZoom(r, st.scope, heldZoom(st), act);
+  set({ zoom: z && { ...z, seq: r.seq, samples: r.samples } });
+}
+export const resetZoom = () => set({ zoom: null });
+
+// Anything that changes what the record means on screen ends the zoom: a setting from the panel or the meter
+// (remote() leaves the slice alone when nothing changed), X-Y, the Decoder, another instrument. Run, Single and a
+// new record (publish) too.
+useDev.subscribe((s, prev) => {
+  if (s.zoom && (s.scope !== prev.scope || s.xy || s.mode !== 'scope' || s.workspace.scope === 'decoder')) resetZoom();
+  if (s.zoom !== prev.zoom) wake();
+});
+
+// A stopped pass sleeps until a zoom change wakes it: a pan doesn't wait the full sleep for its detail.
+let wake = () => {};
+const nap = (ms: number) => new Promise<void>((done) => {
+  const t = setTimeout(done, ms);
+  wake = () => { clearTimeout(t); done(); };
+});
 
 const strideOf = (n: number, pts: number) => (pts && n > pts ? Math.ceil(n / pts) : 1); // the firmware's rounding
 
@@ -460,7 +526,7 @@ export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = fals
     const [pre] = await wavRun([`WAV:SOUR CHAN${i + 1}`, 'WAV:POIN 0', 'WAV:PRE?'], timeout, run);
     const rec = parsePre(pre.text ?? '');
     lastRecord = { samples: rec.points, interval: rec.xinc, origin0: rec.xorig };
-    const w = full ? { first: 0, end: rec.points, start: 0, len: rec.points } : screenWindow(rec.points, rec.xinc, rec.xorig, get().scope);
+    const w = full ? { first: 0, end: rec.points, start: 0, len: rec.points } : screenWindow(rec.points, rec.xinc, rec.xorig, get().scope, heldZoom(get()));
     const n = pts, stride = strideOf(w.end - w.first, n), pk = peak && desktop() && stride > 1;
     const [data, seq] = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${n}`, ...modeCmd(pk), 'WAV:DATA?', 'WAV:SEQ?'], timeout, run);
     if (!data.bin) throw new Error(`WAV:DATA? gave "${data.text}"`);
@@ -491,7 +557,7 @@ const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * 
 // `early` (wireless previews): WIRELESS_VIEWS reads queued, each but the last drawn as it arrives; the last
 // is returned, and only its failure counts.
 async function fetchFrame(geo: Geo, pts: number, peak: boolean, view = false, early?: (f: Frame[]) => void): Promise<Frame[]> {
-  const w = screenWindow(geo.samples, geo.interval, geo.origin0, get().scope);
+  const w = screenWindow(geo.samples, geo.interval, geo.origin0, get().scope, heldZoom(get()));
   const pk = peak && strideOf(w.end - w.first, pts) > 1;
   const timeout = 1500 + recordMs(geo); // a fresh record: the firmware waits 1 s + its duration
   const n = early ? WIRELESS_VIEWS : 1;
@@ -533,7 +599,11 @@ export function parseMeas(text: string): Meas | null {
 // only record there will be. Run/Single/Stop don't restart them.
 const statsOf = { key: '', seq: [NaN, NaN] };
 // X-Y and MATH read samples, not PEAK pairs; MATH's readouts follow its operation.
-const statsKey = () => JSON.stringify({ ...get().scope, sweep: '', xy: get().xy, math: mathShown(get()) && get().math.op });
+// A zoom step is a window of its own.
+const statsKey = () => {
+  const z = heldZoom(get());
+  return JSON.stringify({ ...get().scope, sweep: '', xy: get().xy, math: mathShown(get()) && get().math.op, zoom: z && [z.start, z.len] });
+};
 
 export function resetMeasStats() {
   scopeData.stats = new Map();
@@ -586,7 +656,7 @@ type Live = {
 function readsDue(st: Live, chans: (0 | 1)[]) {
   const t = now(), { fft, fftSrc } = get();
   const fftCh = chans.includes(fftSrc) ? fftSrc : chans[0];
-  return t > st.measDue || t > due.status || t > due.settings || (fft && (t >= st.fftDue || fftCh !== st.fftCh));
+  return t > st.measDue || t > due.status || t > due.settings || (fft && (t >= st.fftDue || fftCh !== st.fftCh)) || overviewDue(st.lastSeq);
 }
 
 export async function scopeLoop(id: number) {
@@ -595,6 +665,7 @@ export async function scopeLoop(id: number) {
   scopeData.meas = [null, null, null];
   resetMeasStats();
   scopeData.fft = null;
+  scopeData.overview = null;
   scopeData.version++;
   set({ decoder: null });
   forgetWav();
@@ -649,7 +720,7 @@ async function livePass(st: Live) {
   // A preview released its record: whatever fell due during it waits for the next pass, which keeps it.
   if (!st.preview) await readHeld(st, got, complete, readUnder);
   if (!chans.length) await sleep(300);
-  if (get().scopeStatus.stat === 'STOP') await sleep(250); // nothing new is coming
+  if (get().scopeStatus.stat === 'STOP') await nap(250); // nothing new is coming
   else if (hiddenOverAir()) await sleep(HIDDEN_PASS_MS);
 }
 
@@ -684,6 +755,7 @@ async function decoderPass(st: Live) {
 // describe the record just shown.
 async function readHeld(st: Live, got: Frame[], complete: boolean, readUnder: string) {
   if (got.length && now() > st.measDue) { await measureLive(got, readUnder); st.measDue = now() + measMs(); }
+  if (complete) await readOverview(got[0].seq);
   await readDue(false, false, wireless() ? WIRELESS_MEAS_MS : 0);
   await readSpectrum(st, complete ? got : []);
 }
@@ -737,17 +809,42 @@ function show(got: Frame[], chans: (0 | 1)[], st: Live) {
 }
 
 function publish(got: Frame[], st: Live) {
+  const seq = got[0].seq, rec = st.geo ?? lastRecord;
+  if (get().zoom && get().zoom!.seq !== seq) resetZoom(); // a new record on the meter
+  scopeData.record = rec && { samples: rec.samples, interval: rec.interval, origin0: rec.origin0, seq };
   scopeData.frames = got;
   const pair = mathShown(get()) ? xyPair(got) : null; // two records, or PEAK frames: no MATH this pass
   scopeData.math = pair && mathFrame(pair[0], pair[1], get().math.op as MathOp);
   scopeData.version++;
-  const seq = got[0].seq;
   if (seq !== st.lastSeq) {
     if (Number.isFinite(st.lastSeq) && seq > st.lastSeq) st.missed += seq - st.lastSeq - 1;
     st.seen++;
   }
   st.lastSeq = seq;
   st.winN++;
+}
+
+// Columns of the overview strip (its CSS width, set by the view), within what WAV:ENV? takes.
+let overviewN = 1024;
+export const setOverviewWidth = (px: number) => { overviewN = Math.min(2048, Math.max(100, Math.round(px))); };
+// ponytail: the cost of WAV:ENV? on a 512K record is not measured yet (bench); a generous wait until it is.
+const OVERVIEW_MS = 5000;
+
+// Once per stopped record and geometry, Y-T only; firmware ≥ 0.21.9.
+const overviewDue = (seq: number) => {
+  const st = get(), o = scopeData.overview;
+  return st.scopeStatus.stat === 'STOP' && !st.xy && desktop() && (o?.seq !== seq || o.key !== geoKey());
+};
+
+// WAV:ENV? keeps the record leased like WAV:FRAM? (waveform.cpp): the next reads are of the same record. Marked
+// read before it goes out, so a failure isn't repeated every pass.
+async function readOverview(seq: number) {
+  if (paused || !overviewDue(seq)) return;
+  const o = { seq, key: geoKey(), frames: [] as Frame[] };
+  scopeData.overview = o;
+  const [r] = await link.run([`WAV:ENV? ${overviewN}`], OVERVIEW_MS);
+  const frames = r.bin ? parseFrame(r.bin) : [];
+  if (frames[0]?.seq === seq) scopeData.overview = { ...o, frames };
 }
 
 // The middle FFT_MAX samples of a window, or all of it.
@@ -801,6 +898,7 @@ async function withReadsPaused<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 export async function scopeRun() {
+  resetZoom();
   const { scope, scopeStatus } = get();
   // SING makes Single the sweep mode itself; RUN alone would just re-arm another single. State the
   // sweep every time: right after Single the store may not know yet (no frames while waiting).
@@ -808,7 +906,7 @@ export async function scopeRun() {
   readSoon();
 }
 export const scopeStop = async () => { await ctl(['STOP']); readSoon(); };
-export const scopeSingle = async () => { await ctl(['SING']); readSoon(); };
+export const scopeSingle = async () => { resetZoom(); await ctl(['SING']); readSoon(); };
 export const scopeForce = async () => { await ctl(['TFORce']); readSoon(); };
 
 // Auto Setup fails ("cannot apply acquisition") if frames are read meanwhile, and *OPC?

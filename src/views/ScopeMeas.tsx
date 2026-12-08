@@ -94,6 +94,7 @@ export function MeasTable() {
   const { on, op } = useSources();
   const { fcnt, qual } = useDev((st) => st.scopeStatus);
   const trigSrc = useDev((st) => st.scope.trig.src);
+  const zoomed = useDev((st) => io.heldZoom(st) !== null);
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per row
   const rows = picks.map(split).filter(([ch]) => on[ch]);
   if (!io.scopeData.meas.some(Boolean)) return <span className="text-muted">No frame yet</span>;
@@ -101,6 +102,7 @@ export function MeasTable() {
   const clipped = ([0, 1] as const).filter((ch) => chans[ch].on && io.scopeData.meas[ch]?.clipped);
   return (
     <div className="overflow-x-auto">
+      {zoomed && <p className="text-accent" title="Readouts, statistics and the FFT are of the zoomed part of the record">Zoomed: readouts of the part on screen</p>}
       {clipped.map((ch) => (
         <p key={ch} className="text-danger"><b>CH{ch + 1} CLIP</b>: the ADC clipped. Levels, rise time, pulse widths and CH2's phase and delay read wrong and stay out of the statistics.</p>
       ))}

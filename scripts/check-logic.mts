@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decProtocols, decReadFields, decRefusal, decValue, type TrigType } from '../src/device.ts';
 import { decDiff, decMatch, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
+import { addMeas, addStat, pointTime, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
 import { parseFrame, parseMeas, scopeCsv, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
@@ -704,6 +704,18 @@ checks += 6;
   assert.deepEqual([z.first, z.end], [99999, 100002], 'sparse: the samples around the screen, one past each edge');
   assert.ok(Math.abs(z.start - (100000 - 0.5 * 1e-6 / 6.2e-7)) < 1e-9 && Math.abs(z.len * 6.2e-7 - 1e-6) < 1e-15, 'sparse: the screen is exactly 1 µs, centred on the trigger');
   checks += 7;
+}
+
+// --- pointTime: a PEAK bucket sits at the centre of its samples, so a WAV:VIEW? frame of 1-sample buckets (always
+// pairs) draws each sample where a WAV:FRAM? sample frame does: a stopped zoom alternating the two stays put
+{
+  const win = { first: 100, end: 140, interval: 1e-8, start: 100, len: 40 };
+  const plain = { ch: 0, seq: 1, xinc: 1e-8, xorig: 1e-6, volts: new Float32Array(40), win } as Frame;
+  const pairs = { ...plain, lo: new Float32Array(40), hi: new Float32Array(40) } as Frame;
+  assert.equal(pointTime(pairs, 7), pointTime(plain, 7), '1-sample buckets: the sample itself');
+  const four = { ...pairs, xinc: 4e-8 } as Frame; // samples 4i..4i+3 → centre 4i + 1.5
+  assert.ok(Math.abs(pointTime(four, 2) - (1e-6 + 9.5e-8)) < 1e-18, `4-sample bucket: its centre (${pointTime(four, 2)})`);
+  checks += 2;
 }
 
 // --- triggered: a Single stopped under Roll settings keeps its trigger (bench 0.30.0); a rolling record has none
@@ -1432,20 +1444,23 @@ for (const [type, volts, junction, what] of [
     checks++;
   }
 
-  // A full 512K record: reduced to 16 384 PEAK buckets that keep a one-sample spike and dip.
+  // A full 512K record: every sample kept, a one-sample spike and dip included.
   const N = 524288, spike = 300001, dip = 7;
   const big = wave(0, N, -0.01, 2e-8, (i) => (i === spike ? 5 : i === dip ? -5 : 0.1 * Math.sin(i / 50)));
   const text = scopeCsv([big]), t = performance.now();
   const [b1] = ref(text);
   const ms = performance.now() - t;
   console.log(`refsFromCsv: ${N} rows (${(text.length / 1e6).toFixed(1)} MB) in ${ms.toFixed(0)} ms`);
-  assert.ok(b1 && b1.lo && b1.hi && b1.volts.length === 16384 && b1.lo.length === 16384, '512K rows → 16 384 buckets');
-  near(b1.xinc, 2e-8 * 32, 1e-12, 'bucket width: 32 samples');
-  assert.equal(b1.hi[Math.floor(spike / 32)], 5, 'a one-sample spike stays in its bucket max');
-  assert.equal(b1.lo[0], -5, 'a one-sample dip stays in its bucket min');
-  near(b1.volts[0], (b1.lo[0] + b1.hi[0]) / 2, 1e-6, 'bucket volts: the midpoint, as a live PEAK frame');
+  assert.ok(b1 && !b1.lo && b1.volts.length === N, '512K rows → 512K samples, no buckets');
+  near(b1.xinc, 2e-8, 1e-14, 'sample interval kept');
+  assert.deepEqual([b1.volts[spike], b1.volts[dip]], [5, -5], 'a one-sample spike and dip at their samples');
   assert.ok(ms < 1500, `512K rows load in ${ms.toFixed(0)} ms (≤ ~1 s)`);
-  checks += 4;
+  // Owner bench 0.39.0: 10 MHz square, 122 880 rows at 5 ns (±307 µs): it must read back as a square, 10 high then
+  // 10 low, not min/max buckets wider than half a period.
+  const sq = wave(0, 122880, -3.072e-4, 5e-9, (i) => (i % 20 < 10 ? 0.3 : 0));
+  const [s1] = ref(scopeCsv([sq])), mid = Math.round(-s1!.xorig / s1!.xinc);
+  assert.deepEqual(Array.from(s1!.volts.subarray(mid, mid + 20), (v) => +v.toFixed(2)), Array.from(sq.volts.subarray(mid, mid + 20), (v) => +v.toFixed(2)), '10 MHz square at 5 ns: a period reads back sample for sample');
+  checks += 5;
 }
 
 console.log(`check-logic: ${checks} checks passed`);

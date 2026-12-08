@@ -109,6 +109,9 @@ export type State = {
   xyStyle: XyStyle;
   // MATH trace (view-only, off on every load): CH1 op CH2 on its own scale (V/div, V²/div for MUL) and position.
   math: { op: 'OFF' | MathOp; scale: number; offsetDiv: number };
+  // Record zoom (view-only, honoured only while stopped: io/scope.ts heldZoom): `len` samples from `start`
+  // (fractional) of the held record `seq`, `samples` long. null: the normal screen window.
+  zoom: { start: number; len: number; seq: number; samples: number } | null;
   bodeCursors: boolean;
   logging: boolean;
   armed: boolean; // waiting for `trig.start`; never while logging
@@ -216,6 +219,7 @@ export const useDev = create<State>((set) => ({
   xy: false,
   xyStyle: 'dots',
   math: { op: 'OFF', scale: 1, offsetDiv: 0 },
+  zoom: null,
   bodeCursors: false,
   logging: false,
   armed: false,
