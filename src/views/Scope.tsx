@@ -5,13 +5,14 @@ import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, probesFor,
 import { approxFreq, type Refs } from '../dsp';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
-import { useDev, type Channel, type CursorMode, type State } from '../store';
+import { mathShown, useDev, type Channel, type CursorMode, type State } from '../store';
 import { colors } from '../theme';
 import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, Toggle } from '../ui';
 import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
 import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
 import { trigText } from './ScopeTrigger';
 import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
+import { MATH_COLOR, MathControls, MathFold, mathLabel } from './ScopeMath';
 import { useShown, useXyGuard, XyControls } from './ScopeXy';
 import { draw, hasT, hasV, isRolling, timeWindow, type Cur, type CurLine } from './scopeCanvas';
 
@@ -132,11 +133,13 @@ const canvasClass = (short: boolean, cursors: CursorMode, xy: boolean) => clsx(
 );
 
 function ChannelLabels({ s, xy, refs }: { s: State['scope']; xy: boolean; refs: Refs }) {
+  const math = useDev((st) => (mathShown(st) ? st.math : null));
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
       {s.ch.map((c, i) => c.on && (
         <span key={i} style={{ color: CH_COLOR[i] }}>{xy && (i ? 'Y ' : 'X ')}CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}</span>
       ))}
+      {math && <span style={{ color: MATH_COLOR }}>{mathLabel(math)}</span>}
       {!xy && refs.map((r, i) => r && <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={`Reference on CH${i + 1}'s scale`}>R{i + 1}</span>)}
     </div>
   );
@@ -154,6 +157,7 @@ function PlotTools({ onExport, refs, onRefs, say }: { onExport: (fmt: ExportFmt)
       {!xy && <>
         <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
+        <MathControls />
         <RefMenu refs={refs} onChange={onRefs} say={say} />
       </>}
       <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted"><Keyboard size={15} /></span>
@@ -282,6 +286,7 @@ function Sidebar({ s, set, setCh, say }: {
           </Fold>
         );
       })}
+      <MathFold />
       <HorizontalFold />
       <TriggerFold say={say} />
       <Fold title="Acquisition" summary={`${(s.mdepth / 1024).toFixed(0)}K · ${fmtSps(srate)}${s.roll ? ' · roll' : ''}`} {...acq}>
@@ -311,7 +316,7 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
         />
       </Row>
       <InterleaveState requested={s.interleave} state={status.interleave} />
-      <p className="text-[11px] text-muted">On doubles CH1 to 200 MSa/s with CH2 off{model === 'ZT703S' ? ' (experimental on the ZT703S)' : ''}; Auto interleaves only where the firmware's rule allows it (CH1 alone at 10 or 25 ns/div). Two channels split the memory budget.</p>
+      <p className="text-[11px] text-muted">On: CH1 at 200 MSa/s with CH2 off{model === 'ZT703S' ? ' (experimental on the ZT703S)' : ''}. Auto: CH1 alone at 10 or 25 ns/div.</p>
     </div>
   );
 }
@@ -361,10 +366,11 @@ function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const st = useDev.getState(), c = ref.current!, k = cur.current;
-      const now = [io.scopeData.frames, io.scopeData.refs, st.scope, st.cursors, st.xy, st.xyStyle, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
+      const math = mathShown(st);
+      const now = [io.scopeData.frames, io.scopeData.refs, io.scopeData.math, math, st.math, st.scope, st.cursors, st.xy, st.xyStyle, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
       if (now.every((v, i) => v === last[i])) return;
       last = now;
-      draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, k, st.cursors, st.xy ? st.xyStyle : null);
+      draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? st.xyStyle : null);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
@@ -413,6 +419,8 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
     }
     add(parts, '   ', colors().ch[i]);
   });
+  const st = useDev.getState();
+  if (mathShown(st)) add([mathLabel(st.math)], ' ', colors().math);
   if (!xy) io.scopeData.refs.forEach((r, i) => r && add([`R${i + 1} (dashed): reference on CH${i + 1}'s scale`], ' ', colors().ch[i]));
   if (withFft) {
     const fft = fftPngText();
