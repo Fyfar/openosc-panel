@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decProtocols, decReadFields, decRefusal, decValue, type TrigType } from '../src/device.ts';
 import { decDiff, decMatch, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
+import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
 import { parseFrame, parseMeas, scopeCsv, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
@@ -414,6 +414,44 @@ checks += 5;
   m = measure(peakAt(cols([39, 61], len(21, (i) => 40 + i))));
   near(m.pwid / 1e-6, 22, 1, '+Width of a PEAK pulse with whole high columns');
   checks++;
+}
+
+// --- phaseDelay: CH2 vs CH1 at rising 50 % crossings; phase as Bode (lag negative), delay in time order ------
+{
+  const T = 1e-3, sine = (deg: number) => (t: number) => Math.sin(2 * Math.PI * (t / T) + (deg * Math.PI) / 180);
+  const pair = (deg: number) => phaseDelay(frame(0, 4096, 1e-6, sine(0)), frame(1, 4096, 1e-6, sine(deg)));
+  let r = pair(-45);
+  near(r.phase, -45, 0.5, 'CH2 lagging 45°: phase −45 (as Bode)');
+  near(r.delay / T, 1 / 8, 0.002, 'CH2 lagging 45°: delay +T/8');
+  r = pair(30);
+  near(r.phase, 30, 0.5, 'CH2 leading 30°: phase +30');
+  near(r.delay / T, -1 / 12, 0.002, 'CH2 leading 30°: delay −T/12');
+  near(pair(-270).phase, 90, 0.5, 'a 270° lag reads +90°');
+  r = phaseDelay(frame(0, 4096, 1e-6, sine(0)), { ...frame(1, 4096, 1e-6, sine(-45)), seq: 2 });
+  assert.ok(Number.isNaN(r.phase) && Number.isNaN(r.delay), `two records are never compared: ${r.phase}, ${r.delay}`);
+  checks++;
+  // Near ±180° the per-edge delays straddle ±T/2: averaged as one cluster, never cancelling to 0.
+  near(Math.abs(pair(179).phase), 179, 1, 'phase near 180° does not average to 0');
+  // One edge each, 30 samples (30 ns) apart: a delay, no period, so no phase.
+  const step = (at: number): Frame => ({ ch: 0, seq: 1, xinc: 1e-9, xorig: 0, volts: Float32Array.from({ length: 400 }, (_, i) => Math.min(1, Math.max(0, (i - at) / 4))) });
+  r = phaseDelay(step(100), { ...step(130), ch: 1 });
+  near(r.delay, 30e-9, 1e-11, 'one edge pair: delay 30 ns');
+  assert.ok(Number.isNaN(r.phase), `one CH1 edge has no period: phase ${r.phase}`);
+  // A flat CH2 (±3 counts of noise at 10 mV a count) has no edge to measure.
+  const flat: Frame = { ch: 1, seq: 1, xinc: 1e-6, xorig: 0, volts: Float32Array.from({ length: 4096 }, (_, i) => (((i * 7919) % 7) - 3) * 0.01), scale: { yinc: 0.01, zero: 0, yref: 128 } };
+  r = phaseDelay(frame(0, 4096, 1e-6, sine(0)), flat);
+  assert.ok(Number.isNaN(r.phase) && Number.isNaN(r.delay), `flat CH2: ${r.phase}, ${r.delay}`);
+  checks += 2;
+  // The 45° lag as 1024 PEAK columns of a 65 536-sample record (about 4 periods): within ±2°.
+  const peak = (ch: 0 | 1, deg: number): Frame => {
+    const n = 65536, k = 64, xinc = (4 * T) / n, f = sine(deg), lo = new Float32Array(n / k), hi = new Float32Array(n / k);
+    for (let b = 0; b < n / k; b++) {
+      lo[b] = Infinity; hi[b] = -Infinity;
+      for (let i = b * k; i < (b + 1) * k; i++) { const v = f(i * xinc); lo[b] = Math.min(lo[b], v); hi[b] = Math.max(hi[b], v); }
+    }
+    return { ch, seq: 1, xinc: xinc * k, xorig: 0, lo, hi, volts: lo.map((l, i) => (l + hi[i]) / 2) };
+  };
+  near(phaseDelay(peak(0, 0), peak(1, -45)).phase, -45, 2, 'PEAK columns: 45° lag within ±2°');
 }
 
 // --- addMeas: Welford per channel and readout; a clipped level and a missing value are left out and

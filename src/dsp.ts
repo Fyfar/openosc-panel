@@ -174,16 +174,17 @@ export function bodeResults(pts: BodePt[]): BodeResults {
 // The device's readout set (WAV:MEAS? order, SCPI_DESKTOP.md) plus rise time and pulse widths, which only
 // the browser computes. NaN = not measured. pt: the measured frame's time per point, what a width is
 // precise to (a PEAK column holding an edge reads 50 % wherever in it the edge is). src: EDGE/SPEC/CNT/CNT? from the device, HOST when computed here.
+// phase, delay: CH2 against CH1 (phaseDelay), only on CH2's.
 export type Meas = {
   freq: number; period: number; vpp: number; amp: number; top: number; base: number; max: number; min: number;
   mean: number; rms: number; acRms: number; duty: number; edges: number; rise: number; pwid: number; nwid: number;
-  pt: number; clipped: boolean; src: string;
+  pt: number; clipped: boolean; src: string; phase: number; delay: number;
 };
 
 // SPEC: estimated from the spectrum; CNT?: an approximate hardware count (0.22.0, upstream #171). CNT is exact.
 export const approxFreq = (src: string) => src === 'SPEC' || src === 'CNT?';
 
-export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise', 'pwid', 'nwid'] as const;
+export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise', 'pwid', 'nwid', 'phase', 'delay'] as const;
 export type MeasKey = (typeof MEAS_KEYS)[number];
 
 // Statistics per `${ch}:${key}`. `skipped`: readings left out, not measured (NaN) or read while the ADC
@@ -248,13 +249,44 @@ function pulseWidths(v: Float32Array, mid: number, hyst: number) {
   return { pos: sum[1] / count[1], neg: sum[0] / count[0] }; // 0/0 = NaN: none complete
 }
 
-// Widths at 50 % of the real envelope: a PEAK column holding a pulse narrower than itself reads that 50 %,
-// so it never counts as high (the midpoints' own extent would make it the top). 12 ADC counts: a flat
-// line's noise (±3 counts) never makes pulses.
-function frameWidths(f: Frame, mn: number, mx: number) {
+// The 50 % level and 10 % hysteresis of the real envelope: a PEAK column holding a pulse narrower than itself
+// reads that 50 %, so it never counts as high (the midpoints' own extent would make it the top). null under
+// 12 ADC counts: a flat line's noise (±3 counts) never makes edges.
+function edgeLevel(f: Frame, mn: number, mx: number) {
   const lo = f.lo ? extent(f.lo).mn : mn, hi = f.hi ? extent(f.hi).mx : mx, span = hi - lo;
-  if (!(span > Math.max(1e-6, 12 * (f.scale?.yinc ?? 0)))) return { pos: NaN, neg: NaN };
-  return pulseWidths(f.volts, (lo + hi) / 2, span * 0.1);
+  return span > Math.max(1e-6, 12 * (f.scale?.yinc ?? 0)) ? { mid: (lo + hi) / 2, hyst: span * 0.1 } : null;
+}
+
+function frameWidths(f: Frame, mn: number, mx: number) {
+  const l = edgeLevel(f, mn, mx);
+  return l ? pulseWidths(f.volts, l.mid, l.hyst) : { pos: NaN, neg: NaN };
+}
+
+// Rising 50 % crossings in seconds, interpolated; null for a flat trace.
+function riseTimes(f: Frame): number[] | null {
+  const { mn, mx } = extent(f.volts), l = edgeLevel(f, mn, mx);
+  return l && risingEdges(f.volts, l.mid, l.hyst).map((i) => f.xorig + crossing(f.volts, i, l.mid, true) * f.xinc);
+}
+
+// CH2 (`b`) against CH1 (`a`): delay = mean of (nearest b rise − a rise), positive when b is later; phase =
+// −delay / T · 360 (lag negative, as bodeTone), T from a's rises. Each delay is taken within half a period of
+// the first, so a lag near ±180° stays one cluster instead of averaging to 0. NaN without edges; phase NaN
+// with one a rise (no period), and both NaN for frames of two records. A PEAK column's midpoint places an edge
+// to about one column.
+export function phaseDelay(a: Frame, b: Frame) {
+  if (a.seq !== b.seq) return { phase: NaN, delay: NaN };
+  const ra = riseTimes(a), rb = riseTimes(b);
+  if (!ra?.length || !rb?.length) return { phase: NaN, delay: NaN };
+  const T = ra.length > 1 ? (ra[ra.length - 1] - ra[0]) / (ra.length - 1) : NaN;
+  let d0 = NaN, sum = 0;
+  for (const t of ra) {
+    let d = rb.reduce((best, u) => (Math.abs(u - t) < Math.abs(best) ? u - t : best), Infinity);
+    if (Number.isNaN(d0)) d0 = d;
+    else if (T) d -= T * Math.round((d - d0) / T);
+    sum += d;
+  }
+  const delay = sum / ra.length;
+  return { delay, phase: wrap180((-delay / T) * 360) };
 }
 
 export function measure(f: Frame): Meas {
@@ -277,7 +309,7 @@ export function measure(f: Frame): Meas {
   return {
     freq, period: 1 / freq, vpp: span, amp: NaN, top: NaN, base: NaN, max: mx, min: mn, mean, rms,
     acRms: Math.sqrt(Math.max(0, rms * rms - mean * mean)), duty, edges: rises.length, rise,
-    pwid: widths.pos * f.xinc, nwid: widths.neg * f.xinc, pt: f.xinc, clipped: false, src: 'HOST',
+    pwid: widths.pos * f.xinc, nwid: widths.neg * f.xinc, pt: f.xinc, clipped: false, src: 'HOST', phase: NaN, delay: NaN,
   };
 }
 
