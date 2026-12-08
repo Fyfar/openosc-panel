@@ -4,17 +4,56 @@ import assert from 'node:assert/strict';
 import { sleep } from '../src/link.ts';
 import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
-import { clearRef, exportScope, freezeRef, scopeData, scopeLoop, scopeRun } from '../src/io/scope.ts';
+import { clearRef, exportScope, freezeRef, heldZoom, nextZoom, scopeData, scopeLoop, scopeRun, scopeSingle, screenWindow, zoomScope } from '../src/io/scope.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
-import { XY_TB_MAX } from '../src/device.ts';
+import { TIMEBASES, XY_TB_MAX } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakeDecoder, fakePort, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
+
+// --- record zoom: the window of a stopped record in the screenWindow shape; 1-2-5 steps around the pointer, an
+// unsnapped Fit, clamps at the record's ends, at 10 samples and at the normal screen when that is longer
+{
+  const s = { tb: TIMEBASES.indexOf(2e-5), trig: { pos: 50 } } as const; // 20 µs/div at 10 ns: 20 000 samples on screen
+  const rec = { samples: 65536, interval: 1e-8, origin0: -1e-8 * 32768 };
+  const win = (start: number, len: number) => screenWindow(rec.samples, rec.interval, rec.origin0, s, { start, len });
+  assert.deepEqual(win(1000.3, 100), { first: 1000, end: 1102, start: 1000.3, len: 100 }, 'a sparse zoom: its exact place, one sample past each edge');
+  assert.deepEqual(win(5000.4, 4000.6), { first: 5000, end: 9001, start: 5000, len: 4001 }, 'a zoom wider than LIVE_PTS: whole samples');
+  assert.deepEqual(win(65000, 4000), { first: 61536, end: 65536, start: 61536, len: 4000 }, 'a window past the end stays on the record');
+  const tdiv = (z: { len: number } | null, interval = rec.interval) => (z ? (z.len * interval) / 10 : NaN);
+  const near = (a: number, b: number) => Math.abs(a / b - 1) < 1e-9;
+  const zin = nextZoom(rec, s, null, { step: -1, at: 0.5 });
+  assert.ok(zin && near(tdiv(zin), 1e-5) && near(zin.start + zin.len / 2, 32768), `one step in from 20 µs/div: 10 µs/div around the pointer (${JSON.stringify(zin)})`);
+  assert.deepEqual(nextZoom(rec, s, { start: 60000, len: 4000 }, { pan: 1 }), { start: 61536, len: 4000 }, 'pan stops at the last sample');
+  assert.deepEqual(nextZoom(rec, s, { start: 100, len: 4000 }, { pan: -1 }), { start: 0, len: 4000 }, 'pan stops at the first sample');
+  let deep = zin;
+  for (let i = 0; i < 30; i++) deep = nextZoom(rec, s, deep, { step: -1, at: 0.5 });
+  assert.equal(deep?.len, 10, 'zoom in stops at 10 samples');
+  let out = zin;
+  for (let i = 0; i < 30; i++) out = nextZoom(rec, s, out, { step: 1, at: 0.5 });
+  assert.deepEqual(out, { start: 0, len: 65536 }, 'zoom out stops at the whole record');
+  // A record shorter than the screen (a stopped 1000-sample record viewed at 20 µs/div): out never narrows the screen.
+  const short = { samples: 1000, interval: 1e-8, origin0: 0 };
+  const one = nextZoom(short, s, null, { step: -1, at: 0.5 });
+  assert.ok(one && near(tdiv(one), 1e-5), 'short record: one step in');
+  assert.equal(nextZoom(short, s, one, { step: 1, at: 0.5 }), null, 'short record: back out is the normal screen window');
+  assert.equal(nextZoom(short, s, null, { step: 1, at: 0.5 }), null, 'short record: and out stops there');
+  // 5.243 ms at 500 µs/div: Fit is the whole record (≈ 524 µs/div), the next step in a 1-2-5 value inside it.
+  const big = { samples: 524288, interval: 1e-8, origin0: -1e-8 * 262144 }, s500 = { ...s, tb: TIMEBASES.indexOf(5e-4) };
+  const fit = nextZoom(big, s500, null, { fit: true });
+  assert.deepEqual(fit, { start: 0, len: 524288 }, 'Fit: the whole record, unsnapped');
+  const fin = nextZoom(big, s500, fit, { step: -1, at: 0.5 });
+  assert.ok(fin && near(tdiv(fin), 5e-4), `from Fit one step in: 500 µs/div (${tdiv(fin)})`);
+  const z = { start: 10, len: 100, seq: 3, samples: 65536 };
+  assert.equal(heldZoom({ zoom: z, scopeStatus: { stat: 'TD' } }), null, 'a running scope ignores the zoom');
+  assert.equal(heldZoom({ zoom: z, scopeStatus: { stat: 'STOP' } }), z, 'a stopped one honours it');
+  check(14);
+}
 
 // --- scope loop: 0.21.9 reads both channels with one WAV:FRAM? (PEAK when decimated) plus the device's readouts; 0.21.7 never gets a command it doesn't know (-113)
 function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record still filling
   const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, meas2: '', clip1: false, chSeq: false }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
+  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, shift: false, mixed: false, meas2: '', clip1: false, chSeq: false }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -41,9 +80,12 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     return block(bytes);
   };
   const frame = (buckets = 0) => {
-    const p = points(buckets), pre = `0,${p.peak ? 1 : 0},${p.n},1,${knob.xinc * p.stride},${knob.xinc * (w.star - 1 - trig)},0,0.01,0,128`;
-    const shown = [1, 2].filter((n) => cfg[`CHAN${n}:DISP?`] === '1');
     if (cfg['TRIG:STAT?'] !== 'STOP' && !knob.roll) w.seq++; // a held record keeps its sequence
+    // shift: a qualified trigger, elsewhere in every other record. mixed: Auto, every other record untriggered (origin
+    // 0), the rest triggered at the firmware's pretrigger point ((65536 − 1)·500/1000, floored).
+    const at = knob.mixed ? (w.seq % 2) * 32767 : trig + (knob.shift ? (w.seq % 2) * 3000 : 0);
+    const p = points(buckets), pre = `0,${p.peak ? 1 : 0},${p.n},1,${knob.xinc * p.stride},${knob.xinc * (w.star - 1 - at)},0,0.01,0,128`;
+    const shown = [1, 2].filter((n) => cfg[`CHAN${n}:DISP?`] === '1');
     const head = enc.encode(`${w.seq},${shown.length}\n${shown.map((n) => `CHAN${n},${pre}\n`).join('')}`);
     const pt = p.peak ? 2 : 1, one = new Uint8Array(p.n * pt).fill(128);
     if (knob.pulse) one.fill(228, (p.n >> 2) * pt, (p.n >> 1) * pt);
@@ -65,6 +107,12 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     },
     // 0.22.7: the record is released once staged; -200 (NAN) when the WAV:MEAS? workspace is busy
     ...Object.fromEntries([320, 1024].map((n) => [`WAV:VIEW? ${n}`, () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop, n }), frame(n)))])),
+    // 0.21.9: the whole record as n min/max pairs, WAV:STAR/STOP aside
+    'WAV:ENV? 1024': () => {
+      const { star, stop } = w;
+      Object.assign(w, { star: 1, stop: 0 });
+      try { return frame(1024); } finally { Object.assign(w, { star, stop }); }
+    },
     // 0.22.9 grouped reads, from the same answers (cutField / extraField: a later firmware's list)
     'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, (q) => cfg[q]),
     'ACQ:SETT?': () => {
@@ -239,10 +287,10 @@ async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string
 
 // --- FFT data: every sample of the screen window, a second read at most every 500 ms ---------
 type Fake = ReturnType<typeof fakeScope>;
-type Setup = { fft: boolean; decoder?: boolean; xy?: boolean; fw?: string; samples?: number; pulse?: boolean; cfg?: Record<string, string> };
-async function withScope({ fft, decoder = false, xy = false, fw = '0.21.9', samples, pulse = false, cfg }: Setup, body: (s: Fake) => Promise<void>) {
+type Setup = { fft: boolean; decoder?: boolean; xy?: boolean; fw?: string; samples?: number; pulse?: boolean; mixed?: boolean; cfg?: Record<string, string> };
+async function withScope({ fft, decoder = false, xy = false, fw = '0.21.9', samples, pulse = false, mixed = false, cfg }: Setup, body: (s: Fake) => Promise<void>) {
   const s = fakeScope(samples);
-  s.knob.pulse = pulse;
+  Object.assign(s.knob, { pulse, mixed });
   Object.assign(s.cfg, cfg);
   useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft, fftSrc: 0, xy, workspace: { scope: decoder ? 'decoder' : 'trace' } });
   await link.open(s.dev.port);
@@ -262,8 +310,28 @@ const MIN_GAP = 450; // 500 ms, less the fake port's jitter on a loaded CI runne
 await withScope({ fft: false }, async (s) => {
   await sleep(1600);
   assert.deepEqual([s.reads.length, scopeData.fft], [0, null], 'FFT off: no full-window read');
+  assert.ok(!s.dev.written.some((c) => c.startsWith('WAV:ENV?')), 'running: no overview read');
   assert.ok(!s.dev.written.some((c) => c.startsWith('DEC:')), 'Trace, decoder on at the meter: no DEC: command');
-  check(2);
+  check(3);
+});
+
+// --- overview: WAV:ENV? once per stopped record (Y-T, 0.21.9 and later), its whole record per channel
+await withScope({ fft: false, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
+  const envs = () => s.dev.written.filter((c) => c.startsWith('WAV:ENV?')).length;
+  await until(() => scopeData.overview?.frames.length === 2, 'stopped: the overview read');
+  const f0 = s.dev.written.filter((c) => c === 'WAV:FRAM?').length;
+  await until(() => s.dev.written.filter((c) => c === 'WAV:FRAM?').length >= f0 + 4, 'stopped: the record read again');
+  assert.equal(envs(), 1, 'one overview a record');
+  const o = scopeData.overview!.frames[0];
+  assert.ok(o.lo && o.hi && o.volts.length === 1024 && o.seq === scopeData.frames[0].seq, 'min/max columns of the record shown');
+  s.cfg['TIM:SCAL?'] = '1e-5';
+  await until(() => envs() === 2, 'a new geometry: read again');
+  check(3);
+});
+await withScope({ fft: false, fw: '0.21.7', cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
+  await until(() => s.dev.written.filter((c) => c === 'WAV:DATA?').length >= 8, '0.21.7 stopped: records read');
+  assert.ok(!s.dev.written.some((c) => c.startsWith('WAV:ENV?')) && scopeData.overview === null, '0.21.7 never gets WAV:ENV?');
+  check();
 });
 
 // --- X-Y: evenly spaced samples (STR) at XY_PTS, never PEAK pairs; FFT and decoder stay silent ----------
@@ -304,6 +372,34 @@ await withScope({ fft: true, fw: '0.22.15' }, async (s) => {
   assert.ok(s.views.every((v) => v.star === 22769 && v.stop === 42768 && v.n === 1024), `each preview over the screen window, 1024 pairs over USB: ${JSON.stringify(s.views.slice(0, 2))}`);
   assert.match(useDev.getState().stats, /VIEW 1024 pairs\/ch · \d+% of frames/, 'status bar names the preview read');
   check(6);
+});
+// A qualified trigger's index moves from record to record (shifted trigger): every frame drawn sits with its own
+// trigger at the screen centre (20 µs/div, 50 %: xorig −100 µs), a misplaced WAV:FRAM? read again from its record by
+// WAV:DATA?, and a misplaced preview is dropped for WAV:FRAM? reads under those trigger settings.
+for (const fw of ['0.21.9', '0.22.15']) {
+  await withScope({ fft: false, fw }, async (s) => {
+    s.knob.shift = true;
+    const v0 = scopeData.version, off: number[] = [];
+    for (let seen = scopeData.frames; scopeData.version < v0 + 12;) {
+      await sleep(1);
+      if (scopeData.frames !== seen) off.push(...(seen = scopeData.frames).map((f) => f.xorig));
+    }
+    assert.ok(off.length && off.every((x) => Math.abs(x + 1e-4) < 1e-9), `${fw}: each trace placed by its own trigger (${[...new Set(off)]})`);
+    const after = s.dev.written.slice(s.dev.written.indexOf('WAV:FRAM?'));
+    assert.ok(after.includes('WAV:DATA?') && after.includes(`WAV:STAR ${32768 + 3000 - 10000 + 1}`), `${fw}: the moved window read from the held record`);
+    const n = s.views.length;
+    await until(() => scopeData.version >= v0 + 20, `${fw}: frames go on`, 4000);
+    assert.equal(s.views.length, n, `${fw}: no preview once a record moved`);
+    check(3);
+  });
+}
+// Auto with a trigger that comes and goes: an untriggered record sits where a triggered one does, nothing is read
+// twice and the previews go on.
+await withScope({ fft: false, fw: '0.22.15', mixed: true, cfg: { 'WAV:PRE?': '0,0,65536,1,1e-8,0,0,0.01,0,128' } }, async (s) => {
+  await sleep(1500);
+  const sent = s.dev.written.slice(s.dev.written.indexOf('WAV:FRAM?'));
+  assert.ok(!sent.includes('WAV:DATA?') && s.views.length >= 10, `mixed records: no re-read, previews go on (${s.views.length} VIEW?)`);
+  check();
 });
 for (const [what, setup] of [
   ['X-Y', { xy: true }], ['0.22.10', { fw: '0.22.10' }], ['Roll record still filling', { samples: 788 }],
@@ -582,6 +678,42 @@ await withScope({ fft: false, pulse: true, cfg: { 'TRIG:STAT?': 'STOP' } }, asyn
   s.cfg['WAV:MEAS? SCR'] = reply;
   await until(() => freq()?.n === 1 && freq()?.mean === 1000, 'running: the next pass measures again');
   check(3);
+});
+
+// --- record zoom on the fake: the zoomed window is read from the held record, measured once under a fresh key;
+// a setting change, a new record, Run and Single each end it
+await withScope({ fft: false, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
+  const freq = () => scopeData.stats.get('0:freq')?.run, zoomed = () => useDev.getState().zoom;
+  const meas = () => s.dev.written.filter((c) => c === 'WAV:MEAS? SCR').length;
+  const frames = () => s.dev.written.filter((c) => c === 'WAV:FRAM?').length;
+  await until(() => freq()?.n === 1 && scopeData.record !== null, 'stopped: measured');
+  const kept = scopeData.stats;
+  zoomScope({ step: -1, at: 0.5 }); // 20 → 10 µs/div around the trigger at 32768
+  assert.deepEqual(zoomed() && [zoomed()!.start, zoomed()!.len], [27768, 10000], 'one step in around the trigger');
+  await until(() => scopeData.frames[0]?.win?.len === 10000, 'the zoomed window read');
+  assert.ok(s.dev.written.includes('WAV:STAR 27769') && s.dev.written.includes('WAV:STOP 37768'), 'WAV:STAR/STOP of the zoomed window');
+  await until(() => scopeData.stats !== kept && freq()?.n === 1, 'a zoom step restarts the statistics, the window counted');
+  const m0 = meas(), f0 = frames();
+  await until(() => frames() >= f0 + 4, 'zoomed: the held record still read');
+  assert.deepEqual([meas(), freq()?.n], [m0, 1], 'the zoomed window measured once');
+  s.cfg['TIM:SCAL?'] = '1e-5';
+  await until(() => zoomed() === null, 'a timebase change on the meter ends the zoom');
+  await until(() => useDev.getState().scope.tb === TIMEBASES.indexOf(1e-5) && scopeData.frames[0]?.win?.len === 10000, 'the new timebase shown as before');
+  zoomScope({ step: -1, at: 0.5 });
+  assert.ok(zoomed(), 'zoomed again');
+  s.cfg['TRIG:STAT?'] = 'TD'; // the meter runs: new records
+  await until(() => zoomed() === null, 'a new record ends the zoom');
+  s.cfg['TRIG:STAT?'] = 'STOP';
+  await until(() => useDev.getState().scopeStatus.stat === 'STOP', 'stopped again');
+  for (const [name, act] of [['Run', scopeRun], ['Single', scopeSingle]] as const) {
+    await until(() => { zoomScope({ step: -1, at: 0.5 }); return zoomed() !== null; }, `zoom before ${name}`);
+    const done = act();
+    assert.equal(zoomed(), null, `${name} ends the zoom`);
+    await done;
+    s.cfg['TRIG:STAT?'] = 'STOP';
+    await until(() => useDev.getState().scopeStatus.stat === 'STOP', `stopped after ${name}`);
+  }
+  check(9);
 });
 
 // --- phase/delay (CH2 vs CH1): on CH2's readouts, from one held record, counted once; a CH1 clip keeps them out of
