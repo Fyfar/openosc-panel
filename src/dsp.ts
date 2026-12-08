@@ -18,6 +18,13 @@ export type Frame = {
 // rounding dust aside (screenWindow's test). Without a window: unknown, taken as none.
 export const triggered = (f: Frame) => !!f.win && Math.round((f.win.first * f.win.interval - f.xorig) / f.win.interval) > 0;
 
+// The time of point i: a PEAK bucket's at the centre of its samples, (stride − 1) / 2 past its first. WAV:VIEW? sends
+// pairs even for 1-sample buckets: those must land on their sample, as a WAV:FRAM? sample does (stopped zoom).
+export function pointTime(f: Frame, i: number) {
+  const interval = f.win?.interval ?? f.xinc / 2; // no window: a 2-sample bucket, as drawn before
+  return f.xorig + i * f.xinc + (f.lo ? (f.xinc - interval) / 2 : 0);
+}
+
 export function extent(v: Float32Array) {
   let mn = Infinity, mx = -Infinity;
   // Indexed: for-of over a typed array is several times slower, and this runs on 65 536 samples.
@@ -590,11 +597,12 @@ export const mathScaleNear = (x: number) =>
   MATH_SCALES.reduce((best, s) => (Math.abs(Math.log(s / x)) < Math.abs(Math.log(best / x)) ? s : best));
 
 export type Refs = readonly [Frame | null, Frame | null]; // R1 (CH1's scale), R2 (CH2's)
-const REF_MAX = 16384; // 200 KB a slot; a 1024-column screen can zoom 16× into it before steps show
 const REF_COLS = ['CH1_V', 'CH2_V'];
 
 // The app's own scope CSV (io/scope.ts scopeCsv: time_s, then CH1_V and/or CH2_V) back into reference frames.
-// Longer than REF_MAX rows: min/max buckets like a live PEAK frame, so a one-sample glitch stays visible.
+// Every sample kept (512K a channel: 2 MB): at fast timebases the record is ~1000 screens, so buckets spread over all
+// of it left a 10 MHz square only noise at the timebase it was taken (owner bench 0.39.0). Drawing reads only the
+// points on screen.
 export function refsFromCsv(text: string): { refs: Refs } | { error: string } {
   const lines = text.split(/\r?\n/);
   while (lines.length && !lines.at(-1)) lines.pop();
@@ -608,7 +616,7 @@ export function refsFromCsv(text: string): { refs: Refs } | { error: string } {
   }
   const xinc = (times[n - 1] - times[0]) / (n - 1); // the 7-digit times make one row-to-row difference inexact
   const refs: [Frame | null, Frame | null] = [null, null];
-  chs.forEach((ch, i) => { refs[ch] = reduced({ ch, seq: 0, xorig: times[0], xinc, volts: cols[i] }); });
+  chs.forEach((ch, i) => { refs[ch] = { ch, seq: 0, xorig: times[0], xinc, volts: cols[i] }; });
   return { refs };
 }
 
@@ -629,16 +637,4 @@ function readRow(line: string, r: number, width: number, times: Float64Array, co
     else times[r] = v;
   }
   return null;
-}
-
-function reduced(f: Frame): Frame {
-  const n = f.volts.length, k = Math.ceil(n / REF_MAX);
-  if (k === 1) return f;
-  const m = Math.ceil(n / k), lo = new Float32Array(m), hi = new Float32Array(m), volts = new Float32Array(m);
-  for (let b = 0; b < m; b++) {
-    let mn = Infinity, mx = -Infinity;
-    for (let i = b * k, end = Math.min(n, i + k); i < end; i++) { const v = f.volts[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
-    lo[b] = mn; hi[b] = mx; volts[b] = (mn + mx) / 2;
-  }
-  return { ...f, xinc: f.xinc * k, volts, lo, hi };
 }
