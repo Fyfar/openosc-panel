@@ -215,7 +215,7 @@ function RefMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void; sa
       Icon: Snowflake, label: `Freeze CH${i + 1} as R${i + 1}`, hint: `The CH${i + 1} trace on screen`, off: !ch[i].on,
       act: () => pick(() => (io.freezeRef(i) ? null : `No CH${i + 1} trace to freeze yet`)),
     })),
-    { Icon: FileUp, label: 'Load CSV…', hint: 'A CSV exported here: CH1 → R1, CH2 → R2', off: false, act: () => { menu.current?.hidePopover(); file.current?.click(); } },
+    { Icon: FileUp, label: 'Load CSV…', hint: `A CSV exported here: ${chans.map((i) => `CH${i + 1} → R${i + 1}`).join(', ')}`, off: false, act: () => { menu.current?.hidePopover(); file.current?.click(); } },
     ...chans.map((i) => ({ Icon: Eraser, label: `Clear R${i + 1}`, hint: '', off: !refs[i], act: () => pick(() => io.clearRef(i)) })),
   ];
   return (

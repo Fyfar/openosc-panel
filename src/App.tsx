@@ -338,7 +338,7 @@ function ConnectScreen() {
           <div className="-my-0.5 ml-auto flex"><ThemePicker /></div>
         </div>
         <div className="rounded-lg border border-border bg-panel p-5">
-          <h1 className="text-xl font-semibold">Connect your ZT703S or ZT706S</h1>
+          <h1 className="text-xl font-semibold">Connect your ZT702S, ZT703S or ZT706S</h1>
           <p className="mt-1 text-sm text-muted">Multimeter, oscilloscope, generator and Bode analysis in the browser. No drivers.</p>
           {choices.length > 1 && kind && (
             <Seg
