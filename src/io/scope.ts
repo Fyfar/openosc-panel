@@ -704,6 +704,7 @@ export async function scopeLoop(id: number) {
   try {
     while (alive(id)) {
       if (paused) { await sleep(50); continue; }
+      if (hiddenOverAir()) { await idleHidden(id); continue; }
       try {
         if (get().workspace.scope === 'decoder') await decoderPass(st);
         else { st.decoder = false; await livePass(st); }
@@ -752,13 +753,25 @@ async function livePass(st: Live) {
   if (!st.preview) await readHeld(st, got, complete, readUnder);
   if (!chans.length) await sleep(300);
   if (get().scopeStatus.stat === 'STOP') await nap(250); // nothing new is coming
-  else if (hiddenOverAir()) await sleep(HIDDEN_PASS_MS);
 }
 
-// A hidden tab draws nothing: over Wi-Fi / BLE the loop leaves the module's link alone between passes. Readouts and
-// statistics keep coming, slower (Chrome runs this timer about once a second when hidden). USB: full rate.
-const HIDDEN_PASS_MS = 250;
+// A hidden tab draws nothing: over Wi-Fi / BLE the loop lets the record go and leaves the instrument alone
+// until the tab is shown again. Each pass holds a record, which pauses capture and the device's own display,
+// and a hidden tab's throttled timers stretched every pass to about a second. Readouts and statistics wait.
+// USB: full rate.
 const hiddenOverAir = () => wireless() && typeof document !== 'undefined' && document.hidden === true;
+// Until the tab is shown, or `ms` passes (so a stopped loop still ends). Sends nothing.
+const untilShown = (ms: number) => new Promise<void>((done) => {
+  const shown = () => { clearTimeout(t); document.removeEventListener?.('visibilitychange', shown); done(); };
+  const t = setTimeout(shown, ms);
+  document.addEventListener?.('visibilitychange', shown);
+});
+
+async function idleHidden(id: number) {
+  if (!link.closed) await link.run(['WAV:SNAP']).catch(() => {});
+  while (alive(id) && hiddenOverAir()) await untilShown(1000);
+  due.status = due.settings = 0; // shown again: the device may have changed meanwhile
+}
 
 // The Decoder workspace reads no trace (no WAV:FRAM?, WAV:VIEW?, WAV:MEAS?): the scope's status and settings
 // for the capture bar, and the decoder. Entering it drops the trace, so a return to Trace reads like after a

@@ -1067,7 +1067,7 @@ await withScope({ fft: false }, async (s) => {
   check(2);
 });
 
-// --- a hidden tab over Wi-Fi paces the live loop (nothing is drawn; the module's bandwidth is shared) -------------
+// --- a hidden tab over Wi-Fi reads nothing (nothing is drawn; a held record pauses the device's capture) ----------
 {
   const doc = globalThis as { document?: { hidden?: boolean } };
   const rate = async (hidden: boolean) => {
@@ -1084,7 +1084,7 @@ await withScope({ fft: false }, async (s) => {
     return n;
   };
   const shown = await rate(false), hidden = await rate(true);
-  assert.ok(hidden > 0 && hidden <= 20 && shown > 2 * hidden, `previews in 1.5 s: ${shown} shown, ${hidden} hidden`);
+  assert.ok(hidden === 0 && shown > 0, `previews in 1.5 s: ${shown} shown, ${hidden} hidden`);
   check();
 }
 
