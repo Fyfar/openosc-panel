@@ -53,7 +53,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, meas2: '', clip1: false, chSeq: false }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
+  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, shift: false, mixed: false, meas2: '', clip1: false, chSeq: false }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -80,9 +80,12 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     return block(bytes);
   };
   const frame = (buckets = 0) => {
-    const p = points(buckets), pre = `0,${p.peak ? 1 : 0},${p.n},1,${knob.xinc * p.stride},${knob.xinc * (w.star - 1 - trig)},0,0.01,0,128`;
-    const shown = [1, 2].filter((n) => cfg[`CHAN${n}:DISP?`] === '1');
     if (cfg['TRIG:STAT?'] !== 'STOP' && !knob.roll) w.seq++; // a held record keeps its sequence
+    // shift: a qualified trigger, elsewhere in every other record. mixed: Auto, every other record untriggered (origin
+    // 0), the rest triggered at the firmware's pretrigger point ((65536 − 1)·500/1000, floored).
+    const at = knob.mixed ? (w.seq % 2) * 32767 : trig + (knob.shift ? (w.seq % 2) * 3000 : 0);
+    const p = points(buckets), pre = `0,${p.peak ? 1 : 0},${p.n},1,${knob.xinc * p.stride},${knob.xinc * (w.star - 1 - at)},0,0.01,0,128`;
+    const shown = [1, 2].filter((n) => cfg[`CHAN${n}:DISP?`] === '1');
     const head = enc.encode(`${w.seq},${shown.length}\n${shown.map((n) => `CHAN${n},${pre}\n`).join('')}`);
     const pt = p.peak ? 2 : 1, one = new Uint8Array(p.n * pt).fill(128);
     if (knob.pulse) one.fill(228, (p.n >> 2) * pt, (p.n >> 1) * pt);
@@ -284,10 +287,10 @@ async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string
 
 // --- FFT data: every sample of the screen window, a second read at most every 500 ms ---------
 type Fake = ReturnType<typeof fakeScope>;
-type Setup = { fft: boolean; decoder?: boolean; xy?: boolean; fw?: string; samples?: number; pulse?: boolean; cfg?: Record<string, string> };
-async function withScope({ fft, decoder = false, xy = false, fw = '0.21.9', samples, pulse = false, cfg }: Setup, body: (s: Fake) => Promise<void>) {
+type Setup = { fft: boolean; decoder?: boolean; xy?: boolean; fw?: string; samples?: number; pulse?: boolean; mixed?: boolean; cfg?: Record<string, string> };
+async function withScope({ fft, decoder = false, xy = false, fw = '0.21.9', samples, pulse = false, mixed = false, cfg }: Setup, body: (s: Fake) => Promise<void>) {
   const s = fakeScope(samples);
-  s.knob.pulse = pulse;
+  Object.assign(s.knob, { pulse, mixed });
   Object.assign(s.cfg, cfg);
   useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft, fftSrc: 0, xy, workspace: { scope: decoder ? 'decoder' : 'trace' } });
   await link.open(s.dev.port);
@@ -369,6 +372,34 @@ await withScope({ fft: true, fw: '0.22.15' }, async (s) => {
   assert.ok(s.views.every((v) => v.star === 22769 && v.stop === 42768 && v.n === 1024), `each preview over the screen window, 1024 pairs over USB: ${JSON.stringify(s.views.slice(0, 2))}`);
   assert.match(useDev.getState().stats, /VIEW 1024 pairs\/ch · \d+% of frames/, 'status bar names the preview read');
   check(6);
+});
+// A qualified trigger's index moves from record to record (shifted trigger): every frame drawn sits with its own
+// trigger at the screen centre (20 µs/div, 50 %: xorig −100 µs), a misplaced WAV:FRAM? read again from its record by
+// WAV:DATA?, and a misplaced preview is dropped for WAV:FRAM? reads under those trigger settings.
+for (const fw of ['0.21.9', '0.22.15']) {
+  await withScope({ fft: false, fw }, async (s) => {
+    s.knob.shift = true;
+    const v0 = scopeData.version, off: number[] = [];
+    for (let seen = scopeData.frames; scopeData.version < v0 + 12;) {
+      await sleep(1);
+      if (scopeData.frames !== seen) off.push(...(seen = scopeData.frames).map((f) => f.xorig));
+    }
+    assert.ok(off.length && off.every((x) => Math.abs(x + 1e-4) < 1e-9), `${fw}: each trace placed by its own trigger (${[...new Set(off)]})`);
+    const after = s.dev.written.slice(s.dev.written.indexOf('WAV:FRAM?'));
+    assert.ok(after.includes('WAV:DATA?') && after.includes(`WAV:STAR ${32768 + 3000 - 10000 + 1}`), `${fw}: the moved window read from the held record`);
+    const n = s.views.length;
+    await until(() => scopeData.version >= v0 + 20, `${fw}: frames go on`, 4000);
+    assert.equal(s.views.length, n, `${fw}: no preview once a record moved`);
+    check(3);
+  });
+}
+// Auto with a trigger that comes and goes: an untriggered record sits where a triggered one does, nothing is read
+// twice and the previews go on.
+await withScope({ fft: false, fw: '0.22.15', mixed: true, cfg: { 'WAV:PRE?': '0,0,65536,1,1e-8,0,0,0.01,0,128' } }, async (s) => {
+  await sleep(1500);
+  const sent = s.dev.written.slice(s.dev.written.indexOf('WAV:FRAM?'));
+  assert.ok(!sent.includes('WAV:DATA?') && s.views.length >= 10, `mixed records: no re-read, previews go on (${s.views.length} VIEW?)`);
+  check();
 });
 for (const [what, setup] of [
   ['X-Y', { xy: true }], ['0.22.10', { fw: '0.22.10' }], ['Roll record still filling', { samples: 788 }],

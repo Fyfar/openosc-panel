@@ -693,17 +693,18 @@ checks += 6;
   const s = { tb, trig: { src: 1, slope: 'POS', level: 0, nrej: false, pos: 50 } } as const;
   const at = (first: number, end: number) => ({ first, end, start: first, len: end - first });
   assert.deepEqual(screenWindow(65536, 1e-7, -1e-7 * 30000, s), at(29000, 31000), 'triggered at 30000');
-  assert.deepEqual(screenWindow(65536, 1e-7, 0, s), at(31768, 33768), 'untriggered: record centre');
-  assert.deepEqual(screenWindow(65536, 1e-7, -1e-21, s), at(31768, 33768), 'origin rounding dust is untriggered');
+  assert.deepEqual(screenWindow(65536, 1e-7, 0, s), at(31767, 33767), 'untriggered: the pretrigger point, as a triggered record (32767)');
+  assert.deepEqual(screenWindow(65536, 1e-7, -1e-7 * 32767, s), at(31767, 33767), 'triggered at the pretrigger point: the same window');
+  assert.deepEqual(screenWindow(65536, 1e-7, -1e-21, s), at(31767, 33767), 'origin rounding dust is untriggered');
   // Bench 0.30.0: a stopped record viewed at a slower timebase: all of it, at its place on the longer screen.
   const rounded = (w: ReturnType<typeof screenWindow>) => [w.first, w.end, Math.round(w.start * 1e6) / 1e6, Math.round(w.len * 1e6) / 1e6];
-  assert.deepEqual(rounded(screenWindow(1000, 1e-7, 0, s)), [0, 1000, -500, 2000], 'record shorter than the screen: centred, untriggered');
+  assert.deepEqual(rounded(screenWindow(1000, 1e-7, 0, s)), [0, 1000, -501, 2000], 'record shorter than the screen: its pretrigger point (499) centred, untriggered');
   assert.deepEqual(rounded(screenWindow(1000, 1e-7, -1e-7 * 300, s)), [0, 1000, -700, 2000], 'record shorter than the screen: its trigger at TRIG:POS');
   // Bench, 0.30.0: Single at 500 µs/div (620 ns a sample), then 100 ns/div: 1.6 samples on a 1 µs screen.
   const z = screenWindow(262144, 6.2e-7, -6.2e-7 * 100000, { ...s, tb: TIMEBASES.indexOf(1e-7) });
   assert.deepEqual([z.first, z.end], [99999, 100002], 'sparse: the samples around the screen, one past each edge');
   assert.ok(Math.abs(z.start - (100000 - 0.5 * 1e-6 / 6.2e-7)) < 1e-9 && Math.abs(z.len * 6.2e-7 - 1e-6) < 1e-15, 'sparse: the screen is exactly 1 µs, centred on the trigger');
-  checks += 7;
+  checks += 8;
 }
 
 // --- pointTime: a PEAK bucket sits at the centre of its samples, so a WAV:VIEW? frame of 1-sample buckets (always

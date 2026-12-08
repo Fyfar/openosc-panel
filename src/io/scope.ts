@@ -430,7 +430,8 @@ export function parseFrame(bin: Uint8Array): Frame[] {
 
 // The record is longer than the screen at fast timebases (the sample rate tops out, e.g. 128K
 // points at 100 MSa/s = 1.3 ms vs 10 µs on screen at 1 µs/div): the 10-div window [first, end)
-// around the trigger. Untriggered: assume the trigger at TRIG:POS of the record.
+// around the trigger. Untriggered: at the record's pretrigger point, where a triggered record has its trigger
+// (trigger_record.cpp: (N − 1)·‰/1000, floored), so a trigger that comes and goes never moves the window.
 // A sparse screen (a stopped record zoomed in: 500 µs/div → 100 ns/div is ~1.6 samples) keeps its exact
 // place and takes the sample past each edge, so the trace is drawn between samples across the whole
 // screen, as the device does. Under LIVE_PTS either way: the stride stays 1. A screen longer than the
@@ -439,7 +440,7 @@ export function parseFrame(bin: Uint8Array): Frame[] {
 export function screenWindow(samples: number, interval: number, origin0: number, s: Pick<Scope, 'tb'> & { trig: Pick<Scope['trig'], 'pos'> }, zoom: View | null = null) {
   if (zoom) return cut(samples, zoom.start, zoom.len);
   const pos = s.trig.pos / 100, len = (10 * TIMEBASES[s.tb]) / interval, S = Math.round(len);
-  const idx = Math.round(-origin0 / interval), trig = idx > 0 ? idx : pos * samples; // the firmware's index is whole
+  const idx = Math.round(-origin0 / interval), trig = idx > 0 ? idx : Math.floor(((samples - 1) * Math.round(s.trig.pos * 10)) / 1000); // the firmware's index is whole
   return cut(samples, trig - pos * (S < samples && len + 3 > LIVE_PTS ? S : len), len); // whole samples: placed by S
 }
 
@@ -540,7 +541,7 @@ export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = fals
 // preamble fetchChannel reads anyway, never from an extra WAV:PRE?: a second PRE? on a channel releases
 // its record and waits only 1 s for a newer one, so slow records would never be shown (waveform.cpp).
 // Then the trigger index follows each frame.
-type Geo = { samples: number; interval: number; origin0: number; key: string };
+type Geo = { samples: number; interval: number; origin0: number; key: string; moved?: string }; // moved: trigKey() a misplaced record was seen under
 let lastRecord: Omit<Geo, 'key'> | null = null;
 function geoKey() {
   const { scope: s, scopeStatus: t } = get();
@@ -556,8 +557,16 @@ const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * 
 // the reply is sent; nothing read after it is of that record. It ignores WAV:POIN and WAV:POIN:MODE.
 // `early` (wireless previews): WIRELESS_VIEWS reads queued, each but the last drawn as it arrives; the last
 // is returned, and only its failure counts.
+// The window is cut from the last record's trigger index: a qualified trigger in Normal or Single can sit anywhere
+// in its record (trigger_record.cpp, shifted trigger), so each reply is checked against its own. A misplaced
+// WAV:FRAM? is read again from the record it holds; a preview has let go of its record, so none is drawn and the
+// trigger settings get WAV:FRAM? reads from then on (`geo.moved`).
 async function fetchFrame(geo: Geo, pts: number, peak: boolean, view = false, early?: (f: Frame[]) => void): Promise<Frame[]> {
-  const w = screenWindow(geo.samples, geo.interval, geo.origin0, get().scope, heldZoom(get()));
+  const s = get().scope, zoom = heldZoom(get());
+  const w = screenWindow(geo.samples, geo.interval, geo.origin0, s, zoom);
+  const origin0 = (f: Frame) => f.xorig - geo.interval * w.first; // exact preamble: origin0 + interval·first
+  const windowOf = (f: Frame) => screenWindow(geo.samples, geo.interval, origin0(f), s, zoom);
+  const placed = (f: Frame[]) => { const v = f.length ? windowOf(f[0]) : w; return v.first === w.first && v.end === w.end; };
   const pk = peak && strideOf(w.end - w.first, pts) > 1;
   const timeout = 1500 + recordMs(geo); // a fresh record: the firmware waits 1 s + its duration
   const n = early ? WIRELESS_VIEWS : 1;
@@ -569,15 +578,36 @@ async function fetchFrame(geo: Geo, pts: number, peak: boolean, view = false, ea
     if (!r.bin) throw new Error(`${read.at(-1)} gave "${r.text}"`);
     const frames = parseFrame(r.bin);
     if (frames.some((f) => Math.abs(f.xinc / xinc - 1) > 0.01)) throw new Error('the record changed its sample interval');
-    if (frames.length) geo.origin0 = frames[0].xorig - geo.interval * w.first; // exact preamble: origin0 + interval·first
     return frames.map((f) => ({ ...f, win: { ...w, interval: geo.interval } }));
   };
   let left = n;
   const each = early && ((r: Reply) => {
-    if (--left) try { early(framesOf(r)); } catch { /* not drawn: the last reply's read decides the pass */ }
+    if (--left) try { const f = framesOf(r); if (placed(f)) early(f); } catch { /* not drawn: the last reply's read decides the pass */ }
   });
   const replies = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, ...read], timeout, undefined, each);
-  return framesOf(replies.at(-1)!);
+  const got = framesOf(replies.at(-1)!);
+  if (!got.length) return got;
+  geo.origin0 = origin0(got[0]);
+  if (placed(got)) return got;
+  geo.moved = trigKey();
+  return view ? [] : reread(geo, got, windowOf(got[0]), pts, peak);
+}
+
+const trigKey = () => JSON.stringify(get().scope.trig);
+
+// The window of the record a WAV:FRAM? holds, by WAV:DATA? (it reads the held record, never a newer one).
+async function reread(geo: Geo, got: Frame[], w: ReturnType<typeof screenWindow>, pts: number, peak: boolean): Promise<Frame[]> {
+  const stride = strideOf(w.end - w.first, pts), pk = peak && stride > 1;
+  const reads = got.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:DATA?']);
+  const r = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${pts}`, ...modeCmd(pk), ...reads, 'WAV:SEQ?'], 1500);
+  if (Number(r.at(-1)!.text) !== got[0].seq) return []; // not the record checked: nothing drawn this pass
+  const xorig = geo.origin0 + geo.interval * w.first;
+  return got.map((f, k) => {
+    const bin = r[k].bin;
+    if (!bin || !f.scale) throw new Error(`WAV:DATA? gave "${r[k].text}"`);
+    const p = { type: pk ? 1 : 0, points: bin.length, xinc: geo.interval * stride, xorig, ...f.scale };
+    return { ...toFrame(f.ch, f.seq, p, bin), win: { ...w, interval: geo.interval } };
+  });
 }
 
 // WAV:MEAS? fields (SCPI_DESKTOP.md): freq, Vpp, RMS, period, mean, min, max, AC RMS, duty, rising
@@ -781,7 +811,7 @@ async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Fra
 // Both channels of one acquisition: a preview (0.22: nothing is read after it) or a held WAV:FRAM?.
 function fetchAcquisition(st: Live, g: Geo, chans: (0 | 1)[], keep: boolean, pts: number) {
   const smp = samples();
-  if (!keep && !smp && fwHas(get().idn?.fw, 'v022')) return fetchPreview(st, g, chans, pts);
+  if (!keep && !smp && g.moved !== trigKey() && fwHas(get().idn?.fw, 'v022')) return fetchPreview(st, g, chans, pts);
   st.how = `FRAM ${pts} ${smp ? 'pts' : 'peak'}/ch`;
   return fetchFrame(g, pts, !smp, false, smp && !keep ? drawQueued(st, chans) : undefined); // X-Y and MATH queue like a preview
 }
