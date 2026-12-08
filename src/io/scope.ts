@@ -464,9 +464,10 @@ const MIN_ZOOM = 10; // samples across the screen
 // Only a stopped record is zoomed; a running scope reads the normal screen.
 export const heldZoom = <Z,>(st: { zoom: Z | null; scopeStatus: { stat: string } }) => (st.scopeStatus.stat === 'STOP' ? st.zoom : null);
 
-// The next 1-2-5 value above (dir 1) or below (-1) v.
+// The next 1-2-5 value above (dir 1) or below (-1) v. The decade is parsed, exact: 10 ** −n differs by an ulp
+// between V8 versions (Node 22 vs 26), and the zoom length with it.
 function step125(v: number, dir: 1 | -1) {
-  const d = 10 ** Math.floor(Math.log10(v)), all = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].map((m) => m * d);
+  const d = Number(`1e${Math.floor(Math.log10(v))}`), all = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].map((m) => m * d);
   return dir > 0 ? all.find((x) => x > v * (1 + 1e-9))! : all.findLast((x) => x < v * (1 - 1e-9))!;
 }
 
@@ -484,7 +485,7 @@ export function nextZoom(rec: Rec, s: Pick<Scope, 'tb'> & { trig: Pick<Scope['tr
   } else if ('pan' in act) start += act.pan * len;
   else if ('fit' in act) ({ start, len } = { start: 0, len: N });
   else ({ start, len } = { start: act.to.start, len: Math.min(max, Math.max(MIN_ZOOM, act.to.len)) });
-  if (len >= normal.len && normal.len >= N) return null;
+  if (len >= normal.len * (1 - 1e-9) && normal.len >= N) return null; // a 1-2-5 step can land an ulp short (Node 22: 19999.999999999996)
   return { start: len <= N ? Math.min(N - len, Math.max(0, start)) : Math.min(0, Math.max(N - len, start)), len };
 }
 
