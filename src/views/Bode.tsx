@@ -323,11 +323,10 @@ function LimitsNote({ top }: { top: string }) {
     <Panel title="Accuracy and limits">
       <ul className="list-disc space-y-1 pl-4 text-[11px] text-muted">
         <li>Sine, up to {top}.</li>
-        <li>About ±0.5 dB and ±1°, down to about −40 dB. Calibrating the scope on the device improves it: Settings → Device → Scope calibration → Gain → Match to other channel.</li>
-        <li>Inputs are AC coupled: DC gain isn't measured.</li>
-        <li>Low frequencies are slow: 1 Hz takes about 20 s per point.</li>
-        <li>Gain and phase margins assume CH2/CH1 is the open-loop gain, unstable where its phase reaches −180°. For a filter they mean nothing.</li>
-        <li>A narrow peak can fall between points: raise points / decade when the peak spans only a few of them.</li>
+        <li>About ±0.5 dB and ±1° down to −40 dB; the device's Scope calibration → Gain → Match to other channel improves it.</li>
+        <li>AC coupled: no DC gain. 1 Hz takes about 20 s per point.</li>
+        <li>Margins assume CH2/CH1 is an open-loop gain: meaningless for a filter.</li>
+        <li>A narrow peak can fall between points: raise points / decade.</li>
       </ul>
     </Panel>
   );

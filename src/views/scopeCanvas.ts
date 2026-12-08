@@ -1,7 +1,7 @@
 // The Y-T trace canvas: grid, traces, level and trigger markers, cursors (X-Y: ScopeXy's drawXy).
 // Pure drawing from the frames and settings it is given; Scope's useDrawLoop decides when.
 import { decidesHigh, isBand, TIMEBASES, vdiv } from '../device';
-import { triggered, type Frame, type RecordWindow, type Refs } from '../dsp';
+import { pointTime, triggered, type Frame, type RecordWindow, type Refs } from '../dsp';
 import type { Channel, CursorMode, State, XyStyle } from '../store';
 import { colors } from '../theme';
 import { strokeGrid } from '../ui';
@@ -17,8 +17,12 @@ export type Cur = Record<CurLine, number> & { drag: CurLine | null };
 export const hasT = (m: CursorMode) => m === 'T' || m === 'TV';
 export const hasV = (m: CursorMode) => m === 'V' || m === 'TV';
 
-// xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors, no references).
-export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null) {
+// The MATH trace to draw (only while shown: mathShown) on its own scale and position.
+type MathTrace = { frame: Frame | null } & State['math'];
+type Zoom = State['zoom']; // a stopped record's (io heldZoom), else null
+
+// xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors, no references, no MATH).
+export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null, zoom: Zoom) {
   const dpr = devicePixelRatio || 1;
   const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
   if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -30,16 +34,22 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], r
     return;
   }
 
-  // io.fetchChannel returns the 10-div screen window (or the whole record when it's shorter).
-  // ponytail: no zoom into the full record yet.
-  const f0 = frames[0], { t0, span } = timeWindow(s, f0);
-  if (f0?.win && !rolls(s, f0)) recordGaps(g, W, H, f0.win, dpr);
-  // References under the live traces, each on its channel's scale whether that channel is on or not.
-  for (const r of refs) if (r) drawTrace(g, W, H, r, yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', t0, span, dpr);
-  for (const f of frames) drawTrace(g, W, H, f, yOf(H, s.ch[f.ch]), colors().ch[f.ch], 'live', t0, span, dpr);
-  drawMarkers(g, W, H, s, dpr);
+  drawTraces(g, W, H, s, frames, refs, math, zoom, dpr);
+  drawMarkers(g, W, H, s, trigX(s, frames[0], zoom), dpr);
+  if (math) marker(g, 0, clampY(yAt(H, math.scale, math.offsetDiv)(0), H), colors().math, 'M', 'right', dpr);
   if (!frames.length) waiting(g, W, H, dpr);
   if (cursors !== 'OFF') drawCursors(g, W, H, cur, cursors, dpr);
+}
+
+// Bottom up: references (each on its channel's scale whether that channel is on or not), CH1/CH2, MATH.
+// io.fetchChannel returns the 10-div screen window (or the whole record when it's shorter), or the zoom's.
+function drawTraces(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, zoom: Zoom, dpr: number) {
+  const f0 = frames[0], { t0, span } = timeWindow(s, f0, zoom);
+  const gaps = zoom && f0?.win ? { ...f0.win, first: 0, end: zoom.samples, start: zoom.start, len: zoom.len } : f0?.win;
+  if (gaps && !rolls(s, f0)) recordGaps(g, W, H, gaps, dpr);
+  for (const r of refs) if (r) drawTrace(g, W, H, r, yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', t0, span, dpr);
+  for (const f of frames) drawTrace(g, W, H, f, yOf(H, s.ch[f.ch]), colors().ch[f.ch], 'live', t0, span, dpr);
+  if (math?.frame) drawTrace(g, W, H, math.frame, yAt(H, math.scale, math.offsetDiv), colors().math, 'live', t0, span, dpr);
 }
 
 function waiting(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {
@@ -57,12 +67,23 @@ const rolls = (s: State['scope'], f: Frame) => isRolling(s) && !triggered(f);
 // The time span across the plot: the frame's own window. Roll (Auto, ≥ 200 ms/div) fills from the
 // right: a record still shorter than the screen ends at its right edge, at the real timebase, as on the device.
 // No frame: time 0 (the trigger) at the trigger point, where a frame would put it (references still show).
-export function timeWindow(s: State['scope'], f0: Frame | undefined) {
+// Zoomed: the zoom's window, so a step redraws the frames held at once, until its own read arrives.
+export function timeWindow(s: State['scope'], f0: Frame | undefined, zoom: Zoom) {
   const screen = 10 * TIMEBASES[s.tb];
   if (!f0) return { t0: -(s.trig.pos / 100) * screen, span: screen };
   const fspan = f0.xinc * f0.volts.length, w = f0.win;
   if (rolls(s, f0) && fspan < screen) return { t0: f0.xorig + fspan - screen, span: screen };
-  return w ? { t0: f0.xorig + (w.start - w.first) * w.interval, span: w.len * w.interval } : { t0: f0.xorig, span: fspan };
+  const v = zoom ?? w;
+  return w && v ? { t0: f0.xorig + (v.start - w.first) * w.interval, span: v.len * w.interval } : { t0: f0.xorig, span: fspan };
+}
+
+// The trigger marker's x as a fraction of the plot: TRIG:POS, or zoomed the trigger sample in the window (untriggered:
+// at TRIG:POS of the record, as screenWindow places it); null outside the window.
+function trigX(s: State['scope'], f0: Frame | undefined, zoom: Zoom) {
+  if (!zoom || !f0?.win) return s.trig.pos / 100;
+  const w = f0.win, idx = Math.round((w.first * w.interval - f0.xorig) / w.interval);
+  const x = ((idx > 0 ? idx : (s.trig.pos / 100) * zoom.samples) - zoom.start) / zoom.len;
+  return x >= 0 && x <= 1 ? x : null;
 }
 
 // The screen outside the record (a stopped record viewed at a slower timebase), marked as on the device
@@ -110,10 +131,11 @@ function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number
 
 // Volts → canvas Y on a channel's V/div and position. Unclamped: a line off the edge keeps its slope (the canvas
 // clips); markers clamp it themselves.
-const yOf = (H: number, ch: Channel) => {
-  const vd = vdiv(ch), offs = ch.offsetDiv * vd, dy = H / 8;
+const yAt = (H: number, vd: number, offsetDiv: number) => {
+  const offs = offsetDiv * vd, dy = H / 8;
   return (v: number) => H / 2 - ((v + offs) / vd) * dy;
 };
+const yOf = (H: number, ch: Channel) => yAt(H, vdiv(ch), ch.offsetDiv);
 
 // Samples wider apart than a pixel (undecimated) are joined by lines: the device's default Linear (its
 // Sinc/Spline choice has no SCPI to read). Otherwise min/max of the samples (or PEAK buckets) per pixel column.
@@ -135,7 +157,7 @@ function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, 
 
 // Points on screen (and one past each edge) joined; a PEAK bucket is a stroke from its min to its max at its centre.
 function joined(g: CanvasRenderingContext2D, W: number, f: Frame, t0: number, span: number, Y: (v: number) => number) {
-  const n = f.volts.length, mid = f.lo ? 0.5 : 0, x = (i: number) => ((f.xorig + (i + mid) * f.xinc - t0) / span) * W;
+  const n = f.volts.length, x = (i: number) => ((pointTime(f, i) - t0) / span) * W;
   const first = Math.max(0, Math.floor((t0 - f.xorig) / f.xinc) - 1), end = Math.min(n, Math.ceil((t0 + span - f.xorig) / f.xinc) + 1);
   for (let i = first; i < end; i++) {
     if (f.lo && f.hi) { g.lineTo(x(i), Y(f.lo[i])); g.lineTo(x(i), Y(f.hi[i])); }
@@ -168,7 +190,7 @@ function levelLine(g: CanvasRenderingContext2D, W: number, y: number, color: str
   marker(g, W, y, decides ? color : color + 'cc', tag, 'left', dpr);
 }
 
-function drawMarkers(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], dpr: number) {
+function drawMarkers(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], trig: number | null, dpr: number) {
   s.ch.forEach((ch, i) => {
     if (!ch.on) return;
     const Y = yOf(H, ch);
@@ -182,7 +204,8 @@ function drawMarkers(g: CanvasRenderingContext2D, W: number, H: number, s: State
     levelLine(g, W, clampY(Y(t.lvHigh), H), color, high ? 'T' : 'H', dpr);
     levelLine(g, W, clampY(Y(t.lvLow), H), color, high ? 'L' : 'T', dpr);
   });
-  const xTrig = (s.trig.pos / 100) * W;
+  if (trig === null) return;
+  const xTrig = trig * W;
   g.fillStyle = colors().amber;
   g.beginPath();
   g.moveTo(xTrig - 6 * dpr, 0); g.lineTo(xTrig + 6 * dpr, 0); g.lineTo(xTrig, 8 * dpr);

@@ -32,8 +32,8 @@ const LEVEL: Record<FftScale, Level> = {
 
 const count = (n: number) => n.toLocaleString('en-US');
 const NOTE: Record<FftNote, string> = {
-  partial: 'Analysing the middle {n} % of the screen. For all of it, set Analyze → Acquisition → Deep memory to "Longer record" on the device (switch to Local if its keys are locked).',
-  partialLink: `Analysing the middle {a} of the {s} on screen: over {link} the panel reads ${count(io.WIRELESS_FFT_MAX)} samples (USB: up to ${count(io.FFT_MAX)}). Detail and levels describe that part.`,
+  partial: 'Analysing the middle {n} % of the screen. For all of it: Analyze → Acquisition → Deep memory → "Longer record" on the device.',
+  partialLink: `Analysing the middle {a} of the {s} on screen (${count(io.WIRELESS_FFT_MAX)} samples over {link}, USB up to ${count(io.FFT_MAX)}).`,
   clipped: 'Signal clipped: some peaks are false. Raise volts/div or move the trace.',
   small: 'Signal small: weak peaks may be false. Lower volts/div.',
   few: 'Too few samples: use a slower timebase.',
@@ -45,12 +45,12 @@ const NOTE: Record<FftNote, string> = {
 };
 
 const HELP: [head: string, text: string][] = [
-  ['', `One channel is analysed: the samples across the screen (over Wi-Fi or Bluetooth the middle ${count(io.WIRELESS_FFT_MAX)} of them), updated about twice a second.`],
-  ['Highest frequency', 'is half the sample rate. The scope has no filter for anything higher, so it appears at a false frequency and the app can\'t tell. Faster time/div raises it. To check a peak, change time/div: a real one stays put.'],
-  ['Detail', 'is 1 ÷ the time on screen: closer peaks merge. A slower time/div gives finer detail but can lower the highest frequency.'],
-  ['Levels', 'depend on the scope\'s calibration; the two channels can differ by a few percent. ≈ marks a rough value.'],
-  ['Weak peaks:', 'the scope measures in 256 steps. Fill the screen height without clipping. Peaks far below the strongest one may come from the scope or the signal source.'],
-  ['Window:', 'Hann suits most signals. The average (DC) is removed.'],
+  ['', 'One channel, the samples across the screen, about twice a second.'],
+  ['Highest frequency', 'is half the sample rate; anything above shows at a false frequency. A real peak stays put when time/div changes.'],
+  ['Detail', 'is 1 ÷ the time on screen: closer peaks merge.'],
+  ['Levels', 'can differ a few percent between channels; ≈ marks a rough value.'],
+  ['Weak peaks', 'far below the strongest may be the scope\'s own (8-bit ADC).'],
+  ['Window:', 'Hann suits most signals; DC is removed.'],
 ];
 
 // Marker frequencies in Hz, NaN until first shown. Replaced, never mutated: a new object = a move.

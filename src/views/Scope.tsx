@@ -1,17 +1,19 @@
 import { clsx } from 'clsx';
-import { AudioWaveform, ChevronDown, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, ImageDown, Keyboard, Layers, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, type LucideIcon } from 'lucide-react';
+import { AudioWaveform, ChevronDown, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, ImageDown, Keyboard, Layers, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { genHalvesScope, HALVED_NOTE, interleaveBlockers, modelChannels, MODELS, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
 import { approxFreq, type Refs } from '../dsp';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
-import { useDev, type Channel, type CursorMode, type State } from '../store';
+import { mathShown, useDev, type Channel, type CursorMode, type State } from '../store';
 import { colors } from '../theme';
 import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, Toggle } from '../ui';
 import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
 import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
 import { trigText } from './ScopeTrigger';
 import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
+import { MATH_COLOR, MathControls, MathFold, mathLabel } from './ScopeMath';
+import { ScopeOverview } from './ScopeOverview';
 import { useShown, useXyGuard, XyControls } from './ScopeXy';
 import { draw, hasT, hasV, isRolling, timeWindow, type Cur, type CurLine } from './scopeCanvas';
 
@@ -40,6 +42,8 @@ export function Scope() {
   const cur = useRef<Cur>({ a: 0.3, b: 0.7, ya: 0.3, yb: 0.55, drag: null });
   const fftCanvas = useRef<HTMLCanvasElement>(null);
   const onDrag = useRef(() => {}); // the cursor readouts follow a drag (set by Measurements)
+  const panX = useRef<number | null>(null); // a pan drag's last pointer x
+  const pans = stat === 'STOP' && !xy && shownCursors === 'OFF';
 
   const set = (p: Partial<typeof s>) => patch('scope', p);
   const setCh = (i: 0 | 1, p: Partial<Channel>) => {
@@ -58,11 +62,12 @@ export function Scope() {
   };
 
   useDrawLoop(canvas, cur);
+  useWheelZoom(canvas);
   useXyGuard();
   useScopeKeys(say, true);
 
   const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (shownCursors === 'OFF') return;
+    if (shownCursors === 'OFF') return pans && panDrag(e, panX);
     const r = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
     const c = cur.current;
@@ -96,11 +101,12 @@ export function Scope() {
             onPointerDown={onPointer}
             onPointerMove={onPointer}
             onPointerUp={onPointer}
-            className={canvasClass(showFft, shownCursors, xy)}
+            className={clsx(canvasClass(showFft, shownCursors, xy), pans && 'cursor-grab active:cursor-grabbing')}
           />
           <ChannelLabels s={s} xy={xy} refs={refs} />
           {picking && <MeasPicker onClose={closePicker} />}
         </div>
+        <ScopeOverview />
 
         {showFft && <SpectrumPanel canvas={fftCanvas} />}
 
@@ -113,12 +119,21 @@ export function Scope() {
 }
 
 
+// Zoomed: the window's time/div and how far in from the normal screen (Fit may be wider than it: × below 1).
+function zoomText(st: State): string | null {
+  const z = io.heldZoom(st), r = io.scopeData.record;
+  if (!z || !r) return null;
+  const k = io.screenWindow(r.samples, r.interval, r.origin0, st.scope).len / z.len;
+  return `${fmtTime((z.len * r.interval) / 10)}/div · zoom ×${k >= 10 ? Math.round(k) : +k.toPrecision(2)}`;
+}
+const tdivText = (st: State) => zoomText(st) ?? `${fmtTime(TIMEBASES[st.scope.tb])}/div`;
+
 function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; halved: boolean }) {
-  const tb = TIMEBASES[s.tb];
+  const tdiv = useDev(tdivText), zoomed = useDev((st) => io.heldZoom(st) !== null);
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-3 py-1.5 font-mono text-[11px] text-muted">
       <span>
-        {fmtTime(tb)}/div · {fmtSps(srate)}{halved && <span className="text-amber" title={HALVED_NOTE}> (GEN: max /2)</span>} · {(s.mdepth / 1024).toFixed(0)}K pts
+        <span className={clsx(zoomed && 'text-accent')}>{tdiv}</span> · {fmtSps(srate)}{halved && <span className="text-amber" title={HALVED_NOTE}> (GEN: max /2)</span>} · {(s.mdepth / 1024).toFixed(0)}K pts
         {!isRolling(s) && s.mdepth / srate > 1 && <CaptureAge />}
       </span>
       <span>T {trigText(s.trig)}</span>
@@ -132,11 +147,13 @@ const canvasClass = (short: boolean, cursors: CursorMode, xy: boolean) => clsx(
 );
 
 function ChannelLabels({ s, xy, refs }: { s: State['scope']; xy: boolean; refs: Refs }) {
+  const math = useDev((st) => (mathShown(st) ? st.math : null));
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
       {s.ch.map((c, i) => c.on && (
         <span key={i} style={{ color: CH_COLOR[i] }}>{xy && (i ? 'Y ' : 'X ')}CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}</span>
       ))}
+      {math && <span style={{ color: MATH_COLOR }}>{mathLabel(math)}</span>}
       {!xy && refs.map((r, i) => r && <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={`Reference on CH${i + 1}'s scale`}>R{i + 1}</span>)}
     </div>
   );
@@ -154,11 +171,28 @@ function PlotTools({ onExport, refs, onRefs, say }: { onExport: (fmt: ExportFmt)
       {!xy && <>
         <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
+        <MathControls />
         <RefMenu refs={refs} onChange={onRefs} say={say} />
+        <ZoomButtons />
       </>}
       <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted"><Keyboard size={15} /></span>
       <ExportMenu onExport={onExport} />
     </div>
+  );
+}
+
+// Zoom of a stopped record (also the wheel, a drag with cursors Off, Esc). Disabled while running.
+function ZoomButtons() {
+  const stopped = useDev((st) => st.scopeStatus.stat === 'STOP'), zoomed = useDev((st) => io.heldZoom(st) !== null);
+  const step = (dir: 1 | -1) => io.zoomScope({ step: dir, at: 0.5 });
+  return (
+    <span className="flex items-center gap-1" title={stopped ? undefined : 'Stop or Single to zoom'}>
+      <ZoomIn size={13} className="text-muted" />
+      <Btn onClick={() => step(1)} disabled={!stopped} title={stopped ? 'Zoom out (wheel)' : undefined}>−</Btn>
+      <Btn onClick={() => step(-1)} disabled={!stopped} title={stopped ? 'Zoom in (wheel over the plot)' : undefined}>+</Btn>
+      <Btn onClick={() => io.zoomScope({ fit: true })} disabled={!stopped} title={stopped ? 'The whole record' : undefined}>Fit</Btn>
+      <Btn onClick={io.resetZoom} disabled={!zoomed} title={zoomed ? 'The normal 10-division screen (Esc)' : undefined}>Reset</Btn>
+    </span>
   );
 }
 
@@ -284,6 +318,7 @@ function Sidebar({ s, set, setCh, say }: {
           </Fold>
         );
       })}
+      <MathFold />
       <HorizontalFold />
       <TriggerFold say={say} />
       <Fold title="Acquisition" summary={`${(s.mdepth / 1024).toFixed(0)}K · ${fmtSps(srate)}${s.roll ? ' · roll' : ''}`} {...acq}>
@@ -325,7 +360,7 @@ function InterleaveControls({ s, set }: { s: State['scope']; set: (p: Partial<St
         />
       </Row>
       <InterleaveState requested={s.interleave} state={status.interleave} />
-      <p className="text-[11px] text-muted">On doubles CH1 to 200 MSa/s with CH2 off{model === 'ZT703S' ? ' (experimental on the ZT703S)' : ''}; Auto interleaves only where the firmware's rule allows it (CH1 alone at 10 or 25 ns/div). Two channels split the memory budget.</p>
+      <p className="text-[11px] text-muted">On: CH1 at 200 MSa/s with CH2 off{model === 'ZT703S' ? ' (experimental on the ZT703S)' : ''}. Auto: CH1 alone at 10 or 25 ns/div.</p>
     </>
   );
 }
@@ -333,6 +368,7 @@ function InterleaveControls({ s, set }: { s: State['scope']; set: (p: Partial<St
 // A cursor drag re-renders only this panel, not the whole Scope view.
 function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDrag: React.RefObject<() => void>; onPick: () => void }) {
   const s = useDev((st) => st.scope);
+  const zoom = useDev(io.heldZoom);
   const { cursors, fft } = useShown();
   useFrameTick(); // ΔT follows the frame's span
   const [, setDragTick] = useState(0);
@@ -340,7 +376,7 @@ function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDr
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per readout (fmtStable)
   const f0 = io.scopeData.frames[0];
   const c = cur.current;
-  const dt = (c.b - c.a) * timeWindow(s, f0).span;
+  const dt = (c.b - c.a) * timeWindow(s, f0, zoom).span;
   const fmt = (key: string, v: number, unit: string, digits: number) => {
     const r = fmtStable(v, unit, digits, exps.current.get(key));
     exps.current.set(key, r.exp);
@@ -366,6 +402,37 @@ function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDr
   );
 }
 
+// Cursors Off on a stopped record: a drag pans it, by the screen fractions the pointer moves.
+function panDrag(e: React.PointerEvent<HTMLCanvasElement>, last: React.RefObject<number | null>) {
+  if (e.type === 'pointerdown') { last.current = e.clientX; e.currentTarget.setPointerCapture(e.pointerId); }
+  else if (e.type === 'pointerup') last.current = null;
+  else if (last.current !== null) {
+    io.zoomScope({ pan: -(e.clientX - last.current) / e.currentTarget.clientWidth });
+    last.current = e.clientX;
+  }
+}
+
+// The wheel (and trackpad pinch, ctrl+wheel) zooms a stopped record around the pointer, one 1-2-5 step per notch.
+// React's wheel listener is passive: this one isn't, so the page never scrolls under the Y-T plot.
+const WHEEL_STEP = 50; // px of wheel delta a step (a mouse notch is ~100)
+function useWheelZoom(ref: React.RefObject<HTMLCanvasElement | null>) {
+  useEffect(() => {
+    const c = ref.current!;
+    let acc = 0;
+    const onWheel = (e: WheelEvent) => {
+      const st = useDev.getState();
+      if (st.xy) return;
+      e.preventDefault();
+      acc += (e.deltaMode ? 40 * e.deltaY : e.deltaY) * (e.ctrlKey ? 4 : 1); // lines → px; a pinch sends small deltas
+      if (st.scopeStatus.stat !== 'STOP' || Math.abs(acc) < WHEEL_STEP) return;
+      io.zoomScope({ step: acc > 0 ? 1 : -1, at: (e.clientX - c.getBoundingClientRect().left) / c.clientWidth });
+      acc = 0;
+    };
+    c.addEventListener('wheel', onWheel, { passive: false });
+    return () => c.removeEventListener('wheel', onWheel);
+  }, [ref]);
+}
+
 // rAF loop reads io.scopeData and the store directly: frames never go through React state. It draws
 // only when something drawn changed: a new frame array, the settings, the cursors, the canvas size.
 function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.RefObject<Cur>) {
@@ -374,10 +441,11 @@ function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const st = useDev.getState(), c = ref.current!, k = cur.current;
-      const now = [io.scopeData.frames, io.scopeData.refs, st.scope, st.cursors, st.xy, st.xyStyle, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
+      const math = mathShown(st), zoom = io.heldZoom(st);
+      const now = [io.scopeData.frames, io.scopeData.refs, io.scopeData.math, math, st.math, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
       if (now.every((v, i) => v === last[i])) return;
       last = now;
-      draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, k, st.cursors, st.xy ? st.xyStyle : null);
+      draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? st.xyStyle : null, zoom);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
@@ -413,7 +481,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
   const lines: { text: string; color: string }[] = [], notes: string[] = [];
   const add = (parts: string[], sep: string, color: string) => { for (const text of wrap(g, parts, sep, width)) lines.push({ text, color }); };
   add([
-    `${fmtTime(TIMEBASES[s.tb])}/div`, fmtSps(scopeStatus.srate), `${(s.mdepth / 1024).toFixed(0)}K pts`,
+    tdivText(useDev.getState()), fmtSps(scopeStatus.srate), `${(s.mdepth / 1024).toFixed(0)}K pts`,
     `trigger ${trigText(s.trig)}`,
   ], ' · ', colors().muted);
   s.ch.forEach((c, i) => {
@@ -426,6 +494,8 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
     }
     add(parts, '   ', colors().ch[i]);
   });
+  const st = useDev.getState();
+  if (mathShown(st)) add([mathLabel(st.math)], ' ', colors().math);
   if (!xy) io.scopeData.refs.forEach((r, i) => r && add([`R${i + 1} (dashed): reference on CH${i + 1}'s scale`], ' ', colors().ch[i]));
   if (withFft) {
     const fft = fftPngText();

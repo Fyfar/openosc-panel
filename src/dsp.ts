@@ -18,6 +18,13 @@ export type Frame = {
 // rounding dust aside (screenWindow's test). Without a window: unknown, taken as none.
 export const triggered = (f: Frame) => !!f.win && Math.round((f.win.first * f.win.interval - f.xorig) / f.win.interval) > 0;
 
+// The time of point i: a PEAK bucket's at the centre of its samples, (stride − 1) / 2 past its first. WAV:VIEW? sends
+// pairs even for 1-sample buckets: those must land on their sample, as a WAV:FRAM? sample does (stopped zoom).
+export function pointTime(f: Frame, i: number) {
+  const interval = f.win?.interval ?? f.xinc / 2; // no window: a 2-sample bucket, as drawn before
+  return f.xorig + i * f.xinc + (f.lo ? (f.xinc - interval) / 2 : 0);
+}
+
 export function extent(v: Float32Array) {
   let mn = Infinity, mx = -Infinity;
   // Indexed: for-of over a typed array is several times slower, and this runs on 65 536 samples.
@@ -174,24 +181,25 @@ export function bodeResults(pts: BodePt[]): BodeResults {
 // The device's readout set (WAV:MEAS? order, SCPI_DESKTOP.md) plus rise time and pulse widths, which only
 // the browser computes. NaN = not measured. pt: the measured frame's time per point, what a width is
 // precise to (a PEAK column holding an edge reads 50 % wherever in it the edge is). src: EDGE/SPEC/CNT/CNT? from the device, HOST when computed here.
+// phase, delay: CH2 against CH1 (phaseDelay), only on CH2's.
 export type Meas = {
   freq: number; period: number; vpp: number; amp: number; top: number; base: number; max: number; min: number;
   mean: number; rms: number; acRms: number; duty: number; edges: number; rise: number; pwid: number; nwid: number;
-  pt: number; clipped: boolean; src: string;
+  pt: number; clipped: boolean; src: string; phase: number; delay: number;
 };
 
 // SPEC: estimated from the spectrum; CNT?: an approximate hardware count (0.22.0, upstream #171). CNT is exact.
 export const approxFreq = (src: string) => src === 'SPEC' || src === 'CNT?';
 
-export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise', 'pwid', 'nwid'] as const;
+export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise', 'pwid', 'nwid', 'phase', 'delay'] as const;
 export type MeasKey = (typeof MEAS_KEYS)[number];
 
-// Statistics per `${ch}:${key}`. `skipped`: readings left out, not measured (NaN) or read while the ADC
+// Statistics per `${ch}:${key}` (ch 2: MATH). `skipped`: readings left out, not measured (NaN) or read while the ADC
 // clipped; frequency, period, duty and edges stand through a clip, as the device marks them.
 export type MeasStat = { run: Run; skipped: number };
 const CLIP_SAFE: ReadonlySet<MeasKey> = new Set(['freq', 'period', 'duty', 'edges']);
 
-export function addMeas(stats: Map<string, MeasStat>, ch: 0 | 1, m: Meas) {
+export function addMeas(stats: Map<string, MeasStat>, ch: 0 | 1 | 2, m: Meas) {
   for (const k of MEAS_KEYS) {
     const id = `${ch}:${k}`, s = stats.get(id) ?? { run: emptyRun(), skipped: 0 }, v = m[k];
     const ok = Number.isFinite(v) && (!m.clipped || CLIP_SAFE.has(k));
@@ -248,13 +256,44 @@ function pulseWidths(v: Float32Array, mid: number, hyst: number) {
   return { pos: sum[1] / count[1], neg: sum[0] / count[0] }; // 0/0 = NaN: none complete
 }
 
-// Widths at 50 % of the real envelope: a PEAK column holding a pulse narrower than itself reads that 50 %,
-// so it never counts as high (the midpoints' own extent would make it the top). 12 ADC counts: a flat
-// line's noise (±3 counts) never makes pulses.
-function frameWidths(f: Frame, mn: number, mx: number) {
+// The 50 % level and 10 % hysteresis of the real envelope: a PEAK column holding a pulse narrower than itself
+// reads that 50 %, so it never counts as high (the midpoints' own extent would make it the top). null under
+// 12 ADC counts: a flat line's noise (±3 counts) never makes edges.
+function edgeLevel(f: Frame, mn: number, mx: number) {
   const lo = f.lo ? extent(f.lo).mn : mn, hi = f.hi ? extent(f.hi).mx : mx, span = hi - lo;
-  if (!(span > Math.max(1e-6, 12 * (f.scale?.yinc ?? 0)))) return { pos: NaN, neg: NaN };
-  return pulseWidths(f.volts, (lo + hi) / 2, span * 0.1);
+  return span > Math.max(1e-6, 12 * (f.scale?.yinc ?? 0)) ? { mid: (lo + hi) / 2, hyst: span * 0.1 } : null;
+}
+
+function frameWidths(f: Frame, mn: number, mx: number) {
+  const l = edgeLevel(f, mn, mx);
+  return l ? pulseWidths(f.volts, l.mid, l.hyst) : { pos: NaN, neg: NaN };
+}
+
+// Rising 50 % crossings in seconds, interpolated; null for a flat trace.
+function riseTimes(f: Frame): number[] | null {
+  const { mn, mx } = extent(f.volts), l = edgeLevel(f, mn, mx);
+  return l && risingEdges(f.volts, l.mid, l.hyst).map((i) => f.xorig + crossing(f.volts, i, l.mid, true) * f.xinc);
+}
+
+// CH2 (`b`) against CH1 (`a`): delay = mean of (nearest b rise − a rise), positive when b is later; phase =
+// −delay / T · 360 (lag negative, as bodeTone), T from a's rises. Each delay is taken within half a period of
+// the first, so a lag near ±180° stays one cluster instead of averaging to 0. NaN without edges; phase NaN
+// with one a rise (no period), and both NaN for frames of two records. A PEAK column's midpoint places an edge
+// to about one column.
+export function phaseDelay(a: Frame, b: Frame) {
+  if (a.seq !== b.seq) return { phase: NaN, delay: NaN };
+  const ra = riseTimes(a), rb = riseTimes(b);
+  if (!ra?.length || !rb?.length) return { phase: NaN, delay: NaN };
+  const T = ra.length > 1 ? (ra[ra.length - 1] - ra[0]) / (ra.length - 1) : NaN;
+  let d0 = NaN, sum = 0;
+  for (const t of ra) {
+    let d = rb.reduce((best, u) => (Math.abs(u - t) < Math.abs(best) ? u - t : best), Infinity);
+    if (Number.isNaN(d0)) d0 = d;
+    else if (T) d -= T * Math.round((d - d0) / T);
+    sum += d;
+  }
+  const delay = sum / ra.length;
+  return { delay, phase: wrap180((-delay / T) * 360) };
 }
 
 export function measure(f: Frame): Meas {
@@ -277,7 +316,7 @@ export function measure(f: Frame): Meas {
   return {
     freq, period: 1 / freq, vpp: span, amp: NaN, top: NaN, base: NaN, max: mx, min: mn, mean, rms,
     acRms: Math.sqrt(Math.max(0, rms * rms - mean * mean)), duty, edges: rises.length, rise,
-    pwid: widths.pos * f.xinc, nwid: widths.neg * f.xinc, pt: f.xinc, clipped: false, src: 'HOST',
+    pwid: widths.pos * f.xinc, nwid: widths.neg * f.xinc, pt: f.xinc, clipped: false, src: 'HOST', phase: NaN, delay: NaN,
   };
 }
 
@@ -542,12 +581,28 @@ export function xyPair(frames: Frame[]): [Frame, Frame] | null {
   return x && y && !x.lo && !y.lo && x.seq === y.seq && x.volts.length === y.volts.length ? [x, y] : null;
 }
 
+// MATH (the meter's ui/scope/source.cpp combines per sample too): CH1 op CH2 on the pair's own time axis.
+// Samples only (xyPair): the min of a sum is not the sum of the mins. `ch` stays CH1's: unused by draw and measure.
+export type MathOp = 'ADD' | 'SUB' | 'MUL';
+const COMBINE: Record<MathOp, (x: number, y: number) => number> = { ADD: (x, y) => x + y, SUB: (x, y) => x - y, MUL: (x, y) => x * y };
+export function mathFrame(a: Frame, b: Frame, op: MathOp): Frame {
+  const f = COMBINE[op], volts = new Float32Array(a.volts.length);
+  for (let i = 0; i < volts.length; i++) volts[i] = f(a.volts[i], b.volts[i]);
+  return { ch: a.ch, seq: a.seq, xinc: a.xinc, xorig: a.xorig, win: a.win, volts };
+}
+
+// MATH V/div (V²/div for ×): 1-2-5 over 1 mV…1 kV. Never sent, so not the firmware's VDIV_MV list.
+export const MATH_SCALES = [...[-3, -2, -1, 0, 1, 2].flatMap((e) => [1, 2, 5].map((m) => +(m * 10 ** e).toPrecision(1))), 1000];
+export const mathScaleNear = (x: number) =>
+  MATH_SCALES.reduce((best, s) => (Math.abs(Math.log(s / x)) < Math.abs(Math.log(best / x)) ? s : best));
+
 export type Refs = readonly [Frame | null, Frame | null]; // R1 (CH1's scale), R2 (CH2's)
-const REF_MAX = 16384; // 200 KB a slot; a 1024-column screen can zoom 16× into it before steps show
 const REF_COLS = ['CH1_V', 'CH2_V'];
 
 // The app's own scope CSV (io/scope.ts scopeCsv: time_s, then CH1_V and/or CH2_V) back into reference frames.
-// Longer than REF_MAX rows: min/max buckets like a live PEAK frame, so a one-sample glitch stays visible.
+// Every sample kept (512K a channel: 2 MB): at fast timebases the record is ~1000 screens, so buckets spread over all
+// of it left a 10 MHz square only noise at the timebase it was taken (owner bench 0.39.0). Drawing reads only the
+// points on screen.
 export function refsFromCsv(text: string): { refs: Refs } | { error: string } {
   const lines = text.split(/\r?\n/);
   while (lines.length && !lines.at(-1)) lines.pop();
@@ -561,7 +616,7 @@ export function refsFromCsv(text: string): { refs: Refs } | { error: string } {
   }
   const xinc = (times[n - 1] - times[0]) / (n - 1); // the 7-digit times make one row-to-row difference inexact
   const refs: [Frame | null, Frame | null] = [null, null];
-  chs.forEach((ch, i) => { refs[ch] = reduced({ ch, seq: 0, xorig: times[0], xinc, volts: cols[i] }); });
+  chs.forEach((ch, i) => { refs[ch] = { ch, seq: 0, xorig: times[0], xinc, volts: cols[i] }; });
   return { refs };
 }
 
@@ -582,16 +637,4 @@ function readRow(line: string, r: number, width: number, times: Float64Array, co
     else times[r] = v;
   }
   return null;
-}
-
-function reduced(f: Frame): Frame {
-  const n = f.volts.length, k = Math.ceil(n / REF_MAX);
-  if (k === 1) return f;
-  const m = Math.ceil(n / k), lo = new Float32Array(m), hi = new Float32Array(m), volts = new Float32Array(m);
-  for (let b = 0; b < m; b++) {
-    let mn = Infinity, mx = -Infinity;
-    for (let i = b * k, end = Math.min(n, i + k); i < end; i++) { const v = f.volts[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
-    lo[b] = mn; hi[b] = mx; volts[b] = (mn + mx) / 2;
-  }
-  return { ...f, xinc: f.xinc * k, volts, lo, hi };
 }
