@@ -3,7 +3,7 @@
 // only a protocol click switches the decoder on; Off, or leaving the workspace, switches it off.
 import { Download, Keyboard } from 'lucide-react';
 import { useState } from 'react';
-import { DEC_FIELDS, decFields, decOptions, decProtocol, decProtocols, decRefusal, fwHas, FW, modelChannels, type DecField, type DecKey } from '../device';
+import { DEC_FIELDS, decFields, decOptions, decProtocol, decProtocols, decRefusal, fwHas, FW, ONE_INPUT, oneInput, type DecField, type DecKey } from '../device';
 import { fmtTime, parseSI } from '../format';
 import * as io from '../io';
 import { useDev, type DecRes, type State } from '../store';
@@ -15,7 +15,6 @@ export function ScopeDecoder() {
   const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), ms); };
   useScopeKeys(say, false);
   const connected = useDev((s) => s.link === 'connected');
-  const chans = modelChannels(useDev((s) => s.model));
   return (
     <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
       <div className="min-w-0 space-y-3">
@@ -31,7 +30,7 @@ export function ScopeDecoder() {
         </> : <Panel title="Decoder"><p className="text-sm text-muted">Not connected: connect a meter to read its decoder.</p></Panel>}
       </div>
       <aside className="space-y-2">
-        {chans.map((i) => (
+        {([0, 1] as const).map((i) => (
           <section key={i} className="flex items-center gap-2 rounded-lg border border-border bg-panel px-3 py-2">
             <ChannelSwitch i={i} />
             <span className="text-sm font-semibold" style={{ color: CH_COLOR[i] }}>CH{i + 1}</span>
@@ -64,7 +63,10 @@ function Setup() {
         <div className="space-y-3">
           {offAtMeter && prot === 'OFF' && <p role="status" className="text-sm text-amber">The decoder was turned off at the meter. Choose a protocol to decode again.</p>}
           <div className="flex flex-wrap gap-1.5">
-            {decProtocols(fw, model).map((p) => <Btn key={p.id} active={prot === p.id} onClick={() => pick(p.id)}>{p.label}</Btn>)}
+            {decProtocols(fw).map((p) => {
+              const off = p.lines === 'both' && oneInput(model);
+              return <Btn key={p.id} active={prot === p.id} disabled={off} title={off ? ONE_INPUT : undefined} onClick={() => pick(p.id)}>{p.label}</Btn>;
+            })}
           </div>
           {prot === 'OFF'
             ? !on && <p className="text-xs text-muted">Nothing is decoded until you choose a protocol: that switches the meter's decoder on. Leaving the Decoder switches it off.</p>

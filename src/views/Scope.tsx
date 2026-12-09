@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { AudioWaveform, ChevronDown, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, ImageDown, Keyboard, Layers, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { genHalvesScope, HALVED_NOTE, interleaveBlockers, modelChannels, MODELS, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
+import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
 import { approxFreq, type Refs } from '../dsp';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
@@ -231,7 +231,7 @@ const MENU_ITEM = 'flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-lef
 // Reference waveforms R1/R2 (io.scopeData.refs): the trace on screen held, or this app's CSV export loaded back.
 function RefMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void; say: (m: string) => void }) {
   const ch = useDev((st) => st.scope.ch);
-  const chans = modelChannels(useDev((st) => st.model));
+  const chans = oneInput(useDev((st) => st.model)) ? [0 as const] : [0, 1] as const;
   const menu = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null);
   const pick = (act: () => string | null | void) => {
     menu.current?.hidePopover();
@@ -240,9 +240,9 @@ function RefMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void; sa
     if (msg) say(msg);
   };
   const load = async (f: File) => {
-    const err = io.loadRefCsv(await f.text());
+    const r = io.loadRefCsv(await f.text());
     onChange();
-    say(err ? `${f.name}: ${err}` : `${f.name} loaded`);
+    say('error' in r ? `${f.name}: ${r.error}` : `${f.name} loaded${r.skipped ? ` (CH2 skipped: ${ONE_INPUT})` : ''}`);
   };
   const items: { Icon: LucideIcon; label: string; hint: string; off: boolean; act: () => void }[] = [
     ...chans.map((i) => ({
@@ -306,10 +306,9 @@ function Sidebar({ s, set, setCh, say }: {
   const folds = [useFold('ch0'), useFold('ch1')];
   const acq = useFold('acq');
   const srate = useDev((st) => st.scopeStatus.srate);
-  const chans = modelChannels(useDev((st) => st.model));
   return (
     <aside className="space-y-2">
-      {chans.map((i) => {
+      {([0, 1] as const).map((i) => {
         const c = s.ch[i];
         const summary = c.on ? `${fmtVolt(vdiv(c))}/div · ${c.coup} · ×${c.probe} · ${c.offsetDiv.toFixed(2)} div` : 'off';
         return (
@@ -334,6 +333,7 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
   const halved = genHalvesScope(model, useDev((st) => st.gen));
   const { depths: memory, interleave } = MODELS[model];
   const depths = memory.map((d) => (s.ch[0].on && s.ch[1].on ? d / 2 : d));
+  const why = interleave ? undefined : ONE_INPUT; // INTL=NONE
   return (
     <div className="space-y-3">
       <Row label="Points / channel">
@@ -342,26 +342,17 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
       <Row label="Sample rate"><span className="font-mono">{fmtSps(status.srate)}</span></Row>
       {halved && <p className="flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {HALVED_NOTE}</p>}
       <Toggle label="Roll mode (slow timebases)" on={s.roll} onChange={(roll) => set({ roll })} />
-      {interleave && <InterleaveControls s={s} set={set} />}
-    </div>
-  );
-}
-
-
-function InterleaveControls({ s, set }: { s: State['scope']; set: (p: Partial<State['scope']>) => void }) {
-  const status = useDev((st) => st.scopeStatus);
-  const model = useDev((st) => st.model);
-  return (
-    <>
       <Row label="CH1 interleave">
         <Seg
-          size="xs" value={s.interleave} onChange={(interleave) => set({ interleave })}
-          options={[{ id: 'OFF', label: 'Off' }, { id: 'ON', label: 'On', disabled: s.ch[1].on }, { id: 'AUTO', label: 'Auto' }]}
+          size="xs" value={interleave ? s.interleave : 'OFF'} onChange={(interleave) => set({ interleave })}
+          options={[{ id: 'OFF', label: 'Off', disabled: !interleave, title: why }, { id: 'ON', label: 'On', disabled: !interleave || s.ch[1].on, title: why }, { id: 'AUTO', label: 'Auto', disabled: !interleave, title: why }]}
         />
       </Row>
-      <InterleaveState requested={s.interleave} state={status.interleave} />
-      <p className="text-[11px] text-muted">On: CH1 at 200 MSa/s with CH2 off{model === 'ZT703S' ? ' (experimental on the ZT703S)' : ''}. Auto: CH1 alone at 10 or 25 ns/div.</p>
-    </>
+      {interleave ? <>
+        <InterleaveState requested={s.interleave} state={status.interleave} />
+        <p className="text-[11px] text-muted">On: CH1 at 200 MSa/s with CH2 off{model === 'ZT703S' ? ' (experimental on the ZT703S)' : ''}. Auto: CH1 alone at 10 or 25 ns/div.</p>
+      </> : <p className="text-[11px] text-muted">{ONE_INPUT}: no interleave.</p>}
+    </div>
   );
 }
 

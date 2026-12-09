@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FW, fwHas, LINK_LABEL, MODELS, reconnectMs, SHAPES, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
+import { FW, fwHas, LINK_LABEL, MODELS, NO_BODE, reconnectMs, SHAPES, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import { fmtHz } from './format';
 import * as io from './io';
 import { setWorkspace, THEMES, unsavedData, useDev } from './store';
@@ -87,22 +87,26 @@ function Header() {
       </div>
 
       <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label="Instrument">
-        {TABS.filter((t) => t.id !== 'bode' || MODELS[model].bode).map((t) => (
-          <button
-            key={t.id}
-            onClick={() => void io.setMode(t.id)}
-            disabled={lease !== null}
-            aria-current={mode === t.id}
-            aria-label={t.label}
-            className={clsx(
-              'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-              mode === t.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg',
-            )}
-          >
-            {t.icon}
-            <span className="max-sm:hidden">{t.label}</span>
-          </button>
-        ))}
+        {TABS.map((t) => {
+          const none = t.id === 'bode' && !MODELS[model].bode;
+          return (
+            <button
+              key={t.id}
+              onClick={() => void io.setMode(t.id)}
+              disabled={lease !== null || none}
+              title={none ? NO_BODE : undefined}
+              aria-current={mode === t.id}
+              aria-label={t.label}
+              className={clsx(
+                'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                mode === t.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg',
+              )}
+            >
+              {t.icon}
+              <span className="max-sm:hidden">{t.label}</span>
+            </button>
+          );
+        })}
       </nav>
 
       <RecButton />

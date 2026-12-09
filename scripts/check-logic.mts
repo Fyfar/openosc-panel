@@ -2,15 +2,15 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decOptions, decProtocols, decReadFields, modelChannels, modelShapes, decRefusal, decValue, type TrigType } from '../src/device.ts';
+import { bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decOptions, decProtocols, decReadFields, decRefusal, decValue, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, decMatch, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, addStat, pointTime, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
-import { parseFrame, parseMeas, scopeCsv, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
+import { loadRefCsv, parseFrame, parseMeas, scopeCsv, scopeData, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
 import { genDiff } from '../src/io/gen.ts';
-import { initialTheme, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
+import { initialTheme, mathBlocker, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
 import { loadPrefs, parsePrefs } from '../src/prefs.ts';
 import { setSound, setTestRef } from '../src/dmmtest.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
@@ -653,9 +653,15 @@ assert.equal(capsModel('MODEL=ZT708X,FW=0.24.0'), null, 'unknown board');
 assert.equal(capsModel('NAN'), null, 'a stale or refused reply');
 // ZT702S (its port's SYST:CAP?): one input, a square-only generator, no Bode.
 assert.equal(capsModel('MODEL=ZT702S,FW=0.23.19-702s-dev.20261207.4,CHAN=1,REC=32768,GEN=PIN,DMM=9999,INTL=NONE,PAR=1,UPL=1,INST=1,DATA=WAVE;ENV;VIEW;MEAS;SPEC;DEC;CONT;MENU;LOOKS,CAL=ZERO;GAIN'), 'ZT702S');
-assert.deepEqual([modelChannels('ZT702S'), modelChannels('ZT703S')], [[0], [0, 1]]);
-assert.deepEqual(modelShapes('ZT702S').map((s) => s.id), ['SQU'], 'ZT702S: a square only');
-checks += 8;
+assert.deepEqual((['ZT702S', 'ZT703S', 'ZT706S'] as const).map(oneInput), [true, false, false]);
+assert.deepEqual(SHAPES.filter((s) => MODELS.ZT702S.maxHz[s.id] > 0).map((s) => s.id), ['SQU'], 'ZT702S: a square only');
+{
+  // MATH: one input is the reason on a ZT702S (its CH2 reads off), ahead of "needs CH1 and CH2 on".
+  const st = useDev.getState(), idn = { ...st.idn!, fw: '0.23.19-702s' }, ch = [st.scope.ch[0], { ...st.scope.ch[1], on: false }] as typeof st.scope.ch;
+  const why = (model: 'ZT702S' | 'ZT703S') => mathBlocker({ model, idn, xy: false, scope: { ...st.scope, ch } });
+  assert.deepEqual([why('ZT702S'), why('ZT703S')], [ONE_INPUT, 'MATH needs CH1 and CH2 on']);
+}
+checks += 9;
 // Wireless signal: the meter's own grading (signal_levels.hpp) and the panel's warning (≤ -81 dBm or a stall).
 assert.deepEqual(['-60', '-61', '-75', '-76'].map((d) => signalText(+d)), ['-60 dBm (Good)', '-61 dBm (Fair)', '-75 dBm (Fair)', '-76 dBm (Weak)']);
 assert.deepEqual([rssiOf('-73,NAN,0', 'wifi'), rssiOf('-73,-58,0', 'ble'), rssiOf('-73,NAN,0', 'ble'), rssiOf('NAN,NAN,0', 'wifi'), rssiOf('', 'wifi')], [-73, -58, null, null, null]);
@@ -1108,16 +1114,15 @@ for (const [args, want] of [
 // --- decoder setup (DEC:*, decode_settings.cpp): the protocols each firmware level offers, the settings each
 // uses, the values the meter refuses, and the commands an edit sends ---
 {
-  const ids = (fw: string) => decProtocols(fw, 'ZT703S').map((p) => p.id);
+  const ids = (fw: string) => decProtocols(fw).map((p) => p.id);
   assert.deepEqual(ids('0.22.20'), ['UART', 'I2C', 'SPI', 'LIN', 'CAN', 'RS232', 'RS485', 'DMX512'], '0.22 level: the 8 base protocols');
   assert.equal(ids('0.23.7').length, 13, '0.23.7: thirteen');
   assert.deepEqual([ids('0.22.5'), ids('0.23.6').includes('MODBUS')], [[], false], 'none before setup; 0.23.0–0.23.6 count as 0.22');
   assert.ok(!DEC_PROTOCOLS.some((p) => p.id === 'CANFD'), 'CAN is one entry (CANFD is an alias)');
-  // ZT702S: no protocol that needs both lines (I2C, SPI: -221), and CH1 the only source.
-  const one = decProtocols('0.23.19-702s-dev.20261207.4', 'ZT702S').map((p) => p.id);
-  assert.ok(!one.includes('I2C') && !one.includes('SPI') && one.includes('UART') && one.includes('CAN'), `ZT702S protocols: ${one}`);
-  const src = (k: 'rs485Src' | 'canSrc', m: 'ZT702S' | 'ZT703S') => decOptions(DEC_FIELDS[k] as never, m).map((o) => o.id);
-  assert.deepEqual([src('rs485Src', 'ZT702S'), src('canSrc', 'ZT702S'), src('canSrc', 'ZT703S').length], [['CHAN1'], ['CHAN1'], 3]);
+  // ZT702S: every source but CH1 stays listed, disabled with the reason (the meter refuses it, -221).
+  const open = (k: 'rs485Src' | 'canSrc', m: 'ZT702S' | 'ZT703S') => decOptions(DEC_FIELDS[k] as never, m).filter((o) => !o.disabled).map((o) => o.id);
+  assert.deepEqual([open('rs485Src', 'ZT702S'), open('canSrc', 'ZT702S'), open('canSrc', 'ZT703S').length], [['CHAN1'], ['CHAN1'], 3]);
+  assert.equal(decOptions(DEC_FIELDS.canSrc as never, 'ZT702S').find((o) => o.id === 'DIFF')?.title, ONE_INPUT);
   checks += 6;
   for (const p of DEC_PROTOCOLS) {
     const read = decReadFields(p);
@@ -1439,6 +1444,17 @@ for (const [type, volts, junction, what] of [
   assert.ok(!r1.lo && !r1.hi, 'short file: samples, no buckets');
   const only2 = ref(scopeCsv([c2]));
   assert.ok(only2[0] === null && only2[1]?.ch === 1, 'CH2-only export: R1 untouched (null), R2 filled');
+  checks += 4;
+  // ZT702S (one input): a two-channel file fills R1 only, R2 keeps what it held.
+  const model = useDev.getState().model;
+  for (const [m, skipped] of [['ZT702S', true], ['ZT703S', false]] as const) {
+    useDev.setState({ model: m });
+    scopeData.refs = [null, null];
+    assert.deepEqual(loadRefCsv(scopeCsv([c1, c2])), { skipped });
+    assert.deepEqual(scopeData.refs.map((r) => r?.ch ?? null), skipped ? [0, null] : [0, 1], `${m}: refs loaded`);
+  }
+  useDev.setState({ model });
+  scopeData.refs = [null, null];
   checks += 4;
 
   for (const [csv, what] of [

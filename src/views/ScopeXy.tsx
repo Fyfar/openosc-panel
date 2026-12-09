@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { fwHas, MODELS, vdiv, XY_TB_MAX } from '../device';
+import { fwHas, ONE_INPUT, oneInput, vdiv, XY_TB_MAX, type Model } from '../device';
 import { xyAxis, xyPair, type Frame } from '../dsp';
 import { useDev, type CursorMode, type State, type XyStyle } from '../store';
 import { colors } from '../theme';
@@ -10,8 +10,9 @@ const STYLES: { id: XyStyle; label: string; title: string }[] = [
   { id: 'lines', label: 'Lines', title: 'Consecutive samples joined' },
 ];
 
-const blocker = (s: State['scope'], fw: string | undefined) =>
-  !fwHas(fw, 'desktop') ? 'X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)'
+const blocker = (s: State['scope'], fw: string | undefined, model: Model) =>
+  oneInput(model) ? ONE_INPUT
+    : !fwHas(fw, 'desktop') ? 'X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)'
     : !(s.ch[0].on && s.ch[1].on) ? 'X-Y needs CH1 and CH2 on' : null;
 
 // Y-T | XY, and in XY the trace style. Entering XY does what the meter's own X-Y does (trace_move.cpp
@@ -20,14 +21,12 @@ export function XyControls() {
   const s = useDev((st) => st.scope);
   const xy = useDev((st) => st.xy);
   const style = useDev((st) => st.xyStyle);
-  const why = blocker(s, useDev((st) => st.idn?.fw));
-  const one = MODELS[useDev((st) => st.model)].channels === 1; // ZT702S: no CH2, no X-Y
+  const why = blocker(s, useDev((st) => st.idn?.fw), useDev((st) => st.model));
   const choose = (on: boolean) => {
     const { set, patch } = useDev.getState();
     if (on) patch('scope', { sweep: 'AUTO', tb: Math.min(s.tb, XY_TB_MAX) });
     set({ xy: on });
   };
-  if (one) return null;
   return (
     <>
       <Seg size="xs" value={xy ? 'XY' : 'YT'} onChange={(m) => choose(m === 'XY')} options={[

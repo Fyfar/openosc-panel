@@ -139,9 +139,7 @@ OpenOSC 0.23.7 or newer the status bar shows the signal level and warns you when
 - A **ZOYI ZT703S** with **OpenOSC 0.21.4 or newer** (tested on 0.21.4 to 0.21.19, 0.22 and
   0.23). Older or unrecognised firmware gets a warning before connecting, and features it lacks
   stay off. The **ZT706S** should work too, but nobody has tried it on real hardware yet. Reports
-  welcome. The one-channel **ZT-702S / XE-702S** works with the
-  [ZT-702S port of OpenOSC](https://github.com/bve/OpenOSC-ZT702S): one input, a square-only
-  generator at a fixed logic level, no Bode.
+  welcome.
 - **The latest OpenOSC is recommended.** From 0.21.9 the scope updates about three times faster,
   short glitches stay visible on long captures, and the measurements come from the device
   itself. 0.22.12 speeds up the scope again and lets you set up the decoder from the panel.

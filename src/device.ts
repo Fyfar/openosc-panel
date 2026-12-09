@@ -168,9 +168,11 @@ export const MODELS: Record<Model, {
   },
 };
 
-// The shapes a model plays, and its scope inputs (index 0 = CH1).
-export const modelShapes = (model: Model) => SHAPES.filter((s) => MODELS[model].maxHz[s.id] > 0);
-export const modelChannels = (model: Model): (0 | 1)[] => (MODELS[model].channels === 2 ? [0, 1] : [0]);
+// Controls a model can't use stay on screen, disabled with one of these as the reason.
+export const oneInput = (model: Model) => MODELS[model].channels === 1;
+export const ONE_INPUT = 'The ZT702S has one input';
+export const SQUARE_ONLY = 'The ZT702S generator plays a square only';
+export const NO_BODE = 'Bode needs a sine generator and CH2: the ZT702S has neither';
 
 // "0.21.9" ≥ "0.21.8"; an unknown version counts as old.
 export function fwAtLeast(fw: string | undefined, min: string): boolean {
@@ -453,11 +455,12 @@ export const DEC_PROTOCOLS: readonly DecProtocol[] = [
   { id: 'IR', label: 'IR (NEC)', fw: 'v023', lines: 'src', fields: ['src'] },
   { id: 'MDIO', label: 'MDIO', fw: 'v023', lines: 'both', fields: ['src'], labels: { src: 'MDC' } },
 ];
-// One input (ZT702S): no protocol that needs both channels, and CH1 the only source (CH2 and CH1 − CH2 are refused, -221).
-export const decProtocols = (fw: string | undefined, model: Model) =>
-  DEC_PROTOCOLS.filter((p) => fwHas(fw, p.fw) && (MODELS[model].channels === 2 || p.lines !== 'both'));
-export const decOptions = (f: DecField & { kind: 'choice' }, model: Model) =>
-  MODELS[model].channels === 2 || !f.path.match(/:(SOUR|SDA|SCLK)$/) ? f.options : f.options.filter((o) => o.id === 'CHAN1');
+export const decProtocols = (fw: string | undefined) => DEC_PROTOCOLS.filter((p) => fwHas(fw, p.fw));
+// One input (ZT702S): protocols on both lines and sources other than CH1 are refused (-221).
+export const decOptions = (f: DecField & { kind: 'choice' }, model: Model): (Opt & { disabled?: boolean; title?: string })[] =>
+  oneInput(model) && /:(SOUR|SDA|SCLK)$/.test(f.path)
+    ? f.options.map((o) => (o.id === 'CHAN1' ? o : { ...o, disabled: true, title: ONE_INPUT }))
+    : [...f.options];
 export const decProtocol = (id: string) => DEC_PROTOCOLS.find((p) => p.id === id);
 
 export const decReadFields = (p: DecProtocol): DecKey[] => [...p.fields, 'thr1', 'thr2', 'hystMode', 'hyst'];

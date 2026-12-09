@@ -1,7 +1,7 @@
 // MATH: CH1 op CH2 as a third Y-T trace (view-only, never sent). The trace comes from io (scopeData.math),
 // drawn by scopeCanvas; here the toolbar control, its sidebar fold and the label text.
 import { Sigma } from 'lucide-react';
-import { MODELS, vdiv } from '../device';
+import { vdiv } from '../device';
 import { MATH_SCALES, mathScaleNear, type MathOp } from '../dsp';
 import { fmtVolt } from '../format';
 import { mathBlocker, useDev, type State } from '../store';
@@ -31,8 +31,6 @@ function choose(op: State['math']['op']) {
 export function MathControls() {
   const op = useDev((st) => st.math.op);
   const why = useDev(mathBlocker);
-  const one = MODELS[useDev((st) => st.model)].channels === 1; // ZT702S: no CH2, no MATH
-  if (one) return null;
   return (
     <span className="flex items-center gap-1.5 text-xs text-muted" title={op === 'OFF' ? undefined : SAMPLES_HINT}>
       <Sigma size={13} aria-label="MATH" />

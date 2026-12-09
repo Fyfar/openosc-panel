@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { modelChannels } from '../device';
+import { ONE_INPUT, oneInput } from '../device';
 import { approxFreq, stdDev, type MeasKey, type MeasStat } from '../dsp';
 import { fmtStable } from '../format';
 import * as io from '../io';
@@ -157,7 +157,8 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
   useFrameTick();
   const picks = useDev((st) => st.scopeMeas);
   const { on, op } = useSources();
-  const srcs: Src[] = modelChannels(useDev((st) => st.model)).length === 2 ? [0, 1, 2] : [0]; // MATH needs both channels
+  const one = oneInput(useDev((st) => st.model)); // ZT702S: no CH2 and MATH columns
+  const srcs: Src[] = one ? [0] : [0, 1, 2];
   const fcnt = useDev((st) => st.scopeStatus.fcnt);
   const full = picks.length >= MEAS_MAX;
   useEffect(() => {
@@ -187,7 +188,9 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
           <tbody>
             {KINDS.map((k) => (
               <tr key={k}>
-                <td className="pr-2 text-muted" title={SPECS[k].hint}>{SPECS[k].l}</td>
+                {one && !MEAS_PICKS.includes(`0:${k}` as MeasPick) // phase/delay: CH2 against CH1
+                  ? <td className="pr-2 text-muted opacity-40" title={ONE_INPUT}>{SPECS[k].l}</td>
+                  : <td className="pr-2 text-muted" title={SPECS[k].hint}>{SPECS[k].l}</td>}
                 {srcs.map((i) => {
                   const p = `${i}:${k}` as MeasPick, picked = picks.includes(p);
                   if (!MEAS_PICKS.includes(p)) return <td key={i} />; // phase/delay: CH2 against CH1, no CH1 box

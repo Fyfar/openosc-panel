@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ampLimit, genHalvesScope, genMaxHz, HALVED_NOTE, modelShapes, MODELS, SHAPES, type Model, type Shape } from '../device';
+import { ampLimit, genHalvesScope, genMaxHz, HALVED_NOTE, MODELS, SHAPES, SQUARE_ONLY, type Model, type Shape } from '../device';
 import { fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { useDev, type State } from '../store';
 import { Panel, Row, Seg, SiField, Slider, Toggle, typingIn } from '../ui';
@@ -86,12 +86,14 @@ export function Generator() {
       <div className="min-w-0 space-y-4">
         <Panel title="Waveform">
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-            {modelShapes(model).map((s) => (
+            {SHAPES.map((s) => (
               <button
                 key={s.id}
                 onClick={() => pickShape(s.id)}
+                disabled={!spec.maxHz[s.id]}
+                title={spec.maxHz[s.id] ? undefined : SQUARE_ONLY}
                 className={clsx(
-                  'flex flex-col items-center gap-1.5 rounded-md border px-2 py-3 transition-colors',
+                  'flex flex-col items-center gap-1.5 rounded-md border px-2 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
                   s.id === g.shape ? 'border-accent bg-accent/15 text-fg' : 'border-border bg-canvas text-muted hover:text-fg',
                 )}
               >
@@ -99,7 +101,7 @@ export function Generator() {
                   <path d={path(s.id, g.duty, 64, 28, 2, 3)} fill="none" stroke="currentColor" strokeWidth="2" />
                 </svg>
                 <span className="text-xs font-medium">{s.label}</span>
-                <span className="font-mono text-[10px] text-muted">≤ {fmtHz(spec.maxHz[s.id], true)}</span>
+                <span className="font-mono text-[10px] text-muted">{spec.maxHz[s.id] ? `≤ ${fmtHz(spec.maxHz[s.id], true)}` : '—'}</span>
               </button>
             ))}
           </div>

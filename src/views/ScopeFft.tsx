@@ -1,7 +1,7 @@
 // The scope's spectrum panel (controls, limits, canvas, markers, help), its row in the
 // measurements panel and its part of the PNG export. All of them show the same `model()`.
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { LINK_LABEL, modelChannels, vdiv } from '../device';
+import { LINK_LABEL, ONE_INPUT, oneInput, vdiv } from '../device';
 import { fmtHz, fmtStable, fmtTime, fmtVolt } from '../format';
 import {
   extent, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, MIN_FFT_SAMPLES, peakNear, spectrumOf,
@@ -320,12 +320,12 @@ function Controls({ shown }: { shown: 0 | 1 }) {
   const span = useDev((st) => st.fftSpan);
   const markers = useDev((st) => st.fftMarkers);
   const ch = useDev((st) => st.scope.ch);
-  const chans = modelChannels(useDev((st) => st.model));
+  const one = oneInput(useDev((st) => st.model));
   const setView = useDev((st) => st.set);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-panel px-2 py-1">
       <span className="font-mono text-[11px] font-semibold text-fft">FFT</span>
-      <Seg size="xs" value={shown} options={chans.map((i) => ({ id: i, label: `CH${i + 1}`, disabled: !ch[i].on }))} onChange={(fftSrc) => setView({ fftSrc })} />
+      <Seg size="xs" value={shown} options={([0, 1] as const).map((i) => ({ id: i, label: `CH${i + 1}`, disabled: !ch[i].on, title: i && one ? ONE_INPUT : undefined }))} onChange={(fftSrc) => setView({ fftSrc })} />
       <Seg size="xs" value={win} options={FFT_WINDOWS.map((id) => ({ id, label: WINDOW_LABEL[id] }))} onChange={(fftWin) => setView({ fftWin })} />
       <Seg size="xs" value={scale} options={SCALES} onChange={(fftScale) => setView({ fftScale })} />
       <Seg size="xs" value={span} options={[{ id: 'AUTO', label: 'Auto span' }, { id: 'FULL', label: 'Full' }]} onChange={(fftSpan) => setView({ fftSpan })} />
