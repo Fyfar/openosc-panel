@@ -42,7 +42,8 @@ the OpenOSC Wireless Module with **Wi-Fi SCPI** on (*Settings → Wireless Modul
 wireless client at a time; USB takes priority. A dropped connection comes back by itself, and on
 OpenOSC 0.23.7 or newer the status bar shows the signal level and warns you when it gets weak.
 
-**Bluetooth** doesn't work yet: it waits on a fix in the Wireless Module firmware.
+**Over Bluetooth** use Chrome or Edge and **OpenOSC 0.23.20 or newer** on the meter and the Wireless
+Module; older module firmware answers only the first connection after pairing.
 
 > [!NOTE]
 > Wireless is slower and less precise than USB because of the protocol's limits. Expect roughly
@@ -153,6 +154,7 @@ OpenOSC 0.23.7 or newer the status bar shows the signal level and warns you when
 - **USB:** Chrome, Edge, Opera or Firefox 151+ on desktop. Safari and iOS have no Web Serial.
 - **Wi-Fi:** the Wireless Module and **OpenOSC 0.22.19 or newer** on both the meter and the
   module. Any browser, phones and tablets included.
+- **Bluetooth:** the Wireless Module and **OpenOSC 0.23.20 or newer** on both. Chrome or Edge.
 
 > [!CAUTION]
 > **The USB port is not isolated.** Probe ground is tied to your computer's ground. Never
