@@ -106,7 +106,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
       return knob.clip1 && w.src === 'CHAN1' ? r.replace(/,0,(\w+)$/, ',1,$1') : r;
     },
     // 0.22.7: the record is released once staged; -200 (NAN) when the WAV:MEAS? workspace is busy
-    ...Object.fromEntries([512, 1024].map((n) => [`WAV:VIEW? ${n}`, () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop, n }), frame(n)))])),
+    ...Object.fromEntries([320, 512, 1024].map((n) => [`WAV:VIEW? ${n}`, () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop, n }), frame(n)))])),
     // 0.21.9: the whole record as n min/max pairs, WAV:STAR/STOP aside
     'WAV:ENV? 1024': () => {
       const { star, stop } = w;
@@ -413,17 +413,23 @@ for (const [what, setup] of [
   });
 }
 useDev.setState({ xy: false });
-// Over Wi-Fi / Bluetooth a running trace is 512 pairs; a stopped record is read at 1024 on any link.
+// Over Wi-Fi a running trace is 320 pairs, over Bluetooth 512; a stopped record is read at 1024 on any link.
 await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
   link.kind = 'wifi';
   await until(() => s.views.length >= 3, 'wireless previews', 4000);
   const frams = s.dev.written.filter((c) => /^WAV:POIN \d/.test(c));
-  assert.ok(s.views.every((v) => v.n === 512) && !frams.includes('WAV:POIN 1024'), `running over Wi-Fi: 512 pairs (${frams.join()})`);
-  await until(() => /^Wi-Fi .*VIEW 512 pairs\/ch/.test(useDev.getState().stats), 'status bar says 512', 3000);
+  assert.ok(s.views.every((v) => v.n === 320) && !frams.includes('WAV:POIN 1024'), `running over Wi-Fi: 320 pairs (${frams.join()})`);
+  await until(() => /^Wi-Fi .*VIEW 320 pairs\/ch/.test(useDev.getState().stats), 'status bar says 320', 3000);
   s.cfg['TRIG:STAT?'] = 'STOP';
   const at = s.dev.written.length;
   await until(() => s.dev.written.slice(at).includes('WAV:POIN 1024'), 'stopped: the held record is read at 1024 pairs', 4000);
   check(2);
+});
+await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
+  link.kind = 'ble';
+  await until(() => s.views.length >= 3, 'Bluetooth previews', 4000);
+  assert.ok(s.views.every((v) => v.n === 512), `running over Bluetooth: 512 pairs (${s.views.map((v) => v.n)})`);
+  check();
 });
 // Wireless while records flow: three WAV:VIEW? queued a preview pass, each drawn as it arrives; armed (WAIT): one.
 // FFT from the middle 8192 samples of the 20 000-sample window.

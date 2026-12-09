@@ -26,7 +26,7 @@ export const scopeData = {
 const withRef = (ch: 0 | 1, f: Frame | null): Refs => (ch ? [scopeData.refs[0], f] : [f, scopeData.refs[1]]);
 
 // A copy of the channel's trace on screen; false when it has none yet. ponytail: the live frame's columns (1024,
-// 512 over a running wireless link); a full-rate read of the held record's window would keep detail when zoomed in.
+// 320 over a running Wi-Fi link); a full-rate read of the held record's window would keep detail when zoomed in.
 export function freezeRef(ch: 0 | 1) {
   const f = scopeData.frames.find((x) => x.ch === ch);
   if (!f) return false;
@@ -56,8 +56,10 @@ export const FFT_MAX = 65536;
 const MEAS_MS = 300;
 
 // Wi-Fi / Bluetooth (Wireless Module, 0.22.20, 2 ch at 1 ms/div: 5–7.6 fps → 24): ~70 kB/s and ~13 ms a round trip.
-// - A running trace takes 512 pairs (320, the meter's own screen width, until 0.41.0); min/max pairs keep
-//   every glitch, only columns are coarser. A stopped record is read at LIVE_PTS.
+// - A running trace takes 320 pairs over Wi-Fi (the meter's own screen width; 512 dropped the owner's marginal
+//   link 3 times in a few minutes, 2026-12-09) and BLE_PTS over Bluetooth (512 ran 22–27 fps with FFT on, the
+//   same as Wi-Fi at 320: the meter's per-frame time, not the link, bounds it; 1024 tried, owner kept 512). Min/max
+//   pairs keep every glitch, only columns are coarser. A stopped record is read at LIVE_PTS.
 // - A preview pass queues WIRELESS_VIEWS reads, so the next request already waits at the meter while a reply
 //   travels: 1 → 2 → 3 queued = 61 → 44 → 35 ms a frame, every one a new record; 4 stalled. Only while records
 //   flow (TD, AUTO): armed (WAIT) each waits ~1 s for a trigger and queued ones would hold Run/Stop for seconds.
@@ -67,11 +69,11 @@ const MEAS_MS = 300;
 //   (fs / 8192). A stopped record is read once (spectrumDue), so it takes FFT_MAX like USB.
 // - X-Y while running: 1024 samples a channel, WIRELESS_VIEWS WAV:FRAM? queued like the previews (2 ch: 8192 →
 //   3.2 fps, 2048 → 11.6, 1024 → 20.5 queued). A figure with many periods on screen gets visibly polygonal.
-const WIRELESS_PTS = 512, WIRELESS_VIEWS = 3, WIRELESS_MEAS_MS = 500, WIRELESS_XY_PTS = 1024;
+const WIRELESS_PTS = 320, BLE_PTS = 512, WIRELESS_VIEWS = 3, WIRELESS_MEAS_MS = 500, WIRELESS_XY_PTS = 1024;
 export const WIRELESS_FFT_MAX = 8192;
 const wireless = () => link.kind !== 'usb';
 const running = () => wireless() && get().scopeStatus.stat !== 'STOP';
-const livePts = () => (running() ? WIRELESS_PTS : LIVE_PTS);
+const livePts = () => (!running() ? LIVE_PTS : link.kind === 'ble' ? BLE_PTS : WIRELESS_PTS);
 const xyPts = () => (running() ? WIRELESS_XY_PTS : XY_PTS);
 const queueViews = () => wireless() && /^(TD|AUTO)$/.test(get().scopeStatus.stat);
 const measMs = () => (wireless() ? WIRELESS_MEAS_MS : MEAS_MS);
