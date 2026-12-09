@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { DEC_DEFAULTS, fwHas, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type Shape, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
+import { DEC_DEFAULTS, fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type Shape, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
 import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow, type MathOp } from './dsp';
 import type { TcType } from './thermocouple';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
@@ -168,7 +168,8 @@ export const unsavedData = (s: State) => s.dstats.n > 0 || s.bode.running || s.b
 
 // Why MATH can't be shown now, null when it can. MATH pairs both channels of one WAV:FRAM? acquisition (as X-Y):
 // slower records come per channel, two acquisitions while running.
-export function mathBlocker(st: Pick<State, 'scope' | 'idn' | 'xy'>): string | null {
+export function mathBlocker(st: Pick<State, 'model' | 'scope' | 'idn' | 'xy'>): string | null {
+  if (oneInput(st.model)) return ONE_INPUT;
   if (!fwHas(st.idn?.fw, 'desktop')) return 'MATH needs firmware 0.21.9 or newer (both channels from one acquisition)';
   if (!(st.scope.ch[0].on && st.scope.ch[1].on)) return 'MATH needs CH1 and CH2 on';
   if (st.scope.tb > XY_TB_MAX) return 'MATH needs 100 ms/div or faster';

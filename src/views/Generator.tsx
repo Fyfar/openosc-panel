@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ampLimit, genHalvesScope, genMaxHz, HALVED_NOTE, MODELS, SHAPES, type Model, type Shape } from '../device';
+import { ampLimit, genHalvesScope, genMaxHz, HALVED_NOTE, MODELS, SHAPES, SQUARE_ONLY, type Model, type Shape } from '../device';
 import { fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { useDev, type State } from '../store';
 import { Panel, Row, Seg, SiField, Slider, Toggle, typingIn } from '../ui';
@@ -90,8 +90,10 @@ export function Generator() {
               <button
                 key={s.id}
                 onClick={() => pickShape(s.id)}
+                disabled={!spec.maxHz[s.id]}
+                title={spec.maxHz[s.id] ? undefined : SQUARE_ONLY}
                 className={clsx(
-                  'flex flex-col items-center gap-1.5 rounded-md border px-2 py-3 transition-colors',
+                  'flex flex-col items-center gap-1.5 rounded-md border px-2 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
                   s.id === g.shape ? 'border-accent bg-accent/15 text-fg' : 'border-border bg-canvas text-muted hover:text-fg',
                 )}
               >
@@ -99,7 +101,7 @@ export function Generator() {
                   <path d={path(s.id, g.duty, 64, 28, 2, 3)} fill="none" stroke="currentColor" strokeWidth="2" />
                 </svg>
                 <span className="text-xs font-medium">{s.label}</span>
-                <span className="font-mono text-[10px] text-muted">≤ {fmtHz(spec.maxHz[s.id], true)}</span>
+                <span className="font-mono text-[10px] text-muted">{spec.maxHz[s.id] ? `≤ ${fmtHz(spec.maxHz[s.id], true)}` : '—'}</span>
               </button>
             ))}
           </div>
@@ -158,7 +160,7 @@ export function Generator() {
         <OutputPanel g={g} model={model} over={over} set={set} />
 
         {g.shape === 'SQU' && <SquarePanel g={g} model={model} set={set} />}
-        {spec.levels ? <LevelPanel g={g} set={set} /> : <AmplitudePanel g={g} set={set} />}
+        {spec.levels ? <LevelPanel g={g} set={set} /> : spec.amplitude ? <AmplitudePanel g={g} set={set} /> : <LogicLevelPanel />}
 
         <Panel title="Power-on">
           <Toggle label="Restore output at power-on" on={g.startup} onChange={(startup) => set({ startup })} />
@@ -169,10 +171,11 @@ export function Generator() {
 }
 
 function Preview({ g, model }: { g: Gen; model: Model }) {
-  // ZT703S: the DAC codes as set. ZT706S: the nominal amplitude on a 0–5 V scale.
-  const [lo, hi, label] = MODELS[model].levels
+  // ZT703S: the DAC codes as set. ZT706S: the nominal amplitude on a 0–5 V scale. ZT702S: its fixed logic level.
+  const { levels, amplitude } = MODELS[model];
+  const [lo, hi, label] = levels
     ? [g.low / 4095, g.high / 4095, `DAC code ${g.low} → ${g.high}`]
-    : [0, g.amp / 5, `Amplitude ${g.amp.toFixed(1)} V (nominal)`];
+    : amplitude ? [0, g.amp / 5, `Amplitude ${g.amp.toFixed(1)} V (nominal)`] : [0, 0.6, 'Logic level, about 3 V'];
   const y = (v: number) => 170 - v * 160;
   return (
     <Panel title="Preview" right={<span className="font-mono text-[11px] text-muted">{label}</span>}>
@@ -260,6 +263,18 @@ function AmplitudePanel({ g, set }: { g: Gen; set: SetGen }) {
           Nominal module amplitude, not measured. Up to {cap.toFixed(1)} V for this shape and frequency.
         </p>
       </div>
+    </Panel>
+  );
+}
+
+// ZT702S: a square wave at a fixed logic level, nothing to set (SOUR:VOLT is refused with -241).
+function LogicLevelPanel() {
+  return (
+    <Panel title="Level">
+      <p className="flex gap-1.5 text-[11px] text-muted">
+        <Info size={13} className="shrink-0" />
+        The ZT702S generator puts out a square wave at a fixed logic level of about 3 V. Its level can't be set.
+      </p>
     </Panel>
   );
 }

@@ -979,6 +979,36 @@ function parMeter(c: string, m: Par): Answer {
   }
   useDev.setState({ workspace: {} });
 
+  // ZT702S over USB: one serial session, so SYST:MODE switches the profile in place (no port drop to wait 5 s
+  // for), and a switch on the meter's keys is followed through *IDN?, as over Wi-Fi.
+  {
+    const m = parState('DS1052', false, '0.23.19-702s');
+    const ports: SerialPort[] = [];
+    fakeSerial();
+    Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => [...ports], requestPort: async () => ports[0] } });
+    ports.push(fakePort((c): Answer => {
+      m.sent.push(c);
+      if (c === '*IDN?') return `OpenOSC,${m.profile},TEST0001,${m.fw}`;
+      if (c === 'SYST:CAP?') return 'MODEL=ZT702S,FW=0.23.19-702s,CHAN=1,REC=32768,GEN=PIN,DMM=9999,INTL=NONE';
+      if (c.startsWith('SYST:MODE ')) { m.profile = c.endsWith('DMM') ? 'XDM1041' : 'DS1052'; return null; }
+      return parMeter(c, m);
+    }).port);
+    useDev.setState({ link: 'disconnected', mode: 'scope', fwWarn: null, error: null, logging: false });
+    await connect();
+    assert.equal(useDev.getState().model, 'ZT702S');
+    links.length = 0;
+    const t = performance.now();
+    await setMode('dmm');
+    const ms = performance.now() - t;
+    assert.ok(ms < 2000, `ZT702S USB: switched in place, not after a wait for a port drop (${ms.toFixed(0)} ms)`);
+    assert.deepEqual([links, useDev.getState().profile, useDev.getState().error], [['switching', 'connected'], 'XDM1041', null]);
+    m.profile = 'DS1052'; // the meter's own keys
+    await until(() => useDev.getState().mode === 'scope', 'ZT702S USB: a switch on the meter is followed', 4000);
+    assert.ok(!m.sent.includes('SYST:WIRE:RSSI?'), 'no Wireless Module signal read over USB');
+    await disconnect();
+    check(4);
+  }
+
 
   for (const m of [a, b, c]) assert.ok(!m.sent.some((x) => /^SYST:PAR (ON|OFF|1|0)/.test(x) && x !== 'SYST:PAR OFF'), 'the panel never sends SYST:PAR ON|OFF');
   check();

@@ -121,37 +121,58 @@ export const decidesHigh = (t: { type: TrigType; slope: 'POS' | 'NEG' }) => (t.t
 
 // Per-model limits, from OpenOSC 0.21.7 source (generator/waveform.hpp, generator/capabilities.hpp,
 // module_wave.cpp, acquisition/interleave.hpp) and the wiki's Supported Devices / Signal Generator.
-// Both boards share scope timebases, V/div steps, DMM functions and the SCPI dialects; DMM ranges
+// The boards share scope timebases, V/div steps, DMM functions and the SCPI dialects; DMM ranges
 // and resolution come from the device itself. ZT706S values are the firmware's nominal ones:
-// upstream marks that board "not yet run on hardware".
-export type Model = 'ZT703S' | 'ZT706S';
+// upstream marks that board "not yet run on hardware". ZT702S: the one-channel port
+// (bve/OpenOSC-ZT702S, SYST:CAP? MODEL=ZT702S,CHAN=1,GEN=PIN,DMM=9999,INTL=NONE, no BODE), measured on an XE-702S.
+export type Model = 'ZT702S' | 'ZT703S' | 'ZT706S';
 // SYST:CAP? (0.23 level): `KEY=value` fields, MODEL the board. null: no MODEL, or one this panel doesn't know.
 export function capsModel(reply: string): Model | null {
   const model = reply.split(',').find((f) => f.startsWith('MODEL='))?.slice('MODEL='.length).trim();
-  return model === 'ZT703S' || model === 'ZT706S' ? model : null;
+  return model === 'ZT702S' || model === 'ZT703S' || model === 'ZT706S' ? model : null;
 }
 export const MODELS: Record<Model, {
-  maxHz: Record<Shape, number>;
+  maxHz: Record<Shape, number>; // 0: the shape doesn't exist on this model
   minHz: number;
   duty: { min: number; max: number; step: number };
   levels: boolean; // ZT703S: DAC level profiles / codes / square drive
   amplitude: boolean; // ZT706S: SOUR:VOLT, 0.1 V steps
   counts: number;
+  channels: 1 | 2; // scope inputs (SYST:CAP? CHAN)
+  bode: boolean; // a sine generator and two channels
+  interleave: boolean; // ACQ:INT (SYST:CAP? INTL)
+  depths: number[]; // ACQ:MDEP choices, the whole budget (two channels share it)
 }> = {
+  ZT702S: {
+    // A logic-level square (about 3 V) on the probe terminal from a timer: SOUR:FUNC takes SQU only, 0.1 Hz to 5 MHz.
+    maxHz: { SIN: 0, SQU: 5_000_000, TRI: 0, HALF: 0, POS: 0, RAMP: 0 },
+    minHz: 0.1,
+    duty: { min: 0, max: 100, step: 0.5 },
+    levels: false, amplitude: false, counts: 9999,
+    channels: 1, bode: false, interleave: false, depths: [4096, 8192, 16384, 32768],
+  },
   ZT703S: {
     // Sine at exactly 344 kHz is rejected on hardware, so the UI ceiling sits just below.
     maxHz: { SIN: 343_999, SQU: 1_000_000, TRI: 100_000, HALF: 129_000, POS: 294_000, RAMP: 100_000 },
     minHz: 0.001,
     duty: { min: 0, max: 100, step: 0.5 },
     levels: true, amplitude: false, counts: 25000,
+    channels: 2, bode: true, interleave: true, depths: MEM_DEPTHS,
   },
   ZT706S: {
     maxHz: { SIN: 10_000_000, SQU: 2_000_000, TRI: 2_000_000, HALF: 2_000_000, POS: 2_000_000, RAMP: 200_000 },
     minHz: 1,
     duty: { min: 1, max: 100, step: 0.1 },
     levels: false, amplitude: true, counts: 66000,
+    channels: 2, bode: true, interleave: true, depths: MEM_DEPTHS,
   },
 };
+
+// Controls a model can't use stay on screen, disabled with one of these as the reason.
+export const oneInput = (model: Model) => MODELS[model].channels === 1;
+export const ONE_INPUT = 'The ZT702S has one input';
+export const SQUARE_ONLY = 'The ZT702S generator plays a square only';
+export const NO_BODE = 'Bode needs a sine generator and CH2: the ZT702S has neither';
 
 // "0.21.9" ≥ "0.21.8"; an unknown version counts as old.
 export function fwAtLeast(fw: string | undefined, min: string): boolean {
@@ -435,6 +456,11 @@ export const DEC_PROTOCOLS: readonly DecProtocol[] = [
   { id: 'MDIO', label: 'MDIO', fw: 'v023', lines: 'both', fields: ['src'], labels: { src: 'MDC' } },
 ];
 export const decProtocols = (fw: string | undefined) => DEC_PROTOCOLS.filter((p) => fwHas(fw, p.fw));
+// One input (ZT702S): protocols on both lines and sources other than CH1 are refused (-221).
+export const decOptions = (f: DecField & { kind: 'choice' }, model: Model): (Opt & { disabled?: boolean; title?: string })[] =>
+  oneInput(model) && /:(SOUR|SDA|SCLK)$/.test(f.path)
+    ? f.options.map((o) => (o.id === 'CHAN1' ? o : { ...o, disabled: true, title: ONE_INPUT }))
+    : [...f.options];
 export const decProtocol = (id: string) => DEC_PROTOCOLS.find((p) => p.id === id);
 
 export const decReadFields = (p: DecProtocol): DecKey[] => [...p.fields, 'thr1', 'thr2', 'hystMode', 'hyst'];

@@ -1,6 +1,7 @@
 import { clsx } from 'clsx';
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { ONE_INPUT, oneInput } from '../device';
 import { approxFreq, stdDev, type MeasKey, type MeasStat } from '../dsp';
 import { fmtStable } from '../format';
 import * as io from '../io';
@@ -156,15 +157,19 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
   useFrameTick();
   const picks = useDev((st) => st.scopeMeas);
   const { on, op } = useSources();
+  const one = oneInput(useDev((st) => st.model)); // ZT702S: no CH2 and MATH columns
+  const srcs: Src[] = one ? [0] : [0, 1, 2];
+  // ZT702S: CH2/MATH picks saved with a two-channel meter can't be unticked here: they don't count, and the next tick drops them.
+  const shown = one ? picks.filter((p) => p.startsWith('0:')) : picks;
   const fcnt = useDev((st) => st.scopeStatus.fcnt);
-  const full = picks.length >= MEAS_MAX;
+  const full = shown.length >= MEAS_MAX;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   const toggle = (p: MeasPick) => {
-    const next = picks.includes(p) ? picks.filter((x) => x !== p) : [...picks, p];
+    const next = shown.includes(p) ? shown.filter((x) => x !== p) : [...shown, p];
     useDev.getState().set({ scopeMeas: MEAS_PICKS.filter((x) => next.includes(x)) });
   };
   return (
@@ -172,21 +177,23 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
       <div role="dialog" aria-label="Measurements" className="rounded-lg border border-border bg-panel p-3" onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-center justify-between gap-4">
           <h2 className="text-sm font-semibold">
-            Measurements <span className={clsx('font-normal', full ? 'text-amber' : 'text-muted')}>· {picks.length}/{MEAS_MAX}{full && ': untick one to add another'}</span>
+            Measurements <span className={clsx('font-normal', full ? 'text-amber' : 'text-muted')}>· {shown.length}/{MEAS_MAX}{full && ': untick one to add another'}</span>
           </h2>
           <button aria-label="Close" onClick={onClose} className="text-muted hover:text-fg"><X size={16} /></button>
         </div>
         <table className="font-mono text-xs">
           <thead>
-            <tr><th />{([0, 1, 2] as const).map((i) => (
+            <tr><th />{srcs.map((i) => (
               <th key={i} className="px-2 pb-1 text-left font-bold" style={{ color: srcColor(i) }}>{srcName(i)}{!on[i] && <span className="font-normal text-muted"> (off)</span>}</th>
             ))}</tr>
           </thead>
           <tbody>
             {KINDS.map((k) => (
               <tr key={k}>
-                <td className="pr-2 text-muted" title={SPECS[k].hint}>{SPECS[k].l}</td>
-                {([0, 1, 2] as const).map((i) => {
+                {one && !MEAS_PICKS.includes(`0:${k}` as MeasPick) // phase/delay: CH2 against CH1
+                  ? <td className="pr-2 text-muted opacity-40" title={ONE_INPUT}>{SPECS[k].l}</td>
+                  : <td className="pr-2 text-muted" title={SPECS[k].hint}>{SPECS[k].l}</td>}
+                {srcs.map((i) => {
                   const p = `${i}:${k}` as MeasPick, picked = picks.includes(p);
                   if (!MEAS_PICKS.includes(p)) return <td key={i} />; // phase/delay: CH2 against CH1, no CH1 box
                   return (

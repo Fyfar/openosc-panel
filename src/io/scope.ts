@@ -1,5 +1,5 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
-import { fwHas, isBand, LINK_LABEL, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
+import { fwHas, isBand, LINK_LABEL, oneInput, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
 import { addMeas, mathFrame, type MathOp, measure, phaseDelay, refsFromCsv, xyPair, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
 import { sleep, type Reply, type Run } from '../link';
 import { sigrokSession } from '../srzip';
@@ -36,12 +36,14 @@ export function freezeRef(ch: 0 | 1) {
 
 export const clearRef = (ch: 0 | 1) => { scopeData.refs = withRef(ch, null); };
 
-// The app's own scope CSV: fills the slots it has a column for, keeps the others. Returns the refusal, if any.
-export function loadRefCsv(text: string) {
+// The app's own scope CSV: fills the slots it has a column for, keeps the others. `skipped`: a CH2 column
+// a one-input board (ZT702S) has no channel for.
+export function loadRefCsv(text: string): { error: string } | { skipped: boolean } {
   const r = refsFromCsv(text);
-  if ('error' in r) return r.error;
-  scopeData.refs = [r.refs[0] ?? scopeData.refs[0], r.refs[1] ?? scopeData.refs[1]];
-  return null;
+  if ('error' in r) return r;
+  const skipped = oneInput(get().model) && !!r.refs[1];
+  scopeData.refs = [r.refs[0] ?? scopeData.refs[0], skipped ? scopeData.refs[1] : r.refs[1] ?? scopeData.refs[1]];
+  return { skipped };
 }
 const LIVE_PTS = 1024; // ~screen width
 // X-Y needs one sample per point, not columns: 8192 read in 46 ms vs PEAK 1024's 39 ms (ZT703S 0.21.19,

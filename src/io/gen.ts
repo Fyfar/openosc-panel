@@ -49,12 +49,12 @@ function parseLevels([prof, low, high, drive]: string[], g: Gen): Partial<Gen> {
 
 // Never throws: a failed read leaves the store as it is.
 export async function readGen(force = false) {
-  const { levels } = MODELS[get().model];
-  const extra = levels ? ['SOUR:LEV:PROF?', 'SOUR:LEV:LOW?', 'SOUR:LEV:HIGH?', 'SOUR:SQU:DRIV?'] : ['SOUR:VOLT?'];
+  const { levels, amplitude } = MODELS[get().model];
+  const extra = levels ? ['SOUR:LEV:PROF?', 'SOUR:LEV:LOW?', 'SOUR:LEV:HIGH?', 'SOUR:SQU:DRIV?'] : amplitude ? ['SOUR:VOLT?'] : [];
   const r = await link.texts(['SOUR:FUNC?', 'SOUR:FREQ?', 'SOUR:PULS:DCYC?', 'OUTP?', 'OUTP:STAR?', ...extra]).catch(() => null);
   if (!r) return;
   const [func, freq, duty, out, star] = r, g = get().gen;
   const shape = SHAPES.find((s) => func.toUpperCase().startsWith(s.id))?.id ?? g.shape;
-  const model = levels ? parseLevels(r.slice(5), g) : { amp: finite(r[5], g.amp) };
+  const model = levels ? parseLevels(r.slice(5), g) : amplitude ? { amp: finite(r[5], g.amp) } : {};
   remote('gen', { shape, freq: finite(freq, g.freq), duty: finite(duty, g.duty), out: on(out), startup: star.toUpperCase().startsWith('REST'), ...model }, force);
 }
