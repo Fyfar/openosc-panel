@@ -1,6 +1,6 @@
 # OpenOSC Panel
 
-**Your ZOYI ZT703S on OpenOSC firmware, driven from the browser.** Oscilloscope, signal
+**Your ZOYI ZT703S, ZT702S or ZT706S on OpenOSC firmware, driven from the browser.** Oscilloscope, signal
 generator, Bode plotter and multimeter on a big screen, over USB or Wi-Fi. No drivers, no
 install, no backend. Your data never leaves your machine.
 
@@ -36,7 +36,7 @@ device in, then pick one:
 Then click **Connect device** and choose the meter's serial port.
 
 **Over Wi-Fi** any browser works, Safari and every browser on iPhone and iPad included. You need
-the ZT703S / ZT706S Wireless Module with **Wi-Fi SCPI** on (*Settings → Wireless Module*). Pick
+the OpenOSC Wireless Module with **Wi-Fi SCPI** on (*Settings → Wireless Module*). Pick
 **Wi-Fi** in the panel and it opens the panel your module serves,
 [`http://openosc.local/panel/`](http://openosc.local/panel/), which connects over Wi-Fi. One
 wireless client at a time; USB takes priority. A dropped connection comes back by itself, and on
@@ -140,6 +140,10 @@ OpenOSC 0.23.7 or newer the status bar shows the signal level and warns you when
   0.23). Older or unrecognised firmware gets a warning before connecting, and features it lacks
   stay off. The **ZT706S** should work too, but nobody has tried it on real hardware yet. Reports
   welcome.
+- The one-channel **ZT702S / XE-702S** works with the
+  [ZT702S port of OpenOSC](https://github.com/bve/OpenOSC-ZT702S) (0.23.19-702s or newer): one input, a
+  square-only generator (0.1 Hz to 5 MHz) at a fixed logic level of about 3 V, no Bode. What it lacks stays
+  on screen, greyed out, with a tooltip saying why. Tested by a ZT702S owner; reports welcome.
 - **The latest OpenOSC is recommended.** From 0.21.9 the scope updates about three times faster,
   short glitches stay visible on long captures, and the measurements come from the device
   itself. 0.22.12 speeds up the scope again and lets you set up the decoder from the panel.
@@ -224,7 +228,7 @@ Ko-fi doesn't work in my country, so these are the options that do:
 If none of these work for you, that's fine. Money isn't the only way to help:
 
 - Tell me what broke. A bug report with your meter model and firmware version is worth more than a coffee.
-- Try it on a ZT706S or on firmware I haven't tested. My bench only has a ZT703S.
+- Try it on a ZT706S, a ZT702S or on firmware I haven't tested. My bench only has a ZT703S.
 - Tell other owners of these meters that it exists.
 - Send a small pull request: a typo, a doc fix, anything.
 
