@@ -159,15 +159,17 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
   const { on, op } = useSources();
   const one = oneInput(useDev((st) => st.model)); // ZT702S: no CH2 and MATH columns
   const srcs: Src[] = one ? [0] : [0, 1, 2];
+  // ZT702S: CH2/MATH picks saved with a two-channel meter can't be unticked here: they don't count, and the next tick drops them.
+  const shown = one ? picks.filter((p) => p.startsWith('0:')) : picks;
   const fcnt = useDev((st) => st.scopeStatus.fcnt);
-  const full = picks.length >= MEAS_MAX;
+  const full = shown.length >= MEAS_MAX;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   const toggle = (p: MeasPick) => {
-    const next = picks.includes(p) ? picks.filter((x) => x !== p) : [...picks, p];
+    const next = shown.includes(p) ? shown.filter((x) => x !== p) : [...shown, p];
     useDev.getState().set({ scopeMeas: MEAS_PICKS.filter((x) => next.includes(x)) });
   };
   return (
@@ -175,7 +177,7 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
       <div role="dialog" aria-label="Measurements" className="rounded-lg border border-border bg-panel p-3" onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-center justify-between gap-4">
           <h2 className="text-sm font-semibold">
-            Measurements <span className={clsx('font-normal', full ? 'text-amber' : 'text-muted')}>· {picks.length}/{MEAS_MAX}{full && ': untick one to add another'}</span>
+            Measurements <span className={clsx('font-normal', full ? 'text-amber' : 'text-muted')}>· {shown.length}/{MEAS_MAX}{full && ': untick one to add another'}</span>
           </h2>
           <button aria-label="Close" onClick={onClose} className="text-muted hover:text-fg"><X size={16} /></button>
         </div>
