@@ -84,13 +84,16 @@ Module; older module firmware answers only the first connection after pairing.
   polarity, the levels and a time limit like `50us` (OpenOSC 0.21.19 or newer).
 - **Protocol decoder:** pick the protocol and its settings in the panel's Decoder workspace (UART,
   I²C, SPI, CAN and CAN FD, LIN, RS-232, RS-485/422, DMX512, and from OpenOSC 0.23.7 also 1-Wire,
-  Modbus RTU, WS2812, IR and MDIO). Every decoded event lands in a table you can filter, and you can
-  save the meter's own CSV. Needs OpenOSC 0.22.12 or newer; on older firmware you set the decoder up
+  Modbus RTU, WS2812, IR and MDIO). Every decoded event lands in a table you can filter (WS2812 LEDs
+  show their number and colour), and you can save the meter's own CSV. Needs OpenOSC 0.22.12 or newer; on older firmware you set the decoder up
   on the meter and the panel shows its results.
 - **Two reference traces:** freeze the trace on screen, or load a CSV you exported earlier, and
   compare it with the live signal.
 - **Export the full capture record**, not just what's on screen: as CSV, or as a PulseView (.sr)
-  session that opens in PulseView and sigrok-cli as is. A PNG of the screen is one click too.
+  session that opens in PulseView and sigrok-cli as is. A PNG of the screen, with the readouts and
+  cursor values, is one click too.
+- **Smooth fast traces:** when samples are wider apart than a pixel, the trace is drawn with Sinc as
+  on the meter, or Spline or Linear if you prefer (Acquisition → Interpolation).
 - **XY mode:** plot CH2 against CH1 for Lissajous figures, component curves or vector art. Anything with
   two analog outputs can draw on it, like a clock face from an ESP32 driving its two DACs into CH1 and CH2.
   Dots or lines; needs both channels on and OpenOSC 0.21.9 or newer.
@@ -178,8 +181,8 @@ The stock firmware has no remote control, so the panel can't connect to it. Two 
   device. The generator keeps running across the switch.
 - The multimeter recording is kept until you press **Clear data**. At 1.8 million readings
   logging stops: export the CSV, then clear to start a new one.
-- The panel remembers its own view settings between visits: colour theme, scope cursors and open
-  sidebar sections, FFT window/scale/span, the Bode range and points, and the multimeter chart's time
+- The panel remembers its own view settings between visits: colour theme, scope cursors, trace
+  interpolation and open sidebar sections, FFT window/scale/span, the Bode range and points, and the multimeter chart's time
   window and manual Y range. The device's settings stay on the device. The multimeter recording is
   saved too; scope captures and Bode results start fresh.
 - Each online launch loads the latest version. If a new one comes out while the panel is open,
