@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decOptions, decProtocols, decReadFields, decRefusal, decValue, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
-import { decDiff, decMatch, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
+import { decDiff, decMatch, parseDecCsv, parseDecRes, ws2812Led } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, addStat, pointTime, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
+import { addMeas, addStat, pointTime, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, interpAt, trigShift, INTERPS, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
 import { loadRefCsv, parseFrame, parseMeas, scopeCsv, scopeData, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
@@ -706,6 +706,13 @@ checks += 6;
   assert.deepEqual(screenWindow(65536, 1e-7, 0, s), at(31767, 33767), 'untriggered: the pretrigger point, as a triggered record (32767)');
   assert.deepEqual(screenWindow(65536, 1e-7, -1e-7 * 32767, s), at(31767, 33767), 'triggered at the pretrigger point: the same window');
   assert.deepEqual(screenWindow(65536, 1e-7, -1e-21, s), at(31767, 33767), 'origin rounding dust is untriggered');
+  // A reference (trigger-relative time) on an untriggered trace (xorigin 0: time 0 = the record's start): the screen
+  // starts pos·len before the trigger point either way (limitations.md: REF not drawn / blinking with the level off).
+  for (const origin0 of [0, -1e-7 * 30000]) {
+    const w = screenWindow(65536, 1e-7, origin0, s), f = { ch: 0 as const, seq: 1, xinc: 1e-7, xorig: origin0 + 1e-7 * w.first, volts: new Float32Array(w.end - w.first), win: { ...w, interval: 1e-7 } };
+    near(f.xorig + (w.start - w.first) * 1e-7 - trigShift(f, 65536, 50), -1e-4, 1e-12, `screen start in trigger time, origin0 ${origin0}`);
+  }
+  checks += 2;
   // Bench 0.30.0: a stopped record viewed at a slower timebase: all of it, at its place on the longer screen.
   const rounded = (w: ReturnType<typeof screenWindow>) => [w.first, w.end, Math.round(w.start * 1e6) / 1e6, Math.round(w.len * 1e6) / 1e6];
   assert.deepEqual(rounded(screenWindow(1000, 1e-7, 0, s)), [0, 1000, -501, 2000], 'record shorter than the screen: its pretrigger point (499) centred, untriggered');
@@ -1177,7 +1184,7 @@ for (const [args, want] of [
 // is dropped, never handed to a view that would draw or sweep with it ---
 {
   const good = {
-    cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], trendWin: 600,
+    cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], scopeInterp: 'spline', trendWin: 600,
     trendY: { key: 'VDC V', lo: -1, hi: 2.5 }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
     workspace: { dmm: 'live', scope: 'trace' },
   };
@@ -1188,7 +1195,7 @@ for (const [args, want] of [
     checks++;
   }
   const bad = {
-    cursors: 'X', fftWin: 'KAISER', fftScale: 'dB', fftSpan: 'HALF', scopeFolds: ['persistence'], trendWin: 30,
+    cursors: 'X', fftWin: 'KAISER', fftScale: 'dB', fftSpan: 'HALF', scopeFolds: ['persistence'], scopeInterp: 'cubic', trendWin: 30,
     trendY: { key: 'VDC V', lo: 2, hi: 1 },
   };
   assert.deepEqual(parsePrefs(JSON.stringify(bad)), { scopeFolds: [] }, 'values this build does not offer are dropped');
@@ -1487,6 +1494,38 @@ for (const [type, volts, junction, what] of [
   const [s1] = ref(scopeCsv([sq])), mid = Math.round(-s1!.xorig / s1!.xinc);
   assert.deepEqual(Array.from(s1!.volts.subarray(mid, mid + 20), (v) => +v.toFixed(2)), Array.from(sq.volts.subarray(mid, mid + 20), (v) => +v.toFixed(2)), '10 MHz square at 5 ns: a period reads back sample for sample');
   checks += 5;
+}
+
+{ // Trace interpolation (the meter's kernels): samples kept, flat stays flat, a 5-points-a-period sine
+  // (GitHub #34: 20 MHz at 100 MSa/s) within bounds per mode, narrower kernels where the taps run out.
+  const P = 5, n = 60, sine = Float32Array.from({ length: n }, (_, i) => Math.sin((2 * Math.PI * i) / P + 0.3));
+  const worst = (mode: (typeof INTERPS)[number]) => {
+    let e = 0;
+    for (let i = 10; i < n - 10; i++) for (let j = 0; j < 32; j++) e = Math.max(e, Math.abs(interpAt(sine, i, j / 32, mode) - Math.sin((2 * Math.PI * (i + j / 32)) / P + 0.3)));
+    return e;
+  };
+  const err = { linear: worst('linear'), sinc: worst('sinc'), spline: worst('spline') };
+  console.log(`interpolation: worst error on 5 points a period ${Object.entries(err).map(([k, v]) => `${k} ${(100 * v).toFixed(1)} %`).join(', ')}`);
+  assert.ok(err.sinc < 0.02 && err.spline < 0.08 && err.linear > 0.15, `sine error bounds: ${JSON.stringify(err)}`);
+  for (const m of INTERPS) for (let i = 0; i < n - 1; i++) near(interpAt(sine, i, 0, m), sine[i], 1e-6, `${m} keeps sample ${i}`);
+  const flat = new Float32Array(20).fill(0.7);
+  for (const m of INTERPS) for (let i = 0; i < 19; i++) near(interpAt(flat, i, 0.37, m), 0.7, 1e-6, `${m} flat at ${i}`);
+  // Sample 2: too few taps before for Sinc (needs 3), enough for Spline; sample 0 and the last gap: Linear.
+  near(interpAt(sine, 2, 0.4, 'sinc'), interpAt(sine, 2, 0.4, 'spline'), 1e-12, 'Sinc narrows to Spline near the start');
+  near(interpAt(sine, n - 4, 0.4, 'sinc'), interpAt(sine, n - 4, 0.4, 'spline'), 1e-12, 'Sinc narrows to Spline near the end');
+  near(interpAt(sine, 0, 0.4, 'sinc'), interpAt(sine, 0, 0.4, 'linear'), 1e-12, 'first gap: Linear');
+  near(interpAt(sine, n - 2, 0.4, 'spline'), interpAt(sine, n - 2, 0.4, 'linear'), 1e-12, 'last gap: Linear');
+  assert.notEqual(interpAt(sine, 20, 0.4, 'sinc'), interpAt(sine, 20, 0.4, 'spline'), 'Sinc is not Spline in the middle');
+  checks += 6;
+}
+
+{ // WS2812 pixels as the meter's table shows them: LED number in decimal, GRB on the wire → #RRGGBB.
+  const ev = (kind: string, id: string, hex: string) => ({ start: 0, kind, id, hex, ascii: '', flags: '', extra: {} });
+  assert.deepEqual(ws2812Led(ev('ws2812_led', '000C', 'FF 10 0a')), { led: 12, rgb: '#10FF0A' }, 'G R B → #RRGGBB, LED 0x0C = 12');
+  assert.equal(ws2812Led(ev('ws2812_led', '0001', 'FF 10')), null, 'a partial pixel stays raw');
+  assert.equal(ws2812Led(ev('uart_data', '', 'FF 10 0A')), null, 'only WS2812 pixels');
+  assert.ok(decMatch(ev('ws2812_led', '000C', 'FF 10 0A'), '#10ff0a', false) && decMatch(ev('ws2812_led', '000C', 'FF 10 0A'), 'led 12', false), 'filter by colour and LED');
+  checks += 4;
 }
 
 console.log(`check-logic: ${checks} checks passed`);

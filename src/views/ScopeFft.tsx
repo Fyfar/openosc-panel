@@ -33,7 +33,7 @@ const LEVEL: Record<FftScale, Level> = {
 const count = (n: number) => n.toLocaleString('en-US');
 const NOTE: Record<FftNote, string> = {
   partial: 'Analysing the middle {n} % of the screen. For all of it: Analyze → Acquisition → Deep memory → "Longer record" on the device.',
-  partialLink: `Analysing the middle {a} of the {s} on screen (${count(io.WIRELESS_FFT_MAX)} samples over {link}, USB up to ${count(io.FFT_MAX)}).`,
+  partialLink: `Analysing the middle {a} of the {s} on screen (${count(io.WIRELESS_FFT_MAX)} samples over {link} while running; stopped or over USB up to ${count(io.FFT_MAX)}).`,
   clipped: 'Signal clipped: some peaks are false. Raise volts/div or move the trace.',
   small: 'Signal small: weak peaks may be false. Lower volts/div.',
   few: 'Too few samples: use a slower timebase.',
@@ -105,7 +105,7 @@ function useSpectrum() {
 function notes({ f, swing, vd, peak, spanHz }: Model): string[] {
   if (!f) return [];
   const samples = f.volts.length, screen = f.screen ?? samples, via = useDev.getState().via;
-  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: via !== 'usb' });
+  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: via !== 'usb' && samples <= io.WIRELESS_FFT_MAX });
   return ids.map((id) => NOTE[id].replace('{n}', String(Math.round((100 * samples) / screen)))
     .replace('{a}', fmtTime(samples * f.xinc)).replace('{s}', fmtTime(screen * f.xinc)).replace('{link}', LINK_LABEL[via]));
 }

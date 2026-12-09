@@ -1,8 +1,8 @@
 import { clsx } from 'clsx';
 import { AudioWaveform, ChevronDown, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, ImageDown, Keyboard, Layers, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { genHalvesScope, HALVED_NOTE, interleaveBlockers, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
-import { approxFreq, type Refs } from '../dsp';
+import { genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
+import { approxFreq, type Interp, type Refs } from '../dsp';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
 import { mathShown, useDev, type Channel, type CursorMode, type State } from '../store';
@@ -15,7 +15,7 @@ import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
 import { MATH_COLOR, MathControls, MathFold, mathLabel } from './ScopeMath';
 import { ScopeOverview } from './ScopeOverview';
 import { useShown, useXyGuard, XyControls } from './ScopeXy';
-import { draw, hasT, hasV, isRolling, timeWindow, type Cur, type CurLine } from './scopeCanvas';
+import { draw, hasT, hasV, timeWindow, type Cur, type CurLine } from './scopeCanvas';
 
 const CURSOR_OPTS: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: 'Off' }, { id: 'T', label: 'Time' }, { id: 'V', label: 'Level' }, { id: 'TV', label: 'Both' }];
 const CURSOR_CLASS: Record<CursorMode, string | false> = { OFF: false, T: 'cursor-ew-resize', V: 'cursor-ns-resize', TV: 'cursor-crosshair' };
@@ -55,7 +55,7 @@ export function Scope() {
   const auto = async () => { setToast('Auto setup… (frame reads paused)'); say(await io.scopeAuto(), 4000); };
   const closePicker = useCallback(() => setPicking(false), []);
   const save = async (fmt: ExportFmt) => {
-    if (fmt === 'png') return savePng(canvas.current!, showFft ? fftCanvas.current : null);
+    if (fmt === 'png') return savePng(canvas.current!, showFft ? fftCanvas.current : null, cur.current, shownCursors);
     setToast('Fetching full record…');
     await io.exportScope(fmt);
     setToast(null);
@@ -306,6 +306,7 @@ function Sidebar({ s, set, setCh, say }: {
   const folds = [useFold('ch0'), useFold('ch1')];
   const acq = useFold('acq');
   const srate = useDev((st) => st.scopeStatus.srate);
+  const interp = useDev((st) => st.scopeInterp);
   return (
     <aside className="space-y-2">
       {([0, 1] as const).map((i) => {
@@ -320,7 +321,7 @@ function Sidebar({ s, set, setCh, say }: {
       <MathFold />
       <HorizontalFold />
       <TriggerFold say={say} />
-      <Fold title="Acquisition" summary={`${(s.mdepth / 1024).toFixed(0)}K · ${fmtSps(srate)}${s.roll ? ' · roll' : ''}`} {...acq}>
+      <Fold title="Acquisition" summary={`${(s.mdepth / 1024).toFixed(0)}K · ${fmtSps(srate)}${s.roll ? ' · roll' : ''}${interp === 'sinc' ? '' : ` · ${interp}`}`} {...acq}>
         <AcquisitionBody s={s} set={set} />
       </Fold>
     </aside>
@@ -342,6 +343,7 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
       <Row label="Sample rate"><span className="font-mono">{fmtSps(status.srate)}</span></Row>
       {halved && <p className="flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {HALVED_NOTE}</p>}
       <Toggle label="Roll mode (slow timebases)" on={s.roll} onChange={(roll) => set({ roll })} />
+      <Interpolation />
       <Row label="CH1 interleave">
         <Seg
           size="xs" value={interleave ? s.interleave : 'OFF'} onChange={(interleave) => set({ interleave })}
@@ -356,6 +358,26 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
   );
 }
 
+const INTERP_OPTS: { id: Interp; label: string }[] = [{ id: 'linear', label: 'Linear' }, { id: 'sinc', label: 'Sinc' }, { id: 'spline', label: 'Spline' }];
+
+// App-only (never sent): the meter's own choice has no SCPI.
+function Interpolation() {
+  const interp = useDev((st) => st.scopeInterp);
+  return <>
+    <Row label="Interpolation"><Seg size="xs" value={interp} options={INTERP_OPTS} onChange={(scopeInterp) => useDev.getState().set({ scopeInterp })} /></Row>
+    <p className="text-[11px] text-muted">Between samples on fast timebases or zoomed in. Meter default: Sinc.</p>
+  </>;
+}
+
+// The cursor readouts (panel and PNG): ΔT and 1/ΔT, ΔV per channel on.
+function cursorCells(mode: CursorMode, c: Cur, s: State['scope'], zoom: State['zoom']) {
+  const dt = Math.abs((c.b - c.a) * timeWindow(s, io.scopeData.frames[0], zoom).span);
+  const cells: { key: string; l: string; v: number; unit: string }[] = [];
+  if (hasT(mode)) cells.push({ key: 'dt', l: 'ΔT', v: dt, unit: 's' }, { key: '1dt', l: '1/ΔT', v: dt ? 1 / dt : NaN, unit: 'Hz' });
+  if (hasV(mode)) s.ch.forEach((ch, i) => ch.on && cells.push({ key: `dv${i}`, l: `ΔV CH${i + 1}`, v: Math.abs(c.yb - c.ya) * 8 * vdiv(ch), unit: 'V' }));
+  return cells;
+}
+
 // A cursor drag re-renders only this panel, not the whole Scope view.
 function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDrag: React.RefObject<() => void>; onPick: () => void }) {
   const s = useDev((st) => st.scope);
@@ -365,9 +387,6 @@ function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDr
   const [, setDragTick] = useState(0);
   useEffect(() => { onDrag.current = () => setDragTick((t) => t + 1); }, [onDrag]);
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per readout (fmtStable)
-  const f0 = io.scopeData.frames[0];
-  const c = cur.current;
-  const dt = (c.b - c.a) * timeWindow(s, f0, zoom).span;
   const fmt = (key: string, v: number, unit: string, digits: number) => {
     const r = fmtStable(v, unit, digits, exps.current.get(key));
     exps.current.set(key, r.exp);
@@ -384,8 +403,7 @@ function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDr
         {fft && <SpectrumReadout />}
         {cursors !== 'OFF' && (
           <Columns className="border-t border-border pt-1.5 text-accent" head={<span className="font-bold" title="drag the lines on the plot">CUR</span>}>
-            {hasT(cursors) && [<M key="dt" l="ΔT" v={fmt('dt', Math.abs(dt), 's', 4)} />, <M key="1dt" l="1/ΔT" v={fmt('1dt', dt ? 1 / Math.abs(dt) : NaN, 'Hz', 4)} />]}
-            {hasV(cursors) && s.ch.map((ch, i) => ch.on && <M key={i} l={`ΔV CH${i + 1}`} v={fmt(`dv${i}`, Math.abs(c.yb - c.ya) * 8 * vdiv(ch), 'V', 4)} />)}
+            {cursorCells(cursors, cur.current, s, zoom).map((m) => <M key={m.key} l={m.l} v={fmt(m.key, m.v, m.unit, 4)} />)}
           </Columns>
         )}
       </div>
@@ -433,10 +451,10 @@ function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.
       raf = requestAnimationFrame(loop);
       const st = useDev.getState(), c = ref.current!, k = cur.current;
       const math = mathShown(st), zoom = io.heldZoom(st);
-      const now = [io.scopeData.frames, io.scopeData.refs, io.scopeData.math, math, st.math, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
+      const now = [io.scopeData.frames, io.scopeData.refs, io.scopeData.math, math, st.math, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.scopeInterp, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
       if (now.every((v, i) => v === last[i])) return;
       last = now;
-      draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? st.xyStyle : null, zoom);
+      draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? st.xyStyle : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
@@ -450,11 +468,11 @@ function fmtSps(r: number) {
 
 // The plot as on screen (FFT too when shown) on the plot's background, with the settings, basic
 // readouts per channel and the notes for readings known to be off written below.
-function savePng(trace: HTMLCanvasElement, spectrum: HTMLCanvasElement | null) {
+function savePng(trace: HTMLCanvasElement, spectrum: HTMLCanvasElement | null, cur: Cur, cursors: CursorMode) {
   const dpr = devicePixelRatio || 1, pad = 8 * dpr, row = 16 * dpr, W = trace.width;
   const out = document.createElement('canvas'), g = out.getContext('2d')!;
   g.font = FONT(dpr);
-  const lines = pngLines(g, W - 2 * pad, spectrum !== null);
+  const lines = pngLines(g, W - 2 * pad, spectrum !== null, cur, cursors);
   const top = trace.height + (spectrum?.height ?? 0);
   out.width = W; // resizing resets the context
   out.height = top + lines.length * row + 2 * pad;
@@ -467,7 +485,7 @@ function savePng(trace: HTMLCanvasElement, spectrum: HTMLCanvasElement | null) {
   out.toBlob((b) => b && io.download(`scope-${Date.now()}.png`, b), 'image/png');
 }
 
-function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) {
+function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, cur: Cur, cursors: CursorMode) {
   const { scope: s, scopeStatus, xy } = useDev.getState();
   const lines: { text: string; color: string }[] = [], notes: string[] = [];
   const add = (parts: string[], sep: string, color: string) => { for (const text of wrap(g, parts, sep, width)) lines.push({ text, color }); };
@@ -488,6 +506,8 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
   const st = useDev.getState();
   if (mathShown(st)) add([mathLabel(st.math)], ' ', colors().math);
   if (!xy) io.scopeData.refs.forEach((r, i) => r && add([`R${i + 1} (dashed): reference on CH${i + 1}'s scale`], ' ', colors().ch[i]));
+  const cells = cursorCells(cursors, cur, s, io.heldZoom(st));
+  if (cells.length) add(['CUR', ...cells.map((m) => `${m.l} ${fmtStable(m.v, m.unit, 4).text}`)], '   ', colors().accent);
   if (withFft) {
     const fft = fftPngText();
     add(fft.cells, '   ', colors().fft);

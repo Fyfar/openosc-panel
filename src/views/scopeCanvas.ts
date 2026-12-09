@@ -1,15 +1,12 @@
 // The Y-T trace canvas: grid, traces, level and trigger markers, cursors (X-Y: ScopeXy's drawXy).
 // Pure drawing from the frames and settings it is given; Scope's useDrawLoop decides when.
-import { decidesHigh, isBand, TIMEBASES, vdiv } from '../device';
-import { pointTime, triggered, type Frame, type RecordWindow, type Refs } from '../dsp';
+import { decidesHigh, isBand, isRolling, TIMEBASES, vdiv } from '../device';
+import { interpAt, pointTime, triggered, trigShift, type Frame, type Interp, type RecordWindow, type Refs } from '../dsp';
 import type { Channel, CursorMode, State, XyStyle } from '../store';
 import { colors } from '../theme';
 import { strokeGrid } from '../ui';
 import { drawXy } from './ScopeXy';
 
-// Roll runs with Auto sweep from 200 ms/div (wiki: Oscilloscope → Roll mode), Edge trigger only
-// (firmware request.hpp rolling(): a qualified type takes finite records).
-export const isRolling = (s: State['scope']) => s.roll && s.sweep === 'AUTO' && TIMEBASES[s.tb] >= 0.2 && s.trig.type === 'EDGE';
 
 // Cursor lines: time a/b and level ya/yb, normalized to the plot (0 = left / top).
 export type CurLine = 'a' | 'b' | 'ya' | 'yb';
@@ -22,7 +19,7 @@ type MathTrace = { frame: Frame | null } & State['math'];
 type Zoom = State['zoom']; // a stopped record's (io heldZoom), else null
 
 // xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors, no references, no MATH).
-export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null, zoom: Zoom) {
+export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null, zoom: Zoom, interp: Interp, samples: number) {
   const dpr = devicePixelRatio || 1;
   const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
   if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -34,7 +31,7 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], r
     return;
   }
 
-  drawTraces(g, W, H, s, frames, refs, math, zoom, dpr);
+  drawTraces(g, W, H, s, frames, refs, math, zoom, interp, samples, dpr);
   drawMarkers(g, W, H, s, trigX(s, frames[0], zoom), dpr);
   if (math) marker(g, 0, clampY(yAt(H, math.scale, math.offsetDiv)(0), H), colors().math, 'M', 'right', dpr);
   if (!frames.length) waiting(g, W, H, dpr);
@@ -42,14 +39,17 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], r
 }
 
 // Bottom up: references (each on its channel's scale whether that channel is on or not), CH1/CH2, MATH.
+// References keep trigger-relative time: on an untriggered trace they are placed by its pretrigger point (`samples`:
+// the record's length, 0 unknown: unshifted).
 // io.fetchChannel returns the 10-div screen window (or the whole record when it's shorter), or the zoom's.
-function drawTraces(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, zoom: Zoom, dpr: number) {
+function drawTraces(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, zoom: Zoom, interp: Interp, samples: number, dpr: number) {
   const f0 = frames[0], { t0, span } = timeWindow(s, f0, zoom);
+  const refT0 = t0 - (f0 && samples && !rolls(s, f0) ? trigShift(f0, samples, s.trig.pos) : 0);
   const gaps = zoom && f0?.win ? { ...f0.win, first: 0, end: zoom.samples, start: zoom.start, len: zoom.len } : f0?.win;
   if (gaps && !rolls(s, f0)) recordGaps(g, W, H, gaps, dpr);
-  for (const r of refs) if (r) drawTrace(g, W, H, r, yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', t0, span, dpr);
-  for (const f of frames) drawTrace(g, W, H, f, yOf(H, s.ch[f.ch]), colors().ch[f.ch], 'live', t0, span, dpr);
-  if (math?.frame) drawTrace(g, W, H, math.frame, yAt(H, math.scale, math.offsetDiv), colors().math, 'live', t0, span, dpr);
+  for (const r of refs) if (r) drawTrace(g, W, H, r, yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', refT0, span, interp, dpr);
+  for (const f of frames) drawTrace(g, W, H, f, yOf(H, s.ch[f.ch]), colors().ch[f.ch], 'live', t0, span, interp, dpr);
+  if (math?.frame) drawTrace(g, W, H, math.frame, yAt(H, math.scale, math.offsetDiv), colors().math, 'live', t0, span, interp, dpr);
 }
 
 function waiting(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {
@@ -137,31 +137,39 @@ const yAt = (H: number, vd: number, offsetDiv: number) => {
 };
 const yOf = (H: number, ch: Channel) => yAt(H, vdiv(ch), ch.offsetDiv);
 
-// Samples wider apart than a pixel (undecimated) are joined by lines: the device's default Linear (its
-// Sinc/Spline choice has no SCPI to read). Otherwise min/max of the samples (or PEAK buckets) per pixel column.
+// Samples wider apart than a pixel (undecimated) are joined in the chosen interpolation (the meter's default Sinc;
+// its own choice has no SCPI to read). Otherwise min/max of the samples (or PEAK buckets) per pixel column.
 // 'ref': a reference waveform, dimmed and dashed so it reads apart from the live trace of the same colour. A live
 // trace is read again for each window; a reference keeps its points, so zoomed in past them it is joined too:
 // as columns, a PEAK bucket holding an edge would fill its whole width from min to max (owner bench 0.38.0).
-function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, Y: (v: number) => number, color: string, style: 'live' | 'ref', t0: number, span: number, dpr: number) {
+function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, Y: (v: number) => number, color: string, style: 'live' | 'ref', t0: number, span: number, interp: Interp, dpr: number) {
   const ref = style === 'ref';
   g.strokeStyle = ref ? color + '73' : color; // 45 %: dimmer than the live trace (owner bench 0.38.0)
   g.lineWidth = (ref ? 1 : 1.3) * dpr;
   g.setLineDash(ref ? [4 * dpr, 3 * dpr] : []);
   g.beginPath(); // the first lineTo on an empty path is a moveTo (canvas spec)
   const sparse = (ref || (f.win && f.xinc < 1.5 * f.win.interval)) && (f.xinc / span) * W > 1;
-  if (sparse) joined(g, W, f, t0, span, Y);
+  if (sparse) joined(g, W, f, t0, span, Y, interp);
   else columns(g, W, H, f, t0, span, Y);
   g.stroke();
   g.setLineDash([]);
 }
 
-// Points on screen (and one past each edge) joined; a PEAK bucket is a stroke from its min to its max at its centre.
-function joined(g: CanvasRenderingContext2D, W: number, f: Frame, t0: number, span: number, Y: (v: number) => number) {
+// Points on screen (and one past each edge) joined, a point every ~2 px between them for Sinc/Spline. A PEAK bucket
+// is a stroke from its min to its max at its centre; WAV:VIEW? pairs of one sample each are samples (volts = their mean).
+// ponytail: the data read ends one sample past the screen, so the edge gaps narrow to Spline/Linear where the meter
+// (whole record) draws Sinc; pad the read and trim every consumer (measurements, FFT, MATH) to the screen if it shows.
+function joined(g: CanvasRenderingContext2D, W: number, f: Frame, t0: number, span: number, Y: (v: number) => number, interp: Interp) {
   const n = f.volts.length, x = (i: number) => ((pointTime(f, i) - t0) / span) * W;
   const first = Math.max(0, Math.floor((t0 - f.xorig) / f.xinc) - 1), end = Math.min(n, Math.ceil((t0 + span - f.xorig) / f.xinc) + 1);
+  const { lo, hi } = f, buckets = lo && hi && !(f.win && f.xinc < 1.5 * f.win.interval);
   for (let i = first; i < end; i++) {
-    if (f.lo && f.hi) { g.lineTo(x(i), Y(f.lo[i])); g.lineTo(x(i), Y(f.hi[i])); }
-    else g.lineTo(x(i), Y(f.volts[i]));
+    if (buckets) { g.lineTo(x(i), Y(lo[i])); g.lineTo(x(i), Y(hi[i])); continue; }
+    const x0 = x(i);
+    g.lineTo(x0, Y(f.volts[i]));
+    if (interp === 'linear' || i + 1 >= end) continue;
+    const dx = x(i + 1) - x0, steps = Math.ceil(dx / 2);
+    for (let k = 1; k < steps; k++) g.lineTo(x0 + (dx * k) / steps, Y(interpAt(f.volts, i, k / steps, interp)));
   }
 }
 
