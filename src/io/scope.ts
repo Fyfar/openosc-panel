@@ -56,9 +56,8 @@ export const FFT_MAX = 65536;
 const MEAS_MS = 300;
 
 // Wi-Fi / Bluetooth (Wireless Module, 0.22.20, 2 ch at 1 ms/div: 5–7.6 fps → 24): ~70 kB/s and ~13 ms a round trip.
-// - A running trace takes 320 pairs over Wi-Fi (the meter's own screen width; 512 dropped the owner's marginal
-//   link 3 times in a few minutes, 2026-12-09) and BLE_PTS over Bluetooth (512 ran 22–27 fps with FFT on, the
-//   same as Wi-Fi at 320: the meter's per-frame time, not the link, bounds it; 1024 tried, owner kept 512). Min/max
+// - A running trace takes 320 pairs over Wi-Fi (the meter's own screen width; 512 dropped a weak link) and 512 over
+//   Bluetooth (22–27 fps with FFT on, ZT703S 0.23.10: the meter's time a frame bounds it, not the link). Min/max
 //   pairs keep every glitch, only columns are coarser. A stopped record is read at LIVE_PTS.
 // - A preview pass queues WIRELESS_VIEWS reads, so the next request already waits at the meter while a reply
 //   travels: 1 → 2 → 3 queued = 61 → 44 → 35 ms a frame, every one a new record; 4 stalled. Only while records
