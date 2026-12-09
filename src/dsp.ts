@@ -18,6 +18,17 @@ export type Frame = {
 // rounding dust aside (screenWindow's test). Without a window: unknown, taken as none.
 export const triggered = (f: Frame) => !!f.win && Math.round((f.win.first * f.win.interval - f.xorig) / f.win.interval) > 0;
 
+// Where an untriggered record is placed as if triggered: its pretrigger point, where the firmware puts a triggered
+// record's trigger (trigger_record.cpp: (N − 1)·‰/1000, floored). `pos`: TRIG:POS in %.
+export const pretrigIdx = (samples: number, pos: number) => Math.floor(((samples - 1) * Math.round(pos * 10)) / 1000);
+
+// Seconds from frame f's time 0 to its trigger point: 0 when triggered (xorigin is trigger-relative); untriggered
+// (xorigin 0, time 0 = the record's start) the pretrigger point of its `samples`-long record. References keep
+// trigger-relative time, so they line up only after this shift.
+export function trigShift(f: Frame, samples: number, pos: number) {
+  return f.win && !triggered(f) ? f.xorig + (pretrigIdx(samples, pos) - f.win.first) * f.win.interval : 0;
+}
+
 // The time of point i: a PEAK bucket's at the centre of its samples, (stride − 1) / 2 past its first. WAV:VIEW? sends
 // pairs even for 1-sample buckets: those must land on their sample, as a WAV:FRAM? sample does (stopped zoom).
 export function pointTime(f: Frame, i: number) {
@@ -637,4 +648,40 @@ function readRow(line: string, r: number, width: number, times: Float64Array, co
     else times[r] = v;
   }
   return null;
+}
+
+// Drawing between samples, as the meter's ui/scope/interpolation.cpp: Sinc is an 8-tap Lanczos (a = 4, taps
+// −3…+4, each phase's weights summing to 1, 65 phases), Spline a Catmull-Rom cubic (−1…+2). Where the taps run
+// past the samples (the edges of the data read) Sinc narrows to Spline, Spline to Linear.
+export const INTERPS = ['linear', 'sinc', 'spline'] as const;
+export type Interp = (typeof INTERPS)[number];
+let sincTable: Float64Array | null = null; // 65 phases × 8 taps
+function sincWeights() {
+  if (sincTable) return sincTable;
+  sincTable = new Float64Array(65 * 8);
+  for (let p = 0; p <= 64; p++) {
+    let sum = 0;
+    for (let k = 0; k < 8; k++) {
+      const x = k - 3 - p / 64;
+      sincTable[p * 8 + k] = Math.abs(x) < 1e-12 ? 1 : (Math.sin(Math.PI * x) * Math.sin((Math.PI * x) / 4)) / ((Math.PI * Math.PI * x * x) / 4);
+      sum += sincTable[p * 8 + k];
+    }
+    for (let k = 0; k < 8; k++) sincTable[p * 8 + k] /= sum;
+  }
+  return sincTable;
+}
+
+// The value t (0…1) of the way from sample i to sample i + 1.
+export function interpAt(v: Float32Array, i: number, t: number, mode: Interp) {
+  if (mode === 'sinc' && i >= 3 && i + 4 < v.length) {
+    const w = sincWeights(), p = Math.round(t * 64) * 8;
+    let s = 0;
+    for (let k = 0; k < 8; k++) s += w[p + k] * v[i - 3 + k];
+    return s;
+  }
+  if (mode !== 'linear' && i >= 1 && i + 2 < v.length) {
+    const t2 = t * t, t3 = t2 * t;
+    return 0.5 * ((-t + 2 * t2 - t3) * v[i - 1] + (2 - 5 * t2 + 3 * t3) * v[i] + (t + 4 * t2 - 3 * t3) * v[i + 1] + (t3 - t2) * v[i + 2]);
+  }
+  return v[i] + (v[i + 1] - v[i]) * t;
 }

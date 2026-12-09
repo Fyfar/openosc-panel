@@ -1,6 +1,6 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
-import { fwHas, isBand, LINK_LABEL, oneInput, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
-import { addMeas, mathFrame, type MathOp, measure, phaseDelay, refsFromCsv, xyPair, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
+import { fwHas, isBand, isRolling, LINK_LABEL, oneInput, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
+import { addMeas, mathFrame, type MathOp, measure, phaseDelay, pretrigIdx, refsFromCsv, trigShift, xyPair, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
 import { sleep, type Reply, type Run } from '../link';
 import { sigrokSession } from '../srzip';
 import { mathShown, useDev, type State } from '../store';
@@ -27,10 +27,12 @@ const withRef = (ch: 0 | 1, f: Frame | null): Refs => (ch ? [scopeData.refs[0], 
 
 // A copy of the channel's trace on screen; false when it has none yet. ponytail: the live frame's columns (1024,
 // 320 over a running Wi-Fi link); a full-rate read of the held record's window would keep detail when zoomed in.
+// Kept in trigger-relative time: an untriggered frame is shifted to its pretrigger point (Roll: one endless record, as is).
 export function freezeRef(ch: 0 | 1) {
-  const f = scopeData.frames.find((x) => x.ch === ch);
+  const f = scopeData.frames.find((x) => x.ch === ch), r = scopeData.record, s = get().scope;
   if (!f) return false;
-  scopeData.refs = withRef(ch, { ...f, volts: f.volts.slice(), lo: f.lo?.slice(), hi: f.hi?.slice() });
+  const shift = r && !isRolling(s) ? trigShift(f, r.samples, s.trig.pos) : 0;
+  scopeData.refs = withRef(ch, { ...f, xorig: f.xorig - shift, volts: f.volts.slice(), lo: f.lo?.slice(), hi: f.hi?.slice() });
   return true;
 }
 
@@ -444,7 +446,7 @@ export function parseFrame(bin: Uint8Array): Frame[] {
 export function screenWindow(samples: number, interval: number, origin0: number, s: Pick<Scope, 'tb'> & { trig: Pick<Scope['trig'], 'pos'> }, zoom: View | null = null) {
   if (zoom) return cut(samples, zoom.start, zoom.len);
   const pos = s.trig.pos / 100, len = (10 * TIMEBASES[s.tb]) / interval, S = Math.round(len);
-  const idx = Math.round(-origin0 / interval), trig = idx > 0 ? idx : Math.floor(((samples - 1) * Math.round(s.trig.pos * 10)) / 1000); // the firmware's index is whole
+  const idx = Math.round(-origin0 / interval), trig = idx > 0 ? idx : pretrigIdx(samples, s.trig.pos);
   return cut(samples, trig - pos * (S < samples && len + 3 > LIVE_PTS ? S : len), len); // whole samples: placed by S
 }
 

@@ -150,11 +150,19 @@ export function parseDecCsv(csv: string): DecEvent[] {
   return events;
 }
 
+// A whole WS2812 pixel (`ws2812_led`: id_hex = LED number, data_hex = "GG RR BB", the wire's order) as the meter's
+// table shows it: LED number in decimal, colour as #RRGGBB (table_text.cpp). A partial pixel: null, shown raw.
+export function ws2812Led(e: DecEvent) {
+  const m = e.kind === 'ws2812_led' ? /^([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2})$/i.exec(e.hex) : null;
+  return m && /^[0-9A-F]+$/i.test(e.id) ? { led: parseInt(e.id, 16), rgb: `#${m[2]}${m[1]}${m[3]}`.toUpperCase() } : null;
+}
+
 export const decDetails = (extra: Record<string, string>) => Object.entries(extra).map(([k, v]) => `${k}=${v}`).join(' ');
 
 // The table filter: `text` in any shown cell (start time aside), case ignored; `flagged`: only rows with flags.
 export function decMatch(e: DecEvent, text: string, flagged: boolean) {
   if (flagged && !e.flags) return false;
   const q = text.trim().toLowerCase();
-  return !q || [e.kind, e.id, e.hex, e.ascii, e.flags, decDetails(e.extra)].some((c) => c.toLowerCase().includes(q));
+  const ws = ws2812Led(e);
+  return !q || [e.kind, e.id, e.hex, e.ascii, e.flags, decDetails(e.extra), ws ? `led ${ws.led} ${ws.rgb}` : ''].some((c) => c.toLowerCase().includes(q));
 }

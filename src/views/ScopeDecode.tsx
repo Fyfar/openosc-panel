@@ -1,6 +1,7 @@
 // The Scope's Decoder workspace: the meter's protocol decoder set up from here (FW.v022) and its events,
 // with the capture controls and no trace (io/scope.ts decoderPass). Opening it changes nothing at the meter:
 // only a protocol click switches the decoder on; Off, or leaving the workspace, switches it off.
+import { clsx } from 'clsx';
 import { Download, Keyboard } from 'lucide-react';
 import { useState } from 'react';
 import { DEC_FIELDS, decFields, decOptions, decProtocol, decProtocols, decRefusal, fwHas, FW, ONE_INPUT, oneInput, type DecField, type DecKey } from '../device';
@@ -44,6 +45,8 @@ export function ScopeDecoder() {
   );
 }
 
+// Hex wider than 16 bytes ("XX " each) wraps as a hex dump, 16 a line; shorter stays on one line.
+const HEX_LINE = 47;
 const pick = (prot: string) => useDev.getState().patch('dec', { prot });
 
 function Setup() {
@@ -185,18 +188,22 @@ function Events() {
               </tr>
             </thead>
             <tbody>
-              {rows.map(([e, i]) => (
+              {rows.map(([e, i]) => { const ws = io.ws2812Led(e); return (
                 <tr key={i} className="border-t border-border/50">
                   <td className="pr-3 text-muted">{i}</td>
                   <td className="whitespace-nowrap pr-3">{Number.isFinite(e.start) ? fmtTime(e.start) : ''}</td>
                   <td className="pr-3">{e.kind}</td>
-                  {ids && <td className="pr-3">{e.id}</td>}
-                  <td className="pr-3">{e.hex}</td>
+                  {ids && <td className="pr-3" title={ws ? 'LED number' : undefined}>{ws ? ws.led : e.id}</td>}
+                  {ws ? (
+                    <td className="whitespace-nowrap pr-3" title={`G R B as sent: ${e.hex}`}>
+                      <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm border border-border align-[-1px]" style={{ background: ws.rgb }} />{ws.rgb}
+                    </td>
+                  ) : <td className={clsx('pr-3', e.hex.length > HEX_LINE ? 'min-w-[47ch]' : 'whitespace-nowrap')}>{e.hex}</td>}
                   <td className="whitespace-pre pr-3">{e.ascii}</td>
                   <td className="pr-3 text-amber">{e.flags}</td>
                   {more && <td className="text-muted">{io.decDetails(e.extra)}</td>}
                 </tr>
-              ))}
+              ); })}
             </tbody>
           </table>
         </div>
