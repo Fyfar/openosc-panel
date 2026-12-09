@@ -106,7 +106,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
       return knob.clip1 && w.src === 'CHAN1' ? r.replace(/,0,(\w+)$/, ',1,$1') : r;
     },
     // 0.22.7: the record is released once staged; -200 (NAN) when the WAV:MEAS? workspace is busy
-    ...Object.fromEntries([320, 1024].map((n) => [`WAV:VIEW? ${n}`, () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop, n }), frame(n)))])),
+    ...Object.fromEntries([512, 1024].map((n) => [`WAV:VIEW? ${n}`, () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop, n }), frame(n)))])),
     // 0.21.9: the whole record as n min/max pairs, WAV:STAR/STOP aside
     'WAV:ENV? 1024': () => {
       const { star, stop } = w;
@@ -413,13 +413,13 @@ for (const [what, setup] of [
   });
 }
 useDev.setState({ xy: false });
-// Over Wi-Fi / Bluetooth a running trace is 320 pairs; a stopped record is read at 1024 on any link.
+// Over Wi-Fi / Bluetooth a running trace is 512 pairs; a stopped record is read at 1024 on any link.
 await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
   link.kind = 'wifi';
   await until(() => s.views.length >= 3, 'wireless previews', 4000);
   const frams = s.dev.written.filter((c) => /^WAV:POIN \d/.test(c));
-  assert.ok(s.views.every((v) => v.n === 320) && !frams.includes('WAV:POIN 1024'), `running over Wi-Fi: 320 pairs (${frams.join()})`);
-  await until(() => /^Wi-Fi .*VIEW 320 pairs\/ch/.test(useDev.getState().stats), 'status bar says 320', 3000);
+  assert.ok(s.views.every((v) => v.n === 512) && !frams.includes('WAV:POIN 1024'), `running over Wi-Fi: 512 pairs (${frams.join()})`);
+  await until(() => /^Wi-Fi .*VIEW 512 pairs\/ch/.test(useDev.getState().stats), 'status bar says 512', 3000);
   s.cfg['TRIG:STAT?'] = 'STOP';
   const at = s.dev.written.length;
   await until(() => s.dev.written.slice(at).includes('WAV:POIN 1024'), 'stopped: the held record is read at 1024 pairs', 4000);
@@ -443,7 +443,14 @@ await withScope({ fft: true, fw: '0.22.15' }, async (s) => {
   const at = s.dev.written.length, w = s.dev.writes.length;
   await until(() => previews(s.dev.written.slice(at)) >= 4, 'previews while armed', 3000);
   assert.equal(queued(s.dev.writes.slice(w)), 1, 'armed: one preview at a time');
-  check(4);
+  // Stopped: the held record's whole window, read once (USB's limit, not the running wireless one).
+  const r0 = s.reads.length;
+  s.cfg['TRIG:STAT?'] = 'STOP';
+  await until(() => s.reads.length > r0, 'stopped: FFT read', 4000);
+  await sleep(1200);
+  const stopped = s.reads.slice(r0).map((r) => r.stop - r.star + 1);
+  assert.deepEqual(stopped, [20000], `stopped over Wi-Fi: one FFT read of the whole window: ${stopped}`);
+  check(5);
 });
 // --- MATH: samples of one WAV:FRAM? (never PEAK pairs or a WAV:VIEW? preview), one MATH frame per pair shown;
 // off again: the preview; slower than 100 ms/div: not shown, read as without it -------------------------------
