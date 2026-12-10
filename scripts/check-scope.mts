@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { sleep } from '../src/link.ts';
 import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
-import { clearRef, exportScope, freezeRef, heldZoom, nextZoom, scopeData, scopeLoop, scopeRun, scopeSingle, screenWindow, zoomScope } from '../src/io/scope.ts';
+import { clearRef, exportScope, freezeRef, heldZoom, nextZoom, scopeData, scopeDiff, scopeLoop, scopeRun, scopeSingle, screenWindow, zoomScope } from '../src/io/scope.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
 import { TIMEBASES, XY_TB_MAX } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakeDecoder, fakePort, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
@@ -283,6 +283,32 @@ async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string
   await until(() => useDev.getState().scope.ch[0].vdivMv === 500 && !useDev.getState().remote, 'Remote ended on the device: settings caught up', 1500);
   await locked.stop();
   check(3);
+}
+
+// --- issue #64: the meter draws a channel at CHAN:OFFS plus its own Display -> Position (permille, 500 = none),
+// which CHAN:OFFS? leaves out. offsetDiv is where the meter draws it; a moved channel lands where the panel says.
+{
+  const view = { 'CHAN2:OFFS?': '0.5', 'DISP:CONT? POSITION1': '625', 'DISP:CONT? POSITION2': '375' };
+  for (const fw of ['0.23.7', '0.22.15', '0.23.6']) {
+    const s = fakeScope();
+    Object.assign(s.cfg, view);
+    useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft: false });
+    await link.open(s.dev.port);
+    runLoop('scope', scopeLoop);
+    const asked = () => s.dev.written.filter((c) => c.startsWith('DISP:CONT'));
+    await until(() => s.dev.written.includes('WAV:FRAM?'), `${fw}: settings read`);
+    await stopLoop();
+    await link.close();
+    if (fw !== '0.23.7') { assert.deepEqual(asked(), [], `${fw} never gets DISP:CONT?`); check(); continue; }
+    const ch = useDev.getState().scope.ch;
+    assert.deepEqual(ch.map((c) => [c.offsetDiv, c.shiftDiv]), [[-1, -1], [1.5, 1]], 'screen position = analog offset + view shift');
+    check();
+  }
+  const was = useDev.getState().scope, moved = { ...was, ch: [{ ...was.ch[0], offsetDiv: 2 }, was.ch[1]] as typeof was.ch };
+  const sent = scopeDiff(was, moved);
+  const offs = Number(sent.find((c) => c.startsWith('CHAN1:OFFS '))?.split(' ')[1]);
+  assert.deepEqual([offs, sent.some((c) => c.startsWith('DISP:'))], [3, false], `+2 div on screen = 3 div analog under a -1 div view shift, the shift left alone: ${sent.join('; ')}`); // 1 V/div
+  check();
 }
 
 // --- FFT data: every sample of the screen window, a second read at most every 500 ms ---------

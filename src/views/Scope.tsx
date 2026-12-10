@@ -292,7 +292,9 @@ function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: P
   return (
     <div className={clsx('space-y-3', !c.on && 'pointer-events-none opacity-40')}>
       <Stepper label="Volts/div" value={VDIV_MV.indexOf(c.vdivMv)} count={VDIV_MV.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: VDIV_MV[k] })} />
-      <Slider label="Position" value={c.offsetDiv} min={-4} max={4} step={0.05} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
+      {/* Screen position; the meter takes ±4 div of analog offset around its own view shift (shiftDiv). */}
+      <Slider label={c.shiftDiv ? `Position (meter view ${c.shiftDiv > 0 ? '+' : ''}${c.shiftDiv.toFixed(2)})` : 'Position'} value={c.offsetDiv}
+        min={c.shiftDiv - 4} max={c.shiftDiv + 4} step={0.05} reset={c.shiftDiv} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
       <Row label="Probe">
         <Select label={`CH${i + 1} probe`} value={c.probe} options={probes.map((p) => ({ id: p, label: `×${p}` }))} onChange={(probe) => onChange({ probe })} />
       </Row>

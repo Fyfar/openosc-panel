@@ -79,11 +79,11 @@ function Trigger50({ s, set, say }: { s: Scope; set: SetScope; say: (m: string) 
   return <Btn className="flex-1" title="Level to the signal midpoint, pretrigger 50 %" onClick={go}>Trigger 50 %</Btn>;
 }
 
-// A trigger level: the meter accepts the trigger channel's screen, ±4 div around its offset (8-bit codes).
+// A trigger level: the meter accepts ±4 div around the trigger channel's analog offset (8-bit codes).
 function LevelSlider({ s, v, label, onChange }: { s: Scope; v: number; label: string; onChange: (v: number) => void }) {
-  const src = s.ch[s.trig.src - 1], vd = vdiv(src);
+  const src = s.ch[s.trig.src - 1], vd = vdiv(src), offs = src.offsetDiv - src.shiftDiv;
   return (
-    <Slider label={label} value={v} min={(-4 - src.offsetDiv) * vd} max={(4 - src.offsetDiv) * vd} step={vd / 25}
+    <Slider label={label} value={v} min={(-4 - offs) * vd} max={(4 - offs) * vd} step={vd / 25}
       show={fmtVolt(v)} color={CH_COLOR[s.trig.src - 1]} onChange={onChange} />
   );
 }

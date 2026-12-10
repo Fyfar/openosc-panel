@@ -29,7 +29,9 @@ export type Decoder = { on: boolean; res: DecRes | null; table: DecTable | null;
 
 type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching' | 'reconnecting';
 
-export type Channel = { on: boolean; coup: 'DC' | 'AC'; probe: number; vdivMv: number; offsetDiv: number };
+// offsetDiv: where the meter draws the channel. shiftDiv: the part of it that is the meter's own Display → Position,
+// which CHAN:OFFS neither reports nor sets (CHAN:OFFS = offsetDiv − shiftDiv).
+export type Channel = { on: boolean; coup: 'DC' | 'AC'; probe: number; vdivMv: number; offsetDiv: number; shiftDiv: number };
 type Sweep = 'AUTO' | 'NORM' | 'SING';
 // slope: also the qualified types' polarity (one firmware field). level: Edge and Pulse; lvLow/lvHigh:
 // the Runt and Rise/fall band (volts); tLow/tUpp: time limits (seconds).
@@ -244,8 +246,8 @@ export const useDev = create<State>((set) => ({
   scope: {
     sweep: 'AUTO',
     ch: [
-      { on: true, coup: 'DC', probe: 1, vdivMv: 1000, offsetDiv: 0 },
-      { on: false, coup: 'DC', probe: 1, vdivMv: 1000, offsetDiv: 0 },
+      { on: true, coup: 'DC', probe: 1, vdivMv: 1000, offsetDiv: 0, shiftDiv: 0 },
+      { on: false, coup: 'DC', probe: 1, vdivMv: 1000, offsetDiv: 0, shiftDiv: 0 },
     ],
     tb: 15,
     hoff: 0,
