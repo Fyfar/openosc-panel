@@ -12,7 +12,7 @@ export type Profile = 'DS1052' | 'XDM1041';
 export const WORKSPACES = {
   dmm: [{ id: 'live', label: 'Live' }, { id: 'test', label: 'Test' }],
   scope: [{ id: 'trace', label: 'Trace' }, { id: 'decoder', label: 'Decoder' }],
-  gen: [{ id: 'output', label: 'Output' }],
+  gen: [{ id: 'output', label: 'Output' }, { id: 'arb', label: 'Arbitrary' }],
   bode: [{ id: 'sweep', label: 'Sweep' }],
 } as const satisfies Record<Mode, readonly { id: string; label: string }[]>;
 export type Workspace = (typeof WORKSPACES)[Mode][number]['id'];
@@ -107,6 +107,11 @@ export const SHAPES: { id: Shape; label: string }[] = [
   { id: 'POS', label: 'Positive sine' },
   { id: 'RAMP', label: 'Ramp' },
 ];
+// The generator's function: a built-in shape, or the arbitrary waveform (AWG) loaded on the meter.
+export type GenFunc = Shape | 'ARB';
+export const genLabel = (f: GenFunc) => (f === 'ARB' ? 'AWG' : SHAPES.find((s) => s.id === f)!.label);
+// The header's generator badge: AWG has no frequency of its own to show (its rate is on the Arbitrary workspace).
+export const genSummary = (g: { shape: GenFunc; freq: number }) => (g.shape === 'ARB' ? 'AWG' : `${genLabel(g.shape)} ${fmtHz(g.freq, true)}`);
 
 // Scope trigger types (TRIG:MODE, firmware docs/SCOPE_TRIGGERS.md); all but Edge need FW.qualTrig.
 // VID (Video, 0.22.11) is a state the meter can report, never offered: its settings (standard, sync, line)
@@ -152,6 +157,7 @@ export const MODELS: Record<Model, {
   bode: boolean; // a sine generator and two channels
   interleave: boolean; // ACQ:INT (SYST:CAP? INTL)
   depths: number[]; // ACQ:MDEP choices, the whole budget (two channels share it)
+  arb: { minPts: number; maxPts: number; maxRate: number } | null; // AWG table and S/s (firmware docs/AWG.md)
 }> = {
   ZT702S: {
     // A logic-level square (about 3 V) on the probe terminal from a timer: SOUR:FUNC takes SQU only, 0.1 Hz to 5 MHz.
@@ -159,7 +165,7 @@ export const MODELS: Record<Model, {
     minHz: 0.1,
     duty: { min: 0, max: 100, step: 0.5 },
     levels: false, amplitude: false, counts: 9999,
-    channels: 1, bode: false, interleave: false, depths: [4096, 8192, 16384, 32768],
+    channels: 1, bode: false, interleave: false, depths: [4096, 8192, 16384, 32768], arb: null,
   },
   ZT703S: {
     // Sine at exactly 344 kHz is rejected on hardware, so the UI ceiling sits just below.
@@ -168,6 +174,9 @@ export const MODELS: Record<Model, {
     duty: { min: 0, max: 100, step: 0.5 },
     levels: true, amplitude: false, counts: 25000,
     channels: 2, bode: true, interleave: true, depths: MEM_DEPTHS,
+    // The DAC ceiling on the fastest clock: 6.25 MS/s at 200 MHz (USB), 10 MS/s at 280/360 MHz (wireless links
+    // may run those). Above the running clock's ceiling the meter refuses with -222.
+    arb: { minPts: 2, maxPts: 1024, maxRate: 10_000_000 },
   },
   ZT706S: {
     maxHz: { SIN: 10_000_000, SQU: 2_000_000, TRI: 2_000_000, HALF: 2_000_000, POS: 2_000_000, RAMP: 200_000 },
@@ -175,6 +184,7 @@ export const MODELS: Record<Model, {
     duty: { min: 1, max: 100, step: 0.1 },
     levels: false, amplitude: true, counts: 66000,
     channels: 2, bode: true, interleave: true, depths: MEM_DEPTHS,
+    arb: { minPts: 20, maxPts: 255, maxRate: 200_000_000 },
   },
 };
 
@@ -183,6 +193,16 @@ export const oneInput = (model: Model) => MODELS[model].channels === 1;
 export const ONE_INPUT = 'The ZT702S has one input';
 export const SQUARE_ONLY = 'The ZT702S generator plays a square only';
 export const NO_BODE = 'Bode needs a sine generator and CH2: the ZT702S has neither';
+// AWG over SCPI: OpenOSC 0.22.1, gated at the panel's 0.22 level. null: available; else why not.
+export const arbBlocker = (model: Model, fw: string | undefined): string | null =>
+  !MODELS[model].arb ? SQUARE_ONLY : fwHas(fw, 'v022') ? null : `The arbitrary waveform needs OpenOSC ${FW.v022} or newer`;
+// Why a workspace can't open on this meter (shown as its tooltip), or null.
+export const workspaceBlocker = (id: Workspace, model: Model, fw: string | undefined) => (id === 'arb' ? arbBlocker(model, fw) : null);
+// The shape with the highest frequency limit: SOUR:FUNC to it is accepted at any frequency another shape took.
+export const widestShape = (model: Model): Shape => {
+  const m = MODELS[model].maxHz;
+  return SHAPES.map((s) => s.id).reduce((w, s) => (m[s] > m[w] ? s : w));
+};
 
 // "0.21.9" ≥ "0.21.8"; an unknown version counts as old.
 export function fwAtLeast(fw: string | undefined, min: string): boolean {
@@ -225,7 +245,7 @@ const INTERLEAVE_BLOCKERS: [number, string][] = [
 export const interleaveBlockers = (bits: number) => INTERLEAVE_BLOCKERS.filter(([b]) => bits & b).map(([, name]) => name);
 
 // ZT706S module: highest amplitude (V) for a shape at a frequency (module_wave.cpp limitMillivolts).
-export function ampLimit(shape: Shape, hz: number): number {
+export function ampLimit(shape: GenFunc, hz: number): number {
   if (shape === 'SIN') return hz < 1e6 ? 5 : hz < 7e6 ? 4 : hz < 10e6 ? 3.5 : 3;
   if (shape === 'TRI' || shape === 'HALF' || shape === 'POS') return hz < 1e6 ? 5 : 4;
   return shape === 'RAMP' ? 4 : 5;
@@ -235,9 +255,9 @@ export function ampLimit(shape: Shape, hz: number): number {
 const sineMaxAt = (volts: number) => (volts <= 3 ? 10e6 : volts <= 3.5 ? 9.52e6 : volts <= 4 ? 6.9e6 : 995e3);
 
 // ZT703S: the generator's DAC stream shares the bus with the capture, so the scope's maximum sample
-// rate is halved while it runs (firmware bus_load.cpp). A Dedicated square on PWM (drive PWM, or from
+// rate is halved while it runs (firmware bus_load.cpp); AWG plays through the same DAC. A Dedicated square on PWM (drive PWM, or from
 // 1 kHz: waveform.hpp Levels::pwm) and the ZT706S module (UART) don't load the bus.
-export function genHalvesScope(model: Model, g: { out: boolean; shape: Shape; prof: string; drive: string; freq: number }): boolean {
+export function genHalvesScope(model: Model, g: { out: boolean; shape: GenFunc; prof: string; drive: string; freq: number }): boolean {
   const pwm = g.shape === 'SQU' && g.prof === 'DED' && (g.drive === 'PWM' || g.freq >= 1000);
   return model === 'ZT703S' && g.out && !pwm;
 }

@@ -5,8 +5,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FW, fwHas, LINK_LABEL, MODELS, NO_BODE, reconnectMs, SHAPES, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
-import { fmtHz } from './format';
+import { FW, fwHas, genSummary, workspaceBlocker, LINK_LABEL, MODELS, NO_BODE, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import * as io from './io';
 import { setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { setTheme } from './theme';
@@ -17,6 +16,7 @@ import { Dmm } from './views/Dmm';
 import { DmmTest } from './views/DmmTest';
 import { Scope } from './views/Scope';
 import { ScopeDecoder } from './views/ScopeDecode';
+import { Arbitrary } from './views/Arbitrary';
 import { Generator } from './views/Generator';
 import { Bode } from './views/Bode';
 
@@ -34,10 +34,13 @@ const WORKSPACE_UI: Record<Workspace, { body: () => React.ReactNode; icon?: Reac
   trace: { body: Scope, icon: <Activity size={13} /> },
   decoder: { body: ScopeDecoder, icon: <Binary size={13} /> },
   output: { body: Generator },
+  arb: { body: Arbitrary },
   sweep: { body: Bode },
 };
 
-const useShownWorkspace = () => useDev((s) => shownWorkspace<Workspace>(WORKSPACES[s.mode], s.workspace[s.mode]));
+// A workspace this meter can't open (AWG on a ZT702S) is never shown, even when it was saved.
+const useShownWorkspace = () => useDev((s) =>
+  shownWorkspace<Workspace>(WORKSPACES[s.mode].filter((w) => !workspaceBlocker(w.id, s.model, s.idn?.fw)), s.workspace[s.mode]));
 
 export function App() {
   const link = useDev((s) => s.link);
@@ -114,7 +117,7 @@ function Header() {
       {gen.out && mode !== 'gen' && (
         <button onClick={() => void io.setMode('gen')} className="flex items-center gap-1.5 rounded border border-success/40 px-2 py-0.5 font-mono text-xs text-success" title="Generator output is on">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
-          GEN {SHAPES.find((s) => s.id === gen.shape)!.label} {fmtHz(gen.freq, true)}
+          GEN {genSummary(gen)}
         </button>
       )}
 
@@ -155,6 +158,7 @@ function WorkspaceRow() {
   const mode = useDev((s) => s.mode);
   const shown = useShownWorkspace();
   const locked = useDev((s) => s.lease !== null || s.link !== 'connected');
+  const model = useDev((s) => s.model), fw = useDev((s) => s.idn?.fw);
   const list: readonly { id: Workspace; label: string }[] = WORKSPACES[mode];
   if (list.length < 2) return null;
   return (
@@ -163,7 +167,8 @@ function WorkspaceRow() {
         <button
           key={w.id}
           onClick={() => setWorkspace(mode, w.id)}
-          disabled={locked}
+          disabled={locked || !!workspaceBlocker(w.id, model, fw)}
+          title={workspaceBlocker(w.id, model, fw) ?? undefined}
           aria-current={shown === w.id}
           className={clsx(
             '-mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',

@@ -10,11 +10,32 @@ const dec = new TextDecoder();
 export const IDN = 'OpenOSC,DS1052,TEST0001,0.21.7';
 export type Answer = string | Uint8Array | { after: number; reply: string } | null;
 
+// Bytes kept one char each (latin1), so a binary block survives until it is cut out; text is UTF-8 again.
+const latin = (b: Uint8Array) => {
+  let s = '';
+  for (const x of b) s += String.fromCharCode(x);
+  return s;
+};
+const bytesOf = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+
+// The next command in `pending`: a line, or a header with a definite-length block (`HEAD #<n><len><bytes>` + LF,
+// any byte inside), written as `HEAD #`. null until it is complete.
+function nextCommand(pending: string): { cmd: string; block?: Uint8Array; rest: string } | null {
+  const lf = pending.indexOf('\n'), b = /\s#([1-9])/.exec(pending);
+  if (b && (lf < 0 || b.index < lf)) {
+    const at = b.index + 3 + +b[1], size = +pending.slice(b.index + 3, at);
+    if (pending.length < at + size + 1) return null;
+    return { cmd: dec.decode(bytesOf(pending.slice(0, b.index))) + ' #', block: bytesOf(pending.slice(at, at + size)), rest: pending.slice(at + size + 1) };
+  }
+  return lf < 0 ? null : { cmd: dec.decode(bytesOf(pending.slice(0, lf))), rest: pending.slice(lf + 1) };
+}
+
 // Answers each line in order and only after the previous answer, like the firmware. `ahead`: the most
-// lines ever received past the last answered query (the firmware parser holds 4).
-export function fakePort(device: (cmd: string) => Answer) {
+// lines ever received past the last answered query (the firmware parser holds 4). A block line's bytes
+// reach `device` as its second argument.
+export function fakePort(device: (cmd: string, block?: Uint8Array) => Answer) {
   let ese = '0'; // the resync's mark (Link.sync): every fake keeps it, as the firmware does
-  const answer = (c: string): Answer => (c === '*ESE?' ? ese : c.startsWith('*ESE ') ? ((ese = c.slice(5)), null) : device(c));
+  const answer = (c: string, block?: Uint8Array): Answer => (c === '*ESE?' ? ese : c.startsWith('*ESE ') ? ((ese = c.slice(5)), null) : device(c, block));
   let out!: ReadableStreamDefaultController<Uint8Array>;
   let busy = Promise.resolve();
   let pending = '', answered = -1;
@@ -26,16 +47,17 @@ export function fakePort(device: (cmd: string) => Answer) {
     readable: new ReadableStream<Uint8Array>({ start(c) { out = c; } }),
     writable: new WritableStream<Uint8Array>({
       write(chunk) {
-        pending += dec.decode(chunk);
-        writes.push(pending.split('\n').slice(0, -1));
-        for (let i = pending.indexOf('\n'); i >= 0; i = pending.indexOf('\n')) {
-          const cmd = pending.slice(0, i), at = written.length;
-          pending = pending.slice(i + 1);
+        pending += latin(chunk);
+        const lines: string[] = [];
+        for (let next = nextCommand(pending); next; next = nextCommand(pending)) {
+          const { cmd, block } = next, at = written.length;
+          pending = next.rest;
+          lines.push(cmd);
           written.push(cmd);
           seen.ahead = Math.max(seen.ahead, at - answered);
           busy = busy.then(async () => {
             await sleep(0); // a real port's reads are tasks: a loop that never sleeps must not starve timers
-            const a = answer(cmd);
+            const a = answer(cmd, block);
             if (a === null) return;
             if (a instanceof Uint8Array) emit(a);
             else if (typeof a === 'string') emit(enc.encode(a + '\n'));
@@ -43,6 +65,7 @@ export function fakePort(device: (cmd: string) => Answer) {
             if (cmd.includes('?')) answered = at;
           });
         }
+        writes.push(lines);
       },
     }),
     open: async () => {},

@@ -1,7 +1,7 @@
 // Shared I/O plumbing: the one Link, command batches with error check, device → store
 // without echo, and loop control. Instrument modules build on this; index.ts wires them up.
 import type { Profile } from '../device';
-import { Link } from '../link';
+import { headOf, Link, type Line } from '../link';
 import { useDev, type State } from '../store';
 
 export const link = new Link();
@@ -32,19 +32,19 @@ export function fail(msg: string) {
 // no wait: the next command is dispatched after the setting is applied either way (scpi/engine.cpp).
 // The default wait: wireless links stall 2–6 s at times (module), where 3 s failed edits the meter had applied.
 // A caller's own timeout stands (Disconnect's quick decoder off).
-const isGen = (c: string) => /^(SOUR|OUTP)/i.test(c) && !c.includes('?');
+const isGen = (c: Line) => /^(SOUR|OUTP)/i.test(headOf(c)) && !headOf(c).includes('?');
 const ctlMs = () => (link.kind === 'usb' ? 3000 : 6000);
-export async function ctl(cmds: string[], timeout = ctlMs(), quiet = false): Promise<string | null> {
+export async function ctl(cmds: Line[], timeout = ctlMs(), quiet = false): Promise<string | null> {
   if (link.closed) return 'not connected';
   if (cmds.some(isGen)) timeout = Math.max(timeout, 8000);
   const opc = get().model === 'ZT706S';
   try {
     const out = await link.texts(['*CLS', ...cmds.flatMap((c) => (opc && isGen(c) ? [c, '*OPC?'] : [c])), 'SYST:ERR?'], timeout);
     const err = out.at(-1)!;
-    if (!err.startsWith('0,')) { if (!quiet) fail(`${cmds.join('; ')} → ${err}`); return err; }
+    if (!err.startsWith('0,')) { if (!quiet) fail(`${cmds.map(headOf).join('; ')} → ${err}`); return err; }
     return null;
   } catch (e) {
-    if (!link.closed && !quiet) fail(`${cmds.join('; ')} failed: ${errText(e)}`);
+    if (!link.closed && !quiet) fail(`${cmds.map(headOf).join('; ')} failed: ${errText(e)}`);
     return errText(e) || 'failed';
   }
 }

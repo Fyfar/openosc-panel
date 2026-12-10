@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { DEC_DEFAULTS, fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type Persist, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type Shape, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
+import { DEC_DEFAULTS, fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type Persist, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
 import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow, type Interp, type MathOp } from './dsp';
 import type { TcType } from './thermocouple';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
@@ -98,6 +98,13 @@ export type State = {
   // The Multimeter's Test workspace (written by dmmtest.ts only). `captured` only grows (the sound follows it);
   // `dropped`: rows lost to the cap; `phase`: the part between the probes now.
   test: { refs: Partial<Record<TestFunc, TestRef>>; rows: TestRow[]; captured: number; dropped: number; sound: boolean; phase: 'none' | 'settling' | 'stable' };
+  // The Generator's Arbitrary workspace. source/points/loaded: the meter's table, set only by io readArb (not
+  // synced: nothing is diffed from it). The rest is the table being built, view-only, kept across workspace
+  // switches: from/preset/trace are the choices it was built from.
+  arb: {
+    source: 'NONE' | 'FILE' | 'REM'; points: number; loaded: Uint16Array | null; pending: Uint16Array | null;
+    low: number; high: number; count: number; from: 'csv' | 'preset' | 'trace'; preset: string; trace: string;
+  };
   trendWin: number;
   trendY: TrendY | null;
   fft: boolean;
@@ -160,7 +167,7 @@ export type State = {
 
   // The meter's decoder setup (FW.v022, device.ts DEC_FIELDS), synced like the other slices (io/decoder.ts).
   dec: DecSetup;
-  gen: { shape: Shape; freq: number; duty: number; prof: 'DED' | 'LOW' | 'HIGH' | 'CUST'; low: number; high: number; drive: 'FACT' | 'PWM'; amp: number; out: boolean; startup: boolean };
+  gen: { shape: GenFunc; freq: number; arbRate: number; duty: number; prof: 'DED' | 'LOW' | 'HIGH' | 'CUST'; low: number; high: number; drive: 'FACT' | 'PWM'; amp: number; out: boolean; startup: boolean };
   bode: { start: number; stop: number; custom: boolean; ppd: number; count: number; running: boolean; stopping: boolean; progress: number; at: number | null; points: { f: number; db: number; ph: number }[] };
 
   set: (p: Partial<State>) => void;
@@ -212,6 +219,7 @@ export const useDev = create<State>((set) => ({
   scopeMeas: ['0:freq', '0:amp', '0:vpp', '0:duty', '1:freq', '1:amp', '1:vpp', '1:duty'], // the device's own set
   workspace: {},
   test: { refs: {}, rows: [], captured: 0, dropped: 0, sound: false, phase: 'none' },
+  arb: { source: 'NONE', points: 0, loaded: null, pending: null, low: 0, high: 4095, count: 200, from: 'preset', preset: 'sine', trace: 'r0' },
   trendWin: 60,
   trendY: null,
   fft: false,
@@ -261,7 +269,7 @@ export const useDev = create<State>((set) => ({
   scopeStatus: { stat: '—', srate: NaN, lastSweep: 'AUTO', fcnt: [NaN, NaN], qual: '', interleave: null, capture: { active: false, seq: NaN, since: 0 } },
 
   dec: { prot: 'OFF', ...DEC_DEFAULTS },
-  gen: { shape: 'SIN', freq: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, out: false, startup: false },
+  gen: { shape: 'SIN', freq: 1000, arbRate: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, out: false, startup: false },
   bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [] },
 
   set: (p) => set(p),

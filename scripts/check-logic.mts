@@ -2,14 +2,15 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decOptions, decProtocols, decReadFields, decRefusal, decValue, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
+import { arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decOptions, decProtocols, decReadFields, decRefusal, decValue, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, decMatch, parseDecCsv, parseDecRes, ws2812Led } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, addStat, pointTime, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, interpAt, trigShift, INTERPS, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
 import { loadRefCsv, parseFrame, parseMeas, scopeCsv, scopeData, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
-import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
+import { genRestore, pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
-import { genDiff } from '../src/io/gen.ts';
+import { genDiff, parseGen } from '../src/io/gen.ts';
+import { arbBlock, codesOf, fromTrace, parseArbCsv, PRESETS, presetTable, rateError } from '../src/arb.ts';
 import { initialTheme, mathBlocker, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
 import { loadPrefs, parsePrefs } from '../src/prefs.ts';
 import { setSound, setTestRef } from '../src/dmmtest.ts';
@@ -893,6 +894,62 @@ checks += 6;
   assert.deepEqual(genDiff(g, { ...g, low: 100, out: true }, 'ZT706S'), ['OUTP ON']);
   assert.deepEqual(genDiff(g, { ...g, low: 100, out: true }, 'ZT703S'), ['SOUR:LEV:LOW 100', 'OUTP ON']);
   checks += 6;
+}
+
+// --- AWG tables: the meter's CSV rules, presets spanning the code range, trace resampling, the block payload
+{
+  const z3 = MODELS.ZT703S.arb!, z6 = MODELS.ZT706S.arb!;
+  const csv = '\uFEFFcode\r\n# ramp\r\n500\r\n\r\n1000\r\n1500\r\n2000\r\n';
+  assert.deepEqual(parseArbCsv(csv, z3), { codes: Uint16Array.from([500, 1000, 1500, 2000]) }, 'docs/AWG.md example, BOM, CRLF, heading, comment');
+  assert.match((parseArbCsv('code\n1\n2\n3\n4\n5\n4096\n', z3) as { error: string }).error, /^Line 7: "4096"/);
+  assert.match((parseArbCsv('1\n2.5\n', z3) as { error: string }).error, /^Line 2/, 'a fraction is refused');
+  assert.match((parseArbCsv('-1\n2\n', z3) as { error: string }).error, /^Line 1/, 'a negative first line is no heading');
+  const lines = Array.from({ length: 300 }, (_, i) => i).join('\n');
+  assert.match((parseArbCsv(lines, z6) as { error: string }).error, /20 to 255/);
+  assert.equal((parseArbCsv(lines, z3) as { codes: Uint16Array }).codes.length, 300);
+  for (const p of PRESETS) for (const n of [20, 1024]) {
+    const c = presetTable(p.id, n, 100, 3000)!;
+    assert.deepEqual([c.length, Math.min(...c), Math.max(...c)], [n, 100, 3000], `${p.id} at ${n} spans 100..3000`);
+  }
+  assert.deepEqual(presetTable('noise', 50, 0, 4095), presetTable('noise', 50, 0, 4095), 'noise is stable');
+  // Silhouettes alternate top and bottom: at the middle of the heart the top dips to 0, the bottom is its point.
+  const h = presetTable('heart', 1024, 0, 4095)!;
+  assert.ok(h[0] === h[1] && h[512] === h[0] && h[513] === 0 && h[300] - h[301] > 2000, 'heart: flat outside, top then bottom inside');
+  const d = presetTable('duck', 1024, 0, 4095)!;
+  assert.ok(d[512] - d[513] > 1500 && Math.abs(d[50] - d[51]) < 100, 'duck: body filled top to bottom, the line into the beak thin');
+  const ramp = Float32Array.from({ length: 1000 }, (_, i) => i / 999 - 0.5);
+  assert.deepEqual([...fromTrace(ramp, 5, 0, 4000)!], [0, 1000, 2000, 3000, 4000], 'a ramp resamples to a ramp spanning low..high');
+  assert.equal(fromTrace(new Float32Array(100).fill(1.2), 10, 0, 4095), null, 'flat trace refused');
+  assert.deepEqual([...arbBlock(Uint16Array.from([1, 4095]))], [1, 0, 0xff, 0x0f]);
+  assert.deepEqual([...codesOf(arbBlock(Uint16Array.from([10, 59, 2560, 4095])))], [10, 59, 2560, 4095]);
+  assert.equal(rateError(6_250_001, z3), null, 'above 6.25 MS/s is the clock\'s call (-222)');
+  assert.match(rateError(10_000_001, z3) ?? '', /1 to 10000000/);
+  assert.match(rateError(1.5, z3) ?? '', /whole/);
+  checks += 16 + PRESETS.length * 2;
+}
+
+// --- AWG: read back as AWG, never sent a frequency, left through the widest shape, restored by Bode
+{
+  const g = { ...useDev.getState().gen, freq: 2500 };
+  const levels = ['Dedicated', '0', '4095', 'FACT'];
+  const r = parseGen(['ARB', 'NAN', '50', '1', 'OFF', ...levels, '48000'], g, 'ZT703S', true);
+  assert.equal(r.shape, 'ARB', 'SOUR:FUNC? ARB reads as AWG');
+  assert.equal(r.freq, 2500, 'the built-in frequency is kept under AWG (FREQ? is AWG repetition or NAN)');
+  assert.equal(r.arbRate, 48000);
+  assert.equal(parseGen(['SIN', '1000', '50', '0', 'OFF', ...levels], g, 'ZT703S', false).arbRate, g.arbRate, 'no AWG query, rate kept');
+  const arb = { ...g, shape: 'ARB' as const };
+  assert.deepEqual(genDiff(g, arb, 'ZT703S'), ['SOUR:FUNC ARBitrary']);
+  assert.deepEqual(genDiff(arb, { ...arb, freq: 9e5 }, 'ZT703S'), [], 'no SOUR:FREQ while AWG plays');
+  assert.deepEqual(genDiff(arb, { ...g, shape: 'SIN', freq: 1e3 }, 'ZT703S'), ['SOUR:FUNC SQUare', 'SOUR:FREQ 1000', 'SOUR:FUNC SINusoid'], 'ZT703S leaves AWG through the square');
+  assert.deepEqual(genDiff(arb, { ...g, shape: 'SIN', freq: 1e3 }, 'ZT706S'), ['SOUR:FUNC SINusoid', 'SOUR:FREQ 1000'], 'ZT706S: the sine is the widest');
+  assert.deepEqual(genDiff(g, { ...arb, arbRate: 5000, out: true }, 'ZT703S'), ['SOUR:FUNC ARBitrary', 'SOUR:ARB:SRAT 5000', 'OUTP ON'], 'AWG and its rate before the output');
+  assert.deepEqual(genRestore({ ...arb, out: true }, 'ZT703S'), ['OUTP ON', 'SOUR:FUNC ARBitrary'], 'Bode puts AWG back, no frequency or rate');
+  assert.equal(genRestore(g, 'ZT703S')[2], 'SOUR:FUNC SINusoid', 'a shape restores as before');
+  assert.equal(arbBlocker('ZT702S', '0.23.20'), SQUARE_ONLY);
+  assert.match(arbBlocker('ZT703S', '0.22.11') ?? '', /0\.22\.12/);
+  assert.equal(arbBlocker('ZT706S', '0.23.20'), null);
+  assert.ok(genHalvesScope('ZT703S', { ...arb, out: true }), 'AWG plays through the DAC: scope halved');
+  checks += 16;
 }
 
 // --- Bode re-range: one step up on clipping, straight down when tiny, else exactly unchanged ---

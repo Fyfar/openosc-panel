@@ -8,6 +8,8 @@ import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
+import { readArb, uploadArb } from '../src/io/gen.ts';
+import { arbBlock, codesOf } from '../src/arb.ts';
 
 // --- framing: a binary block is cut by its length, not by the 0x0a bytes inside it --------
 {
@@ -19,6 +21,26 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
   }
   assert.deepEqual(got, ['a', [1, 10, 35, 10, 2], 'next']);
   check();
+}
+
+// --- a block line (SOUR:ARB:DATA): its bytes go out untouched, whatever they look like as text. Codes 10, 59,
+// 2560, 4095 are the bytes LF NUL, ';' NUL, NUL LF, 0xFF 0x0F; a swapped link changes only the header.
+{
+  const codes = Uint8Array.from([10, 0, 59, 0, 0, 10, 0xff, 0x0f]);
+  const got: { cmd: string; block?: number[] }[] = [];
+  const dev = fakePort((c, block) => { got.push({ cmd: c, block: block && [...block] }); return c === 'A?' ? 'a' : null; });
+  const l = new Link();
+  await l.open(dev.port);
+  l.swapped = true;
+  const r = await l.run(['OUTP OFF', { head: 'SOUR:ARB:DATA', block: codes }, 'CHAN1:SCAL 1', 'A?']);
+  assert.deepEqual(r.map((x) => x.text), ['a'], 'the query after a block still gets its reply');
+  assert.deepEqual(got.map((g) => g.cmd), ['OUTP OFF', 'SOUR:ARB:DATA #', 'CHAN2:SCAL 1', 'A?'], 'the block is one command; text lines still swap');
+  assert.deepEqual(got[1].block, [...codes], 'block bytes as given');
+  const before = dev.written.length;
+  await assert.rejects(l.run([{ head: 'MMEM:UPL:DATA', block: codes }, 'A?']), /blocked/);
+  assert.equal(dev.written.length, before, 'a block to a firmware command sends nothing');
+  await l.close();
+  check(5);
 }
 
 // --- a '#' that starts no valid block (sample bytes after a resync cleared the buffer mid-transfer, or the rest
@@ -314,7 +336,9 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   const g = await runBode((st) => (st.nanAt = 2), 15, '0.22.15');
   const restore = (sent: string[]) => sent.slice(sent.lastIndexOf('WAV:SNAP'));
   assert.ok(g.sent.includes('ACQ:STAT?') && g.sent.includes('ACQ:SETT?') && !g.sent.includes('CHAN1:COUP?'), 'grouped save read');
-  assert.deepEqual(restore(g.sent), restore(runt.sent), 'same restore as from the single queries');
+  // The generator read after it adds the AWG rate on the 0.22 level.
+  assert.deepEqual(restore(g.sent).filter((c) => c !== 'SOUR:ARB:SRAT?'), restore(runt.sent), 'same restore as from the single queries');
+  assert.ok(restore(g.sent).includes('SOUR:ARB:SRAT?') && !restore(runt.sent).includes('SOUR:ARB:SRAT?'), 'AWG rate read on 0.22 only');
   assert.deepEqual(g.points, r.points, 'same result');
   // A grouped read that fails: the single-query fallback reuses its WAV:SEQ? lease, never a second one.
   const short = await runBode((st) => { st.nanAt = 2; st.shortSett = true; }, 15, '0.22.15');
@@ -872,8 +896,8 @@ const CONNECT_0_21_19 = [
 }
 
 // --- 0.21.19 gets exactly the connect commands it got before 0.22 support (scope profile, Generator view:
-// identify, board probe, Remote state and the generator read; no loop runs there), and 0.22.15 the same: no
-// SYST:PAR? at connect
+// identify, board probe, Remote state and the generator read; no loop runs there), and 0.22.15 the same plus
+// the AWG rate (no SYST:PAR? at connect). An AWG query on 0.21 would get no reply at all.
 for (const fw of ['0.21.19', '0.22.15']) {
   const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
   fakeSerial(dev.port);
@@ -882,8 +906,63 @@ for (const fw of ['0.21.19', '0.22.15']) {
   await until(() => dev.written.includes('SOUR:FUNC?') && dev.written.at(-1) !== 'SOUR:FUNC?', 'generator read after connect');
   await sleep(100);
   await disconnect();
-  assert.deepEqual(distinct(dev.written), CONNECT_0_21_19, `connect commands on ${fw} as on 0.21.19`);
+  const want = fw === '0.21.19' ? CONNECT_0_21_19 : [...CONNECT_0_21_19, 'SOUR:ARB:SRAT?'].sort();
+  assert.deepEqual(distinct(dev.written), want, `connect commands on ${fw}`);
   check();
+}
+
+// --- AWG on a fake 0.22 ZT703S: the workspace reads the table once; a rate edit is one SOUR:ARB:SRAT and never a
+// SOUR:FREQ; an upload is output off, rate, table, AWG; a refused table leaves the old one shown.
+{
+  const m = { table: [] as number[], src: 'NONE', rate: 1000, func: 'SIN', out: '0', err: [] as string[], refuse: false, probe: false };
+  const block = (codes: number[]) => {
+    const n = String(codes.length * 2);
+    return Uint8Array.from([...enc.encode(`#${n.length}${n}`), ...arbBlock(Uint16Array.from(codes)), 10]);
+  };
+  const store = (data?: Uint8Array) => {
+    if (m.refuse) m.err.push('-221,"Settings conflict"');
+    else { m.table = [...codesOf(data!)]; m.src = 'REM'; }
+  };
+  const err = () => { const p = m.probe; m.probe = false; return p ? '-241,"Hardware missing"' : m.err.shift() ?? '0,"No error"'; };
+  const replies: Record<string, () => Answer> = {
+    '*IDN?': () => 'OpenOSC,DS1052,TEST0001,0.22.15', 'SOUR:VOLT?': () => ((m.probe = true), 'NAN'), 'SYST:ERR?': err,
+    'SOUR:ARB:DATA?': () => block(m.table), 'SOUR:ARB:SOUR?': () => m.src, 'SOUR:ARB:POIN?': () => String(m.table.length),
+    'SOUR:ARB:SRAT?': () => String(m.rate), 'SOUR:FUNC?': () => m.func, 'OUTP?': () => m.out,
+  };
+  const sets: Record<string, (arg: string) => void> = {
+    'SOUR:ARB:SRAT': (a) => (m.rate = +a), 'SOUR:FUNC': (a) => (m.func = a.slice(0, 3).toUpperCase()), OUTP: (a) => (m.out = a === 'ON' ? '1' : '0'),
+  };
+  const dev = fakePort((c, data) => {
+    if (c === 'SOUR:ARB:DATA #') return store(data), null;
+    const [head, arg = ''] = c.split(' ');
+    return replies[c]?.() ?? (sets[head]?.(arg), c.includes('?') ? '0' : null);
+  });
+  fakeSerial(dev.port);
+  useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: null, error: null });
+  await connect();
+  await until(() => dev.written.includes('SOUR:ARB:SRAT?'), 'generator read with the AWG rate');
+  await sleep(100);
+  const mark = dev.written.length;
+  await readArb();
+  assert.deepEqual(dev.written.slice(mark), ['SOUR:ARB:SOUR?', 'SOUR:ARB:POIN?', 'SOUR:ARB:DATA?'], 'one table read');
+  assert.deepEqual([useDev.getState().arb.source, useDev.getState().arb.loaded], ['NONE', null], 'empty table: #10');
+  useDev.getState().patch('gen', { arbRate: Math.round(1000 * 1024) }); // 1 kHz typed on 1024 points
+  const w = dev.written;
+  await until(() => w.lastIndexOf('SOUR:ARB:SRAT?') > w.lastIndexOf('SOUR:ARB:SRAT 1024000') && m.rate === 1_024_000, 'rate sent and read back');
+  await sleep(50);
+  assert.ok(!dev.written.slice(mark).some((c) => c.startsWith('SOUR:FREQ ')), 'no SOUR:FREQ for an AWG rate');
+  const codes = Uint16Array.from([10, 59, 2560, 4095]);
+  const sent = dev.written.length;
+  assert.equal(await uploadArb(codes), null);
+  assert.deepEqual(dev.written.slice(sent, sent + 6), ['*CLS', 'OUTP OFF', 'SOUR:ARB:SRAT 1024000', 'SOUR:ARB:DATA #', 'SOUR:FUNC ARBitrary', 'SYST:ERR?'], 'one job: output off, rate, table, AWG');
+  const after = useDev.getState();
+  assert.deepEqual([after.arb.source, [...after.arb.loaded!], after.gen.shape, after.gen.out], ['REM', [...codes], 'ARB', false], 'read back as uploaded');
+  m.refuse = true;
+  assert.match((await uploadArb(Uint16Array.from([1, 2, 3]))) ?? '', /^-221/);
+  assert.deepEqual([...useDev.getState().arb.loaded!], [...codes], 'a refused table leaves the old one shown');
+  assert.match(useDev.getState().error ?? '', /-221/, 'and says so');
+  await disconnect();
+  check(9);
 }
 
 // --- SYST:PAR (0.22.10, set by SCPI only): one session serves scope and DMM, SYST:MODE then changes only the

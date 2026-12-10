@@ -5,7 +5,7 @@ import { sleep } from '../link';
 import type { State } from '../store';
 import { ctl, errText, fail, get, link, nearest, num, on, onOff, serves, set } from './core';
 import { filesIdle } from './files';
-import { readGen, SHAPE_CMD } from './gen';
+import { readGen, SHAPE_CMD, toSine } from './gen';
 import { byKey, fetchChannel, forgetWav, QUAL_Q, readScopeReplies, SETTINGS_Q, STATUS_Q, wavRun } from './scope';
 
 // The sweep's scope setup, whatever the scope was left at, and what each point sends. Everything these
@@ -59,7 +59,8 @@ export function scopeRestore(s: Saved): string[] {
   ];
 }
 
-const genRestore = (g: State['gen'], model: Model) => [
+// AWG: the sweep left its table and rate alone (setup leaves AWG before any SOUR:FREQ), so selecting it is enough.
+export const genRestore = (g: State['gen'], model: Model) => g.shape === 'ARB' ? [`OUTP ${onOff(g.out)}`, 'SOUR:FUNC ARBitrary'] : [
   // SOUR:FUNC is refused above the shape's limit, so bring the frequency under it first.
   `OUTP ${onOff(g.out)}`, `SOUR:FREQ ${Math.min(g.freq, genMaxHz(model, get().idn?.fw)[g.shape])}`, `SOUR:FUNC ${SHAPE_CMD[g.shape]}`, `SOUR:FREQ ${g.freq}`,
 ];
@@ -282,7 +283,9 @@ export async function bodeSweep() {
     const probe = [num(saved.p1) || 1, num(saved.p2) || 1];
     const vdiv = probe.map((p) => nearest(VDIV_MV.map((m) => (m * p) / 1000), p));
     forgetWav();
-    const setup = () => [`SOUR:FREQ ${freqs[0]}`, 'SOUR:FUNC SINusoid', 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`];
+    // From AWG a first SOUR:FREQ would set AWG's rate (-221 with no table): toSine leaves it first.
+    const sine = toSine(g0.shape, model, freqs[0]);
+    const setup = () => [...sine, 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`];
     await send(setup(), 'setup refused');
     for (let k = 0; k < freqs.length && sweeping(); k++) {
       get().patch('bode', { at: freqs[k] });
