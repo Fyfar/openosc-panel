@@ -115,6 +115,12 @@ Module; older module firmware answers only the first connection after pairing.
 
 - Type frequencies the way you say them: `10k`, `2.5 MHz`, `500 mHz`.
 - Keeps running while you work in another view.
+- **Arbitrary waveforms (AWG):** build a table from a CSV file, a preset (sinc, exponential decay,
+  staircase, noise, a heartbeat and more) or a scope trace, preview it, upload it and set its sample
+  rate (OpenOSC 0.22.12 or newer, ZT703S and ZT706S).
+- For fun, Heart, Duck and Shark presets draw filled pictures on the scope:
+
+  ![The Duck, Shark and Heart AWG presets drawn on the scope](./images/awg-art.png)
 
 ### Everywhere
 
