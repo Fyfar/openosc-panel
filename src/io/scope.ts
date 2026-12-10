@@ -910,7 +910,6 @@ function tickPersist() {
 export function clearPersist() {
   clearPersistence(scopeData.persist);
   persistOf.at = persistOf.runMs;
-  scopeData.version++; // the count's readers poll this, also when no record comes (Normal, no trigger)
 }
 
 // The image clears when traces would move on screen (statsKey without the zoom, which only hides it) or the

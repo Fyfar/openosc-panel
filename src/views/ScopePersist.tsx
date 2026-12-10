@@ -1,11 +1,11 @@
 // Persistence (view-only, never sent): records of the Y-T trace accumulated into a graded image (io persist grids,
 // drawn by scopeCanvas). Here its section of the History menu, the chip on the plot and the PNG line.
 import { Eraser } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { isRolling, PERSIST_INFINITE, PERSISTENCES, type Persist } from '../device';
 import * as io from '../io';
 import { useDev } from '../store';
 import { Btn, Seg } from '../ui';
-import { useFrameTick } from './ScopeMeas';
 
 const short = (v: Persist) => (v === 0 ? 'Off' : v === PERSIST_INFINITE ? '∞' : `${v / 1000}`);
 const persistText = (v: Persist) => (v === PERSIST_INFINITE ? '∞' : v < 1000 ? `${v} ms` : `${v / 1000} s`);
@@ -13,10 +13,14 @@ const ROLL = 'Roll draws one growing record: no persistence';
 const HINT = 'Rare glitch: trigger on it (Pulse or Runt, Normal) with ∞, so every record that comes holds it.';
 const records = (n: number) => `${n} record${n === 1 ? '' : 's'}`;
 
-// The count, polled only while shown (a 300 ms re-render).
+// The count, polled only while shown, itself: a Clear with no record coming (Normal, no trigger) moves no frame version.
 function RecordCount() {
-  useFrameTick();
-  return <>{records(io.scopeData.persist.records)}</>;
+  const [n, setN] = useState(io.scopeData.persist.records);
+  useEffect(() => {
+    const id = setInterval(() => setN(io.scopeData.persist.records), 300);
+    return () => clearInterval(id);
+  }, []);
+  return <>{records(n)}</>;
 }
 
 // Picking a value keeps the History menu open (a native popover closes only on Escape or a click outside).
