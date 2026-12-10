@@ -761,7 +761,11 @@ checks += 6;
   assert.deepEqual([...fr[1].hi!], [10, 5]);
   assert.deepEqual([...fr[1].volts], [-17.5, 2.5], 'PEAK volts = bucket midpoint');
   assert.throws(() => parseFrame(Uint8Array.from([...head, 1, 2])), /cut short/);
-  checks += 7;
+  // Swap CH1/CH2: the meter's CHAN2 block is the screen's CH1 (its own xinc and samples), whatever order they come in
+  const sw = parseFrame(Uint8Array.from([...head, ...data]), true);
+  assert.deepEqual(sw.map((f) => [f.ch, f.xinc]), [[1, 1e-6], [0, 2e-6]], 'swapped: CHAN1 block is ch 1, CHAN2 block is ch 0');
+  assert.deepEqual([...sw[1].hi!], [10, 5], 'and each keeps its own samples');
+  checks += 10;
 }
 
 // --- parseMeas: WAV:MEAS? field order; NAN stays NaN ----------------------------------------

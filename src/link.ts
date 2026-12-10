@@ -62,11 +62,18 @@ export type Transport = {
 // `each`: called with every reply as it arrives (queued queries draw before the batch ends); it must not throw.
 export type Run = (lines: string[], timeout?: number, each?: (r: Reply) => void) => Promise<Reply[]>;
 
+// Settings > Display > Swap CH1/CH2 puts the meter's input 2 on screen as CH1, but SCPI keeps the physical inputs. The
+// panel numbers channels as the screen does, so a swapped link exchanges CHAN1 and CHAN2 here, the one place every
+// command goes out through (and a bare channel name coming back), and nowhere else.
+export const swapChan = (text: string) => text.replace(/\bCHAN([12])\b/g, (_, n: string) => `CHAN${3 - +n}`);
+const bareChan = (text: string) => /^CHAN[12]$/.test(text.trim());
+
 export class Link {
   port: SerialPort | null = null; // USB only: the reconnect looks for this port's successor
   kind: LinkKind = 'usb';
   closed = true;
   opens = 0; // one per open: a long operation tells its own connection from a later one
+  swapped = false; // the meter shows its input 2 as CH1 (swapChan): set per link, by the handshake
   private buf = new Uint8Array(1 << 20);
   private received = 0; // bytes ever pushed: a reply still arriving restarts its timeout
   private head = 0;
@@ -213,6 +220,7 @@ export class Link {
   // line is ever left half-received behind a blocking command (3 s of that resets the parser: -102).
   private async batch(lines: string[], timeout = 3000, each?: (r: Reply) => void): Promise<Reply[]> {
     if (lines.some(blockedHeader)) throw new Error('blocked: firmware commands are disabled in this panel');
+    if (this.swapped) lines = lines.map(swapChan);
     if (this.failedSyncs) await this.resync();
     try {
       return await this.exchange(lines, timeout, each);
@@ -227,7 +235,8 @@ export class Link {
     let answered = -1, chunk: string[] = [];
     const answer = async () => {
       const at = queries.shift()!;
-      const r = await this.next(timeout);
+      let r = await this.next(timeout);
+      if (this.swapped && r.text !== undefined && bareChan(r.text)) r = { text: swapChan(r.text) }; // a source setting
       out.push(r);
       answered = at;
       each?.(r);

@@ -1,7 +1,7 @@
 // Self-check for src/link.ts (framing, pipelining, late replies, identify), the Bode sweep and the
 // firmware dialog, against a fake one-command-at-a-time device. Run: `npm run check`.
 import assert from 'node:assert/strict';
-import { blockedHeader, Link, sleep } from '../src/link.ts';
+import { blockedHeader, Link, sleep, swapChan } from '../src/link.ts';
 import { ctl, link } from '../src/io/core.ts';
 import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setMode, startDmmLog } from '../src/io/index.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
@@ -494,6 +494,53 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.deepEqual((await probe('0.23.10', 'MODEL=ZT706S,CHAN=2', true)).model, 'ZT706S', 'a leftover reply in front of CAP still ends on the right board');
   assert.deepEqual(await probe('0.23.6', 'MODEL=ZT706S,CHAN=2'), { model: 'ZT706S', cap: false, volt: true }, 'below the 0.23 level: no SYST:CAP?');
   check(4);
+}
+
+// --- Swap CH1/CH2: SCPI keeps the physical inputs, so a swapped link exchanges CHAN1 and CHAN2 on the way out, and a
+// bare channel name on the way back; nothing else about a line or a reply changes ----------------------------------
+{
+  assert.equal(swapChan('CHAN1:SCAL 0.5'), 'CHAN2:SCAL 0.5');
+  assert.equal(swapChan('CHAN2:SCAL?'), 'CHAN1:SCAL?');
+  assert.equal(swapChan('WAV:SOUR CHAN1'), 'WAV:SOUR CHAN2');
+  assert.equal(swapChan('DEC:THR:CHAN2 1.65'), 'DEC:THR:CHAN1 1.65');
+  assert.equal(swapChan('TIM:SCAL 1e-3'), 'TIM:SCAL 1e-3', 'no channel in it');
+  assert.equal(swapChan('CHAN12:X CHAN3'), 'CHAN12:X CHAN3', 'only CHAN1 and CHAN2, whole');
+  const run = async (swapped: boolean) => {
+    const dev = fakePort((c) => (c === 'TRIG:EDGE:SOUR?' ? 'CHAN2' : c === 'WAV:SOUR?' ? 'CHAN1' : /^CHAN[12]:SCAL\?$/.test(c) ? '0.5' : c === 'X?' ? '1,CHAN2' : null));
+    const l = new Link();
+    await l.open(dev.port);
+    l.swapped = swapped;
+    const r = await l.run(['CHAN1:SCAL 0.2', 'CHAN1:SCAL?', 'TRIG:EDGE:SOUR?', 'WAV:SOUR?', 'X?']);
+    const wrote = [...dev.written];
+    await l.close();
+    return { wrote, got: r.map((x) => x.text) };
+  };
+  const plain = await run(false), swapped = await run(true);
+  assert.deepEqual(plain.wrote.filter((c) => /^CHAN/.test(c)), ['CHAN1:SCAL 0.2', 'CHAN1:SCAL?'], 'unswapped: lines as given');
+  assert.deepEqual(plain.got, ['0.5', 'CHAN2', 'CHAN1', '1,CHAN2']);
+  assert.deepEqual(swapped.wrote.filter((c) => /^CHAN/.test(c)), ['CHAN2:SCAL 0.2', 'CHAN2:SCAL?'], 'swapped: input 2 for the screen\'s CH1');
+  assert.deepEqual(swapped.got, ['0.5', 'CHAN1', 'CHAN2', '1,CHAN2'], 'a bare channel name flips; a reply with more in it is left alone');
+  check(10);
+
+  // connect reads display.swap_channels on 0.23.3 and later; anything but true, or older firmware, is unswapped
+  const read = async (fw: string, reply?: string, model = 'ZT703S') => {
+    const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:SET? "display.swap_channels"' ? reply
+      : c === 'SYST:CAP?' ? `MODEL=${model}` : c.includes('?') ? '0' : null));
+    fakeSerial(dev.port);
+    link.swapped = true; // left over from a previous link: the handshake clears it
+    useDev.setState({ link: 'disconnected', mode: 'gen', model: 'ZT703S', error: null });
+    await connect();
+    const out = { swapped: link.swapped, asked: dev.written.includes('SYST:SET? "display.swap_channels"') };
+    await disconnect();
+    return out;
+  };
+  assert.deepEqual(await read('0.23.16', 'true'), { swapped: true, asked: true });
+  assert.deepEqual(await read('0.23.16', 'false'), { swapped: false, asked: true });
+  assert.deepEqual(await read('0.23.16', 'NAN'), { swapped: false, asked: true }, 'an unreadable reply: not swapped');
+  assert.deepEqual(await read('0.23.6', 'true'), { swapped: false, asked: false }, 'below the 0.23 level: not asked');
+  assert.deepEqual(await read('0.23.16', 'true', 'ZT702S'), { swapped: false, asked: false }, 'one input: nothing to swap');
+  link.swapped = false;
+  check(5);
 }
 
 // --- firmware below FW.min or unreadable: nothing after identification until the user answers -----
