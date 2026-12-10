@@ -523,8 +523,9 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   check(10);
 
   // connect reads display.swap_channels on 0.23.3 and later; anything but true, or older firmware, is unswapped
-  const read = async (fw: string, reply?: string) => {
-    const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:SET? "display.swap_channels"' ? reply : c.includes('?') ? '0' : null));
+  const read = async (fw: string, reply?: string, model = 'ZT703S') => {
+    const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:SET? "display.swap_channels"' ? reply
+      : c === 'SYST:CAP?' ? `MODEL=${model}` : c.includes('?') ? '0' : null));
     fakeSerial(dev.port);
     link.swapped = true; // left over from a previous link: the handshake clears it
     useDev.setState({ link: 'disconnected', mode: 'gen', model: 'ZT703S', error: null });
@@ -536,9 +537,10 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.deepEqual(await read('0.23.16', 'true'), { swapped: true, asked: true });
   assert.deepEqual(await read('0.23.16', 'false'), { swapped: false, asked: true });
   assert.deepEqual(await read('0.23.16', 'NAN'), { swapped: false, asked: true }, 'an unreadable reply: not swapped');
-  assert.deepEqual(await read('0.23.2', 'true'), { swapped: false, asked: false }, 'before SYST:SET?: not asked');
+  assert.deepEqual(await read('0.23.6', 'true'), { swapped: false, asked: false }, 'below the 0.23 level: not asked');
+  assert.deepEqual(await read('0.23.16', 'true', 'ZT702S'), { swapped: false, asked: false }, 'one input: nothing to swap');
   link.swapped = false;
-  check(4);
+  check(5);
 }
 
 // --- firmware below FW.min or unreadable: nothing after identification until the user answers -----

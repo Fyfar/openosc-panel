@@ -192,9 +192,8 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // probes 20/200, SYST:DMM:TEMP:TYPE, per-value R/C prefix). One level, not one gate per pre-release:
 // 0.22.0-0.22.11 count as 0.21. Values only newer firmware reports (VID, CNT?) need no gate.
 // v023: SYST:CAP? (0.23.3), SYST:WIRE:RSSI? (0.23.5), SYST:DMM:CONT? WARN* (0.23.7),
-// DISP:CONT? POSITION<n> (0.23.3); 0.23.0-0.23.6 count as 0.22.
-// settings: SYST:SET? "path" (0.23.3), read here for display.swap_channels only (parseSwap).
-export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', settings: '0.23.3', v023: '0.23.7' } as const;
+// DISP:CONT? POSITION<n> and SYST:SET? "display.swap_channels" (0.23.3); 0.23.0-0.23.6 count as 0.22.
+export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all.
 export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);

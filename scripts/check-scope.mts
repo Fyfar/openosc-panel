@@ -366,6 +366,20 @@ async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string
   const offs = Number(sent.find((c) => c.startsWith('CHAN1:OFFS '))?.split(' ')[1]);
   assert.deepEqual([offs, sent.some((c) => c.startsWith('DISP:'))], [3, false], `+2 div on screen = 3 div analog under a -1 div view shift, the shift left alone: ${sent.join('; ')}`); // 1 V/div
   check();
+  { // Swap CH1/CH2: POSITION<n> names the meter's input, so the screen's CH1 takes input 2's shift (and its CHAN2 offset)
+    const s = fakeScope();
+    Object.assign(s.cfg, view);
+    useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.23.7' }, fft: false });
+    await link.open(s.dev.port);
+    link.swapped = true;
+    runLoop('scope', scopeLoop);
+    await until(() => s.dev.written.includes('WAV:FRAM?'), 'swapped: settings read');
+    await stopLoop();
+    await link.close();
+    link.swapped = false;
+    assert.deepEqual(useDev.getState().scope.ch.map((c) => [c.offsetDiv, c.shiftDiv]), [[1.5, 1], [-1, -1]], 'swapped: each channel keeps its own input\'s shift');
+    check();
+  }
 }
 
 // --- FFT data: every sample of the screen window, a second read at most every 500 ms ---------

@@ -260,8 +260,9 @@ async function readScope(force = false, settings = true, lease = false) {
 // reply too short to trust; that read is dropped and the session goes back to single queries.
 type ScopeReplies = { status: StatusReply; settings: Settings | null; qual: QualReply | null; view: string[] };
 // The meter's per-channel view shift (permille of the screen height, 500 = none): not part of ACQ:SETT?.
+// POSITION<n> names the meter's input even under Swap CH1/CH2 (remote/menus.cpp), and it is no CHANn for Link to swap.
 const VIEW_Q = ['DISP:CONT? POSITION1', 'DISP:CONT? POSITION2'];
-const viewQ = (settings: boolean) => (settings && fwHas(get().idn?.fw, 'v023') ? VIEW_Q : []);
+const viewQ = (settings: boolean) => (settings && fwHas(get().idn?.fw, 'v023') ? (link.swapped ? VIEW_Q.toReversed() : VIEW_Q) : []);
 export async function readScopeReplies(settings: boolean, head: string[] = []): Promise<ScopeReplies | null> {
   if (groupedReads()) return readGrouped(settings, head);
   const qual = settings && qualTrig();
