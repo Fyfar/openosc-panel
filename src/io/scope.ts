@@ -1,7 +1,8 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
-import { fwHas, isBand, isRolling, LINK_LABEL, oneInput, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
+import { fwHas, isBand, isRolling, LINK_LABEL, oneInput, PERSIST_INFINITE, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
 import { addMeas, mathFrame, type MathOp, measure, phaseDelay, pretrigIdx, refsFromCsv, trigShift, xyPair, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
 import { sleep, swapChan, type Reply, type Run } from '../link';
+import { addRecord, clearPersistence, newPersistence } from '../persist';
 import { sigrokSession } from '../srzip';
 import { mathShown, useDev, type State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
@@ -17,9 +18,11 @@ type Status = State['scopeStatus'];
 // refs: the reference waveforms R1/R2 (view-only, never sent), kept for the page session, across reconnects.
 // record: the record `frames` come from, what a zoom is measured against. overview: a stopped record whole, as
 // min/max columns per channel (WAV:ENV?, `frames` empty when that read failed), and the geometry it was read under.
+// persist: the persistence image's hit grids (persist.ts), fed by publish with each new record.
 export const scopeData = {
   frames: [] as Frame[], math: null as Frame | null, meas: [null, null, null] as (Meas | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
   refs: [null, null] as Refs, record: null as (Rec & { seq: number }) | null, overview: null as { seq: number; key: string; frames: Frame[] } | null,
+  persist: newPersistence(),
 };
 
 // Refs are replaced, never mutated: the draw loop keys on their identity.
@@ -664,10 +667,11 @@ export function parseMeas(text: string): Meas | null {
 // only record there will be. Run/Single/Stop don't restart them.
 const statsOf = { key: '', seq: [NaN, NaN] };
 // X-Y and MATH read samples, not PEAK pairs; MATH's readouts follow its operation.
+const traceKey = () => ({ ...get().scope, sweep: '', xy: get().xy, math: mathShown(get()) && get().math.op });
 // A zoom step is a window of its own.
 const statsKey = () => {
   const z = heldZoom(get());
-  return JSON.stringify({ ...get().scope, sweep: '', xy: get().xy, math: mathShown(get()) && get().math.op, zoom: z && [z.start, z.len] });
+  return JSON.stringify({ ...traceKey(), zoom: z && [z.start, z.len] });
 };
 
 export function resetMeasStats() {
@@ -726,6 +730,8 @@ function readsDue(st: Live, chans: (0 | 1)[]) {
 
 export async function scopeLoop(id: number) {
   scopeData.frames = []; // don't show a previous session's trace as live
+  clearPersist();
+  persistOf.passT = NaN;
   scopeData.math = null;
   scopeData.meas = [null, null, null];
   resetMeasStats();
@@ -776,6 +782,7 @@ async function livePass(st: Live) {
     await readDue(true, true);
     st.ready = true;
   }
+  tickPersist();
   const s = get().scope;
   const chans = ([0, 1] as const).filter((i) => s.ch[i].on);
   st.preview = false;
@@ -875,6 +882,7 @@ function show(got: Frame[], chans: (0 | 1)[], st: Live) {
 
 function publish(got: Frame[], st: Live) {
   const seq = got[0].seq, rec = st.geo ?? lastRecord;
+  persistRecord(got, seq !== st.lastSeq);
   if (get().zoom && get().zoom!.seq !== seq) resetZoom(); // a new record on the meter
   scopeData.record = rec && { samples: rec.samples, interval: rec.interval, origin0: rec.origin0, seq };
   scopeData.frames = got;
@@ -887,6 +895,37 @@ function publish(got: Frame[], st: Live) {
   }
   st.lastSeq = seq;
   st.winN++;
+}
+
+// Persistence's clock counts running time only, so a Stop ages nothing (the meter's HOLD): `runMs` advances
+// once a live pass while not stopped, `at` is its value at the last record added, `key` what the image is of.
+const persistOf = { key: '', runMs: 0, passT: NaN, at: 0 };
+
+function tickPersist() {
+  const t = now();
+  if (get().scopeStatus.stat !== 'STOP' && Number.isFinite(persistOf.passT)) persistOf.runMs += t - persistOf.passT;
+  persistOf.passT = t;
+}
+
+export function clearPersist() {
+  clearPersistence(scopeData.persist);
+  persistOf.at = persistOf.runMs;
+  scopeData.version++; // the count's readers poll this, also when no record comes (Normal, no trigger)
+}
+
+// The image clears when traces would move on screen (statsKey without the zoom, which only hides it) or the
+// setting changes; the record of that pass may predate the change, so it isn't added. Y-T only, not in Roll.
+function persistRecord(got: Frame[], fresh: boolean) {
+  const st = get(), key = JSON.stringify({ ...traceKey(), persist: st.persist });
+  if (key !== persistOf.key) {
+    persistOf.key = key;
+    clearPersist();
+    return;
+  }
+  if (!fresh || !st.persist || st.xy || heldZoom(st) || isRolling(st.scope)) return;
+  const settingMs = st.persist === PERSIST_INFINITE ? Infinity : st.persist;
+  addRecord(scopeData.persist, got, st.scope, st.scopeInterp, persistOf.runMs - persistOf.at, settingMs);
+  persistOf.at = persistOf.runMs;
 }
 
 // Columns of the overview strip (its CSS width, set by the view), within what WAV:ENV? takes.

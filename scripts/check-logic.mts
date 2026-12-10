@@ -16,6 +16,7 @@ import { setSound, setTestRef } from '../src/dmmtest.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
 import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
 import { measuredAs } from '../src/dmmlog.ts';
+import { addRecord, clearPersistence, colourize, newPersistence, PERSIST_COLS, PERSIST_ROWS } from '../src/persist.ts';
 
 let checks = 0;
 const near = (got: number, want: number, tol: number, what: string) => {
@@ -1188,7 +1189,7 @@ for (const [args, want] of [
 // is dropped, never handed to a view that would draw or sweep with it ---
 {
   const good = {
-    cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], scopeInterp: 'spline', trendWin: 600,
+    cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], scopeInterp: 'spline', persist: 65535, trendWin: 600,
     trendY: { key: 'VDC V', lo: -1, hi: 2.5 }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
     workspace: { dmm: 'live', scope: 'trace' },
   };
@@ -1199,7 +1200,7 @@ for (const [args, want] of [
     checks++;
   }
   const bad = {
-    cursors: 'X', fftWin: 'KAISER', fftScale: 'dB', fftSpan: 'HALF', scopeFolds: ['persistence'], scopeInterp: 'cubic', trendWin: 30,
+    cursors: 'X', fftWin: 'KAISER', fftScale: 'dB', fftSpan: 'HALF', scopeFolds: ['persistence'], scopeInterp: 'cubic', persist: 2000, trendWin: 30,
     trendY: { key: 'VDC V', lo: 2, hi: 1 },
   };
   assert.deepEqual(parsePrefs(JSON.stringify(bad)), { scopeFolds: [] }, 'values this build does not offer are dropped');
@@ -1530,6 +1531,56 @@ for (const [type, volts, junction, what] of [
   assert.equal(ws2812Led(ev('uart_data', '', 'FF 10 0A')), null, 'only WS2812 pixels');
   assert.ok(decMatch(ev('ws2812_led', '000C', 'FF 10 0A'), '#10ff0a', false) && decMatch(ev('ws2812_led', '000C', 'FF 10 0A'), 'led 12', false), 'filter by colour and LED');
   checks += 4;
+}
+
+{ // Persistence: the meter's levels and fade (ui/scope/persistence.cpp), clipped spans, fixed memory.
+  const s = useDev.getState().scope; // CH1 1 V/div, offset 0: 0 V is row 128, 1 V 32 rows up
+  const flat = (v: number, ch: 0 | 1 = 0): Frame => ({ ch, seq: 0, xinc: 1e-3, xorig: 0, volts: new Float32Array(1024).fill(v) });
+  const rowOf = (grid: Float32Array, r: number) => grid.subarray(r * PERSIST_COLS, (r + 1) * PERSIST_COLS);
+  const hits = (grid: Float32Array) => grid.reduce((n, v) => n + (v ? 1 : 0), 0);
+  const p = newPersistence(), g = p.grids[0];
+  addRecord(p, [flat(0)], s, 'linear', 0, 1000);
+  assert.equal(hits(g), PERSIST_COLS, 'a flat line fills one row');
+  assert.ok(rowOf(g, 128).every((v) => v === 1), 'at 0 V: row 128, one hit a column');
+  addRecord(p, [flat(2)], s, 'linear', 500, 1000);
+  near(g[128 * PERSIST_COLS + 10], 0.5, 1e-6, 'setting 1 s: halved after 0.5 s running');
+  near(g[64 * PERSIST_COLS + 10], 1, 1e-6, 'the new record at full weight (2 V: row 64)');
+  addRecord(p, [flat(2)], s, 'linear', 0, 1000);
+  near(g[128 * PERSIST_COLS + 10], 0.5, 1e-6, 'no running time (stopped): no fade');
+  addRecord(p, [flat(2)], s, 'linear', 500, 1000);
+  assert.equal(g[128 * PERSIST_COLS + 10], 0, 'a trace seen once is gone at the setting');
+  assert.equal(p.records, 4, 'four records counted');
+  clearPersistence(p);
+  assert.ok(hits(g) === 0 && p.records === 0 && p.max[0] === 0, 'clear empties the grid and the count');
+  addRecord(p, [flat(0)], s, 'linear', 0, Infinity);
+  addRecord(p, [flat(2)], s, 'linear', 3.6e6, Infinity);
+  near(g[128 * PERSIST_COLS + 10], 1, 0, 'Infinite: an hour later, full weight');
+  clearPersistence(p);
+  addRecord(p, [flat(5)], s, 'linear', 0, Infinity);
+  assert.equal(hits(g), 0, 'a signal past the top adds nothing (no bar along the edge)');
+  const tall: Frame = { ...flat(0), lo: new Float32Array(1024).fill(-1), hi: new Float32Array(1024).fill(9) };
+  addRecord(p, [tall], s, 'linear', 0, Infinity);
+  assert.ok(rowOf(g, 0).every((v) => v === 1) && rowOf(g, 160).every((v) => v === 1) && rowOf(g, 161).every((v) => !v), 'a span past the top is cut at it: rows 0…160 (−1 V)');
+  clearPersistence(p);
+  const sparse: Frame = { ch: 1, seq: 0, xinc: 1e-3, xorig: 0, volts: Float32Array.of(0, 1, 0), win: { first: 0, end: 3, interval: 1e-3, start: 0, len: 3 } };
+  addRecord(p, [sparse], s, 'linear', 0, Infinity);
+  const g2 = p.grids[1], col = (x: number) => { const r: number[] = []; for (let y = 0; y < PERSIST_ROWS; y++) if (g2[y * PERSIST_COLS + x]) r.push(y); return r; };
+  assert.ok(Array.from({ length: 680 }, (_, x) => col(x + 1).length > 0).every(Boolean), 'a 3-sample frame fills the columns between samples');
+  assert.ok(col(170).includes(112), 'half way up the joined line at column 170 (0.5 V: row 112)');
+  assert.equal(hits(g), 0, 'CH2 hits stay in its own grid');
+  const out = new Uint32Array(PERSIST_COLS * PERSIST_ROWS), grid = new Float32Array(PERSIST_COLS * PERSIST_ROWS);
+  grid[0] = 1e6; grid[1] = 1; grid[2] = 0.3;
+  colourize(grid, 1e6, 0x0000ff, out);
+  const alpha = (i: number) => out[i] >>> 24;
+  assert.equal(alpha(0), 255, 'the peak opaque');
+  assert.ok(alpha(1) >= 48 && alpha(1) < 64, `one hit beside a million still shows (${alpha(1)})`);
+  assert.equal(alpha(2), 48, 'a faded cell at the floor');
+  assert.ok(out[3] === 0 && (out[0] & 0xffffff) === 0x0000ff, 'empty transparent, the colour kept');
+  clearPersistence(p);
+  for (let i = 0; i < 200; i++) addRecord(p, [flat((i % 2) * 2)], s, 'linear', 16, 250);
+  const steady = g[64 * PERSIST_COLS + 10];
+  assert.ok(steady > 4 && steady < 8 && p.max[0] === steady, `250 ms at a record every 16 ms: a steady weight (${steady}), neither piling up nor gone`);
+  checks += 15;
 }
 
 console.log(`check-logic: ${checks} checks passed`);

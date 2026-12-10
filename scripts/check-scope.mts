@@ -6,7 +6,7 @@ import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
 import { clearRef, exportScope, freezeRef, heldZoom, nextZoom, scopeData, scopeDiff, scopeLoop, scopeRun, scopeSingle, screenWindow, swapGrouped, zoomScope } from '../src/io/scope.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
-import { TIMEBASES, XY_TB_MAX } from '../src/device.ts';
+import { PERSIST_INFINITE, TIMEBASES, XY_TB_MAX } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakeDecoder, fakePort, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
 
 // --- record zoom: the window of a stopped record in the screenWindow shape; 1-2-5 steps around the pointer, an
@@ -824,6 +824,42 @@ await withScope({ fft: false, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
     await until(() => useDev.getState().scopeStatus.stat === 'STOP', `stopped after ${name}`);
   }
   check(9);
+});
+
+// --- persistence: each new record adds once, a held one never; Stop, Run and a record zoom keep the image, a setting
+// change and a new loop (reconnect) clear it
+await withScope({ fft: false }, async (s) => {
+  const p = scopeData.persist, stat = () => useDev.getState().scopeStatus.stat;
+  let low = Infinity; // the lowest count seen since `watch` reset it: a clear shows as a drop
+  const watch = setInterval(() => { low = Math.min(low, p.records); }, 1);
+  try {
+    useDev.setState({ persist: PERSIST_INFINITE });
+    await until(() => p.records >= 3, 'running: records added');
+    s.cfg['TRIG:STAT?'] = 'STOP';
+    await until(() => stat() === 'STOP', 'stopped');
+    await sleep(100);
+    const held = p.records, frames = () => s.dev.written.filter((c) => c === 'WAV:FRAM?').length, f0 = frames();
+    low = held;
+    await until(() => frames() >= f0 + 3, 'stopped: the held record read again');
+    zoomScope({ step: -1, at: 0.5 });
+    await until(() => scopeData.frames[0]?.win?.len === 10000, 'the zoomed window read');
+    assert.deepEqual([p.records, low], [held, held], 'a held record and a zoom add nothing, clear nothing');
+    s.cfg['TRIG:STAT?'] = 'TD';
+    await until(() => p.records >= held + 3, 'running again: records added');
+    assert.equal(low, held, 'Stop, zoom and Run kept the image');
+    s.cfg['CHAN1:SCAL?'] = '2';
+    await until(() => low === 0 && p.records >= 2, 'a V/div change on the meter clears, then it fills again');
+    const before = p.records;
+    low = before;
+    await stopLoop();
+    runLoop('scope', scopeLoop);
+    await until(() => low === 0, 'a new loop (reconnect) clears the image');
+    assert.ok(p.grids[0].length === 1024 * 256 && before > 0, 'the grid stays its fixed size');
+  } finally {
+    clearInterval(watch);
+    useDev.setState({ persist: 0 });
+  }
+  check(3);
 });
 
 // --- phase/delay (CH2 vs CH1): on CH2's readouts, from one held record, counted once; a CH1 clip keeps them out of

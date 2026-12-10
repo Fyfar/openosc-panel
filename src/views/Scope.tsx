@@ -1,8 +1,8 @@
 import { clsx } from 'clsx';
-import { AudioWaveform, ChevronDown, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, ImageDown, Keyboard, Layers, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
+import { AudioWaveform, ChevronDown, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
-import { approxFreq, type Interp, type Refs } from '../dsp';
+import { approxFreq, timeWindow, type Interp, type Refs } from '../dsp';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
 import { mathShown, useDev, type Channel, type CursorMode, type State } from '../store';
@@ -14,8 +14,9 @@ import { trigText } from './ScopeTrigger';
 import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
 import { MATH_COLOR, MathControls, MathFold, mathLabel } from './ScopeMath';
 import { ScopeOverview } from './ScopeOverview';
+import { PersistChip, persistPngText, PersistSection } from './ScopePersist';
 import { useShown, useXyGuard, XyControls } from './ScopeXy';
-import { draw, hasT, hasV, timeWindow, type Cur, type CurLine } from './scopeCanvas';
+import { draw, hasT, hasV, type Cur, type CurLine } from './scopeCanvas';
 
 const CURSOR_OPTS: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: 'Off' }, { id: 'T', label: 'Time' }, { id: 'V', label: 'Level' }, { id: 'TV', label: 'Both' }];
 const CURSOR_CLASS: Record<CursorMode, string | false> = { OFF: false, T: 'cursor-ew-resize', V: 'cursor-ns-resize', TV: 'cursor-crosshair' };
@@ -37,7 +38,7 @@ export function Scope() {
   const { xy, cursors: shownCursors, fft: showFft } = useShown();
   const [toast, setToast] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
-  const [refs, setRefs] = useState(io.scopeData.refs); // the labels' and menu's copy; RefMenu sets both
+  const [refs, setRefs] = useState(io.scopeData.refs); // the labels' and menu's copy; HistoryMenu sets both
   const canvas = useRef<HTMLCanvasElement>(null);
   const cur = useRef<Cur>({ a: 0.3, b: 0.7, ya: 0.3, yb: 0.55, drag: null });
   const fftCanvas = useRef<HTMLCanvasElement>(null);
@@ -155,6 +156,7 @@ function ChannelLabels({ s, xy, refs }: { s: State['scope']; xy: boolean; refs: 
       ))}
       {math && <span style={{ color: MATH_COLOR }}>{mathLabel(math)}</span>}
       {!xy && refs.map((r, i) => r && <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={`Reference on CH${i + 1}'s scale`}>R{i + 1}</span>)}
+      {!xy && <PersistChip />}
     </div>
   );
 }
@@ -172,7 +174,7 @@ function PlotTools({ onExport, refs, onRefs, say }: { onExport: (fmt: ExportFmt)
         <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
         <MathControls />
-        <RefMenu refs={refs} onChange={onRefs} say={say} />
+        <HistoryMenu refs={refs} onChange={onRefs} say={say} />
         <ZoomButtons />
       </>}
       <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted"><Keyboard size={15} /></span>
@@ -228,8 +230,9 @@ function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
 
 const MENU_ITEM = 'flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-left hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent';
 
-// Reference waveforms R1/R2 (io.scopeData.refs): the trace on screen held, or this app's CSV export loaded back.
-function RefMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void; say: (m: string) => void }) {
+// History, the meter's name for the group: persistence above the reference waveforms R1/R2 (io.scopeData.refs: the
+// trace on screen held, or this app's CSV export loaded back).
+function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void; say: (m: string) => void }) {
   const ch = useDev((st) => st.scope.ch);
   const chans = oneInput(useDev((st) => st.model)) ? [0 as const] : [0, 1] as const;
   const menu = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null);
@@ -254,10 +257,13 @@ function RefMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void; sa
   ];
   return (
     <>
-      <Btn popoverTarget="scope-refs" title="Reference waveforms: hold a trace to compare against" className="[anchor-name:--refs]">
-        <Layers size={13} /> Reference <ChevronDown size={12} />
+      <Btn popoverTarget="scope-refs" title="Persistence and reference waveforms" className="[anchor-name:--refs]">
+        <History size={13} /> History <ChevronDown size={12} />
       </Btn>
-      <div ref={menu} id="scope-refs" popover="auto" className="inset-auto mt-1 mr-0 w-64 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--refs] [position-area:bottom_span-left]">
+      <div ref={menu} id="scope-refs" popover="auto" className="inset-auto mt-1 mr-0 w-72 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--refs] [position-area:bottom_span-left]">
+        <PersistSection />
+        <div className="mx-2 my-1 border-t border-border" />
+        <div className="px-2 pt-1 font-semibold">References</div>
         {items.map(({ Icon, label, hint, off, act }) => (
           <button key={label} disabled={off} onClick={act} className={MENU_ITEM}>
             <Icon size={15} className="shrink-0 text-muted" />
@@ -446,6 +452,10 @@ function useWheelZoom(ref: React.RefObject<HTMLCanvasElement | null>) {
 
 // rAF loop reads io.scopeData and the store directly: frames never go through React state. It draws
 // only when something drawn changed: a new frame array, the settings, the cursors, the canvas size.
+// Zoomed: hidden and kept (its grid is of the normal screen). Roll (entered by a sweep change, which doesn't clear
+// it): nothing added, so nothing shown.
+const persistShown = (st: State) => st.persist !== 0 && !io.heldZoom(st) && !isRolling(st.scope);
+
 function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.RefObject<Cur>) {
   useEffect(() => {
     let raf = 0, last: unknown[] = [];
@@ -453,10 +463,11 @@ function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.
       raf = requestAnimationFrame(loop);
       const st = useDev.getState(), c = ref.current!, k = cur.current;
       const math = mathShown(st), zoom = io.heldZoom(st);
-      const now = [io.scopeData.frames, io.scopeData.refs, io.scopeData.math, math, st.math, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.scopeInterp, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
+      const persist = persistShown(st) ? io.scopeData.persist : null;
+      const now = [io.scopeData.frames, io.scopeData.refs, io.scopeData.math, math, st.math, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.scopeInterp, st.theme, persist, io.scopeData.persist.version, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
       if (now.every((v, i) => v === last[i])) return;
       last = now;
-      draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? st.xyStyle : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0);
+      draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? st.xyStyle : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0, persist);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
@@ -508,6 +519,8 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, 
   const st = useDev.getState();
   if (mathShown(st)) add([mathLabel(st.math)], ' ', colors().math);
   if (!xy) io.scopeData.refs.forEach((r, i) => r && add([`R${i + 1} (dashed): reference on CH${i + 1}'s scale`], ' ', colors().ch[i]));
+  const persist = !xy && persistShown(st) ? persistPngText() : null;
+  if (persist) add([persist], ' ', colors().muted);
   const cells = cursorCells(cursors, cur, s, io.heldZoom(st));
   if (cells.length) add(['CUR', ...cells.map((m) => `${m.l} ${fmtStable(m.v, m.unit, 4).text}`)], '   ', colors().accent);
   if (withFft) {

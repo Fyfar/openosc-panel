@@ -6,6 +6,8 @@
 // `win` and `scale` say where a device frame sits in its record (samples first…end − 1, `interval`
 // seconds apart) and how its bytes became volts: enough to read the same window again. The screen spans
 // `len` samples from `start` (fractional on a sparse screen, see screenWindow).
+import { isRolling, TIMEBASES } from './device';
+
 export type RecordWindow = { first: number; end: number; interval: number; start: number; len: number };
 type Scale = { yinc: number; zero: number; yref: number }; // volts = (byte − yref − zero) · yinc
 export type Frame = {
@@ -34,6 +36,64 @@ export function trigShift(f: Frame, samples: number, pos: number) {
 export function pointTime(f: Frame, i: number) {
   const interval = f.win?.interval ?? f.xinc / 2; // no window: a 2-sample bucket, as drawn before
   return f.xorig + i * f.xinc + (f.lo ? (f.xinc - interval) / 2 : 0);
+}
+
+// The scope settings that place a frame in time on the plot.
+type TimeView = Parameters<typeof isRolling>[0] & { trig: { pos: number } };
+
+// A rolling record has no trigger. A stopped one under Roll settings (Auto, Stop after a Single) keeps its
+// trigger and is placed by it, as on the device (bench 0.30.0).
+export const rolls = (s: TimeView, f: Frame) => isRolling(s) && !triggered(f);
+
+// The time span across the plot: the frame's own window. Roll (Auto, ≥ 200 ms/div) fills from the
+// right: a record still shorter than the screen ends at its right edge, at the real timebase, as on the device.
+// No frame: time 0 (the trigger) at the trigger point, where a frame would put it (references still show).
+// Zoomed: the zoom's window, so a step redraws the frames held at once, until its own read arrives.
+export function timeWindow(s: TimeView, f0: Frame | undefined, zoom: { start: number; len: number } | null) {
+  const screen = 10 * TIMEBASES[s.tb];
+  if (!f0) return { t0: -(s.trig.pos / 100) * screen, span: screen };
+  const fspan = f0.xinc * f0.volts.length, w = f0.win;
+  if (rolls(s, f0) && fspan < screen) return { t0: f0.xorig + fspan - screen, span: screen };
+  const v = zoom ?? w;
+  return w && v ? { t0: f0.xorig + (v.start - w.first) * w.interval, span: v.len * w.interval } : { t0: f0.xorig, span: fspan };
+}
+
+// Samples wider apart than a column (undecimated) are joined (eachJoinedPoint); otherwise min/max of the samples
+// (or PEAK buckets) per column (eachColumn). A reference keeps its points, so zoomed in past them it is joined too:
+// as columns, a PEAK bucket holding an edge would fill its whole width from min to max (owner bench 0.38.0).
+export const joins = (f: Frame, span: number, W: number, ref = false) =>
+  (ref || (!!f.win && f.xinc < 1.5 * f.win.interval)) && (f.xinc / span) * W > 1;
+
+// Each of W columns across t0…t0 + span: the min and max of the samples (PEAK: of lo and hi) under it.
+export function eachColumn(f: Frame, W: number, t0: number, span: number, fn: (x: number, mn: number, mx: number) => void) {
+  const lo = f.lo ?? f.volts, hi = f.hi ?? f.volts, n = lo.length;
+  for (let x = 0; x < W; x++) {
+    const i0 = Math.max(0, Math.floor((t0 + (x / W) * span - f.xorig) / f.xinc));
+    const i1 = Math.min(n, Math.ceil((t0 + ((x + 1) / W) * span - f.xorig) / f.xinc));
+    if (i1 <= 0 || i0 >= n) continue;
+    let mn = Infinity, mx = -Infinity;
+    for (let i = i0, end = Math.max(i1, i0 + 1); i < end; i++) { if (lo[i] < mn) mn = lo[i]; if (hi[i] > mx) mx = hi[i]; }
+    fn(x, mn, mx);
+  }
+}
+
+// The points of a joined trace in order (x in columns of W): those on screen and one past each edge, a point every
+// ~2 columns between them for Sinc/Spline (interpAt). A PEAK bucket is its min then its max at its centre; WAV:VIEW?
+// pairs of one sample each are samples (volts = their mean).
+// ponytail: the data read ends one sample past the screen, so the edge gaps narrow to Spline/Linear where the meter
+// (whole record) draws Sinc; pad the read and trim every consumer (measurements, FFT, MATH) to the screen if it shows.
+export function eachJoinedPoint(f: Frame, W: number, t0: number, span: number, interp: Interp, fn: (x: number, v: number) => void) {
+  const n = f.volts.length, x = (i: number) => ((pointTime(f, i) - t0) / span) * W;
+  const first = Math.max(0, Math.floor((t0 - f.xorig) / f.xinc) - 1), end = Math.min(n, Math.ceil((t0 + span - f.xorig) / f.xinc) + 1);
+  const { lo, hi } = f, buckets = lo && hi && !(f.win && f.xinc < 1.5 * f.win.interval);
+  for (let i = first; i < end; i++) {
+    if (buckets) { fn(x(i), lo[i]); fn(x(i), hi[i]); continue; }
+    const x0 = x(i);
+    fn(x0, f.volts[i]);
+    if (interp === 'linear' || i + 1 >= end) continue;
+    const dx = x(i + 1) - x0, steps = Math.ceil(dx / 2);
+    for (let k = 1; k < steps; k++) fn(x0 + (dx * k) / steps, interpAt(f.volts, i, k / steps, interp));
+  }
 }
 
 export function extent(v: Float32Array) {

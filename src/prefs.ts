@@ -1,18 +1,18 @@
 // App-only view settings that survive a reload (localStorage). Device settings are never stored here:
 // the meter reports them on connect. The theme has its own key (theme.ts).
-import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeRangeError, WORKSPACES, type Mode } from './device';
+import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeRangeError, PERSISTENCES, WORKSPACES, type Mode } from './device';
 import { TEST_FUNCS } from './dmmtest';
 import { FFT_WINDOWS, INTERPS } from './dsp';
 import { CURSOR_MODES, FFT_SCALES, MEAS_MAX, MEAS_PICKS, SCOPE_FOLDS, TREND_WINDOWS, useDev, type State } from './store';
 
 const KEY = 'openosc-panel.prefs';
 type Bode = Pick<State['bode'], 'start' | 'stop' | 'custom' | 'ppd' | 'count'>;
-type Prefs = Pick<State, 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'scopeFolds' | 'scopeInterp' | 'scopeMeas' | 'trendWin' | 'trendY' | 'workspace'> & { bode: Bode; testRefs: State['test']['refs'] };
+type Prefs = Pick<State, 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'persist' | 'scopeFolds' | 'scopeInterp' | 'scopeMeas' | 'trendWin' | 'trendY' | 'workspace'> & { bode: Bode; testRefs: State['test']['refs'] };
 
 const pick = (s: State): Prefs => {
   const { start, stop, custom, ppd, count } = s.bode;
   return {
-    cursors: s.cursors, fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, scopeFolds: s.scopeFolds, scopeInterp: s.scopeInterp,
+    cursors: s.cursors, fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, persist: s.persist, scopeFolds: s.scopeFolds, scopeInterp: s.scopeInterp,
     scopeMeas: s.scopeMeas, trendWin: s.trendWin, trendY: s.trendY, workspace: s.workspace, bode: { start, stop, custom, ppd, count }, testRefs: s.test.refs,
   };
 };
@@ -65,6 +65,7 @@ const FIELDS: { [K in keyof Prefs]: (v: unknown) => Prefs[K] | undefined } = {
   fftScale: oneOf(FFT_SCALES),
   fftSpan: oneOf(['AUTO', 'FULL'] as const),
   scopeInterp: oneOf(INTERPS),
+  persist: oneOf(PERSISTENCES),
   scopeFolds: (v) => (Array.isArray(v) ? SCOPE_FOLDS.filter((f) => v.includes(f)) : undefined),
   scopeMeas: (v) => (Array.isArray(v) ? MEAS_PICKS.filter((p) => v.includes(p)).slice(0, MEAS_MAX) : undefined),
   trendWin: oneOf(TREND_WINDOWS),
