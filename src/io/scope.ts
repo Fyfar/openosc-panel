@@ -127,6 +127,7 @@ export function wavRun(lines: string[], timeout: number, run?: Run, each?: (r: R
   return run ? go(run) : link.tx(go);
 }
 
+
 export function scopeDiff(a: Scope, b: Scope): string[] {
   const c: string[] = [];
   b.ch.forEach((B, i) => {
@@ -137,7 +138,7 @@ export function scopeDiff(a: Scope, b: Scope): string[] {
     const scal = A.vdivMv !== B.vdivMv || A.probe !== B.probe;
     if (scal) c.push(`${n}:SCAL ${vd}`);
     // ponytail: Rigol sign convention assumed (shown = v + offset); flip here if traces move the wrong way.
-    if (scal || A.offsetDiv !== B.offsetDiv) c.push(`${n}:OFFS ${+(B.offsetDiv * vd).toPrecision(4)}`);
+    if (scal || A.offsetDiv !== B.offsetDiv) c.push(`${n}:OFFS ${+((B.offsetDiv - B.shiftDiv) * vd).toPrecision(4)}`); // the meter's view shift stays (#64)
   });
   if (a.tb !== b.tb) c.push(`TIM:SCAL ${TIMEBASES[b.tb]}`);
   if (a.hoff !== b.hoff) c.push(`TIM:OFFS ${+b.hoff.toPrecision(4)}`);
@@ -248,7 +249,7 @@ async function readScope(force = false, settings = true, lease = false) {
   const r = await readScopeReplies(settings, lease ? ['WAV:SEQ?'] : []);
   if (!r) return;
   const swe = r.status.swe.toUpperCase();
-  if (r.settings) remote('scope', { ...settingsOf(r.settings, r.qual), sweep: sweepOf(swe) }, force);
+  if (r.settings) remote('scope', { ...settingsOf(r.settings, r.qual, r.view), sweep: sweepOf(swe) }, force);
   else if (swe !== 'NAN') remote('scope', { sweep: sweepOf(swe) }, force);
   applyStatus(r.status, swe);
 }
@@ -257,24 +258,29 @@ async function readScope(force = false, settings = true, lease = false) {
 // the meter's grouped ACQ:STAT? / ACQ:SETT? (0.22.9) answer the same fields in the same order, `|` between
 // them, one device pass each instead of 35 (scpi/scope.cpp StatusFields / SettingFields). null: a grouped
 // reply too short to trust; that read is dropped and the session goes back to single queries.
-type ScopeReplies = { status: StatusReply; settings: Settings | null; qual: QualReply | null };
+type ScopeReplies = { status: StatusReply; settings: Settings | null; qual: QualReply | null; view: string[] };
+// The meter's per-channel view shift (permille of the screen height, 500 = none): not part of ACQ:SETT?.
+const VIEW_Q = ['DISP:CONT? POSITION1', 'DISP:CONT? POSITION2'];
+const viewQ = (settings: boolean) => (settings && fwHas(get().idn?.fw, 'v023') ? VIEW_Q : []);
 export async function readScopeReplies(settings: boolean, head: string[] = []): Promise<ScopeReplies | null> {
   if (groupedReads()) return readGrouped(settings, head);
   const qual = settings && qualTrig();
-  const more = settings ? [...Object.values(SETTINGS_Q), ...(qual ? Object.values(QUAL_Q) : [])] : [];
+  const view = viewQ(settings);
+  const more = settings ? [...Object.values(SETTINGS_Q), ...(qual ? Object.values(QUAL_Q) : []), ...view] : [];
   // *CLS: the counter queues -230 when there's no signal; don't let the queue fill.
   const vals = (await link.texts([...head, ...Object.values(STATUS_Q), ...more, '*CLS'])).slice(head.length);
-  return splitReplies(vals, settings, qual);
+  return splitReplies(vals, settings, qual, view.length ? vals.slice(-view.length) : []);
 }
 
 const STATUS_N = Object.keys(STATUS_Q).length, SETTINGS_N = Object.keys(SETTINGS_Q).length, QUAL_N = Object.keys(QUAL_Q).length;
 
-function splitReplies(vals: string[], settings: boolean, qual: boolean): ScopeReplies {
+function splitReplies(vals: string[], settings: boolean, qual: boolean, view: string[]): ScopeReplies {
   const at = STATUS_N + SETTINGS_N;
   return {
     status: byKey(STATUS_Q, vals),
     settings: settings ? byKey(SETTINGS_Q, vals.slice(STATUS_N, at)) : null,
     qual: settings && qual ? byKey(QUAL_Q, vals.slice(at)) : null,
+    view,
   };
 }
 
@@ -297,10 +303,10 @@ let groupedOff = -1;
 const groupedReads = () => fwHas(get().idn?.fw, 'v022') && link.opens !== groupedOff;
 
 async function readGrouped(settings: boolean, head: string[]): Promise<ScopeReplies | null> {
-  const [stat, sett] = (await link.texts([...head, 'ACQ:STAT?', ...(settings ? ['ACQ:SETT?'] : []), '*CLS'])).slice(head.length);
+  const [stat, sett, ...view] = (await link.texts([...head, 'ACQ:STAT?', ...(settings ? ['ACQ:SETT?'] : []), ...viewQ(settings), '*CLS'])).slice(head.length);
   const status = fields(stat, STATUS_N), rest = settings ? fields(sett, SETTINGS_N + QUAL_N) : [];
   if (status && rest) { // ACQ:SETT? always carries the qualified fields
-    const r = splitReplies([...status, ...rest], settings, true);
+    const r = splitReplies([...status, ...rest], settings, true, view);
     return link.swapped ? swapGrouped(r) : r; // its per-channel fields come in the meter's input order, unlike the single queries
   }
   // A whole NAN is a query that failed this once (busy, -230): drop the read. Too few fields: the format moved.
@@ -344,17 +350,20 @@ function qualOf(r: QualReply, t: Scope['trig']): Partial<Scope['trig']> {
 }
 
 // q: the qualified trigger replies, null on firmware without them (the fields then keep their value).
-function settingsOf(r: Settings, q: QualReply | null): Partial<Scope> {
+function settingsOf(r: Settings, q: QualReply | null, view: string[]): Partial<Scope> {
   const cur = get().scope;
   const ch = (i: 0 | 1) => {
     const n = i + 1, probe = num(r[`p${n}` as 'p1']), vd = num(r[`s${n}` as 's1']), offs = num(r[`o${n}` as 'o1']);
     const c = cur.ch[i];
+    // Permille down the 8-div screen. NAN (row unavailable) keeps the last one; older firmware: always 0.
+    const pm = parseFloat(view[i] ?? ''), shiftDiv = Number.isFinite(pm) ? +(((500 - pm) * 8) / 1000).toFixed(2) : c.shiftDiv;
     return {
       on: on(r[`d${n}` as 'd1']),
       coup: r[`c${n}` as 'c1'] === 'AC' ? 'AC' as const : 'DC' as const,
       probe: Number.isFinite(probe) ? probe : c.probe,
       vdivMv: Number.isFinite(vd) && Number.isFinite(probe) ? nearest(VDIV_MV, (vd / probe) * 1000) : c.vdivMv,
-      offsetDiv: Number.isFinite(offs) && vd > 0 ? +(offs / vd).toFixed(2) : c.offsetDiv,
+      offsetDiv: Number.isFinite(offs) && vd > 0 ? +(offs / vd + shiftDiv).toFixed(2) : c.offsetDiv,
+      shiftDiv,
     };
   };
   const tb = num(r.tb);
