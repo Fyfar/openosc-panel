@@ -85,6 +85,11 @@ export const isRolling = (s: { roll: boolean; sweep: string; tb: number; trig: {
 // The meter's X-Y caps the timebase at 100 ms/div (firmware trace_move.hpp MaximumTimebaseNs: Roll starts above).
 export const XY_TB_MAX = TIMEBASES.indexOf(100e-3);
 
+// Scope persistence in ms, the meter's list (ui/scope/control_properties.cpp Persistences); its Infinite is 65535.
+export const PERSIST_INFINITE = 65535;
+export const PERSISTENCES = [0, 250, 500, 1000, 5000, 10000, PERSIST_INFINITE] as const;
+export type Persist = (typeof PERSISTENCES)[number];
+
 // mV/div at the input, before probe ratio.
 export const VDIV_MV = [20, 40, 50, 100, 200, 500, 1000, 2000, 2500, 5000, 10000];
 // Probe ratios the firmware takes (CHANn:PROB); 20 and 200 from the 0.22 level (acquisition/probe_attenuation.hpp).

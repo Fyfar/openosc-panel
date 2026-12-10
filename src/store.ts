@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { DEC_DEFAULTS, fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type Shape, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
+import { DEC_DEFAULTS, fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type Persist, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type Shape, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
 import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow, type Interp, type MathOp } from './dsp';
 import type { TcType } from './thermocouple';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
@@ -110,6 +110,7 @@ export type State = {
   xy: boolean; // the scope plots CH2 against CH1 (the meter itself stays Y-T); off on every load
   xyStyle: XyStyle;
   scopeInterp: Interp; // how the Y-T trace is drawn between samples more than a pixel apart (never sent)
+  persist: Persist; // scope persistence in ms, 0 Off (app-only: the meter's own is neither read nor set)
   // MATH trace (view-only, off on every load): CH1 op CH2 on its own scale (V/div, V²/div for MUL) and position.
   math: { op: 'OFF' | MathOp; scale: number; offsetDiv: number };
   // Record zoom (view-only, honoured only while stopped: io/scope.ts heldZoom): `len` samples from `start`
@@ -223,6 +224,7 @@ export const useDev = create<State>((set) => ({
   xy: false,
   xyStyle: 'dots',
   scopeInterp: 'sinc', // the meter's default
+  persist: 0,
   math: { op: 'OFF', scale: 1, offsetDiv: 0 },
   zoom: null,
   bodeCursors: false,

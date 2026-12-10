@@ -1,7 +1,8 @@
 // The Y-T trace canvas: grid, traces, level and trigger markers, cursors (X-Y: ScopeXy's drawXy).
 // Pure drawing from the frames and settings it is given; Scope's useDrawLoop decides when.
-import { decidesHigh, isBand, isRolling, TIMEBASES, vdiv } from '../device';
-import { interpAt, pointTime, triggered, trigShift, type Frame, type Interp, type RecordWindow, type Refs } from '../dsp';
+import { decidesHigh, isBand, vdiv } from '../device';
+import { eachColumn, eachJoinedPoint, joins, rolls, timeWindow, trigShift, type Frame, type Interp, type RecordWindow, type Refs } from '../dsp';
+import { colourize, PERSIST_COLS, PERSIST_ROWS, type Persistence } from '../persist';
 import type { Channel, CursorMode, State, XyStyle } from '../store';
 import { colors } from '../theme';
 import { strokeGrid } from '../ui';
@@ -19,7 +20,8 @@ type MathTrace = { frame: Frame | null } & State['math'];
 type Zoom = State['zoom']; // a stopped record's (io heldZoom), else null
 
 // xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors, no references, no MATH).
-export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null, zoom: Zoom, interp: Interp, samples: number) {
+// persist: the persistence image to draw under the references, null when off.
+export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null) {
   const dpr = devicePixelRatio || 1;
   const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
   if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -31,11 +33,43 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], r
     return;
   }
 
+  if (persist) drawPersistence(g, W, H, s, persist);
   drawTraces(g, W, H, s, frames, refs, math, zoom, interp, samples, dpr);
   drawMarkers(g, W, H, s, trigX(s, frames[0], zoom), dpr);
   if (math) marker(g, 0, clampY(yAt(H, math.scale, math.offsetDiv)(0), H), colors().math, 'M', 'right', dpr);
   if (!frames.length) waiting(g, W, H, dpr);
   if (cursors !== 'OFF') drawCursors(g, W, H, cur, cursors, dpr);
+}
+
+// Each channel's persistence grid, colourized into its own small canvas only when the grid or the theme moved, then
+// stretched over the plot (smoothed: 256 rows ≈ the ADC's levels on screen, finer would only stripe).
+type Layer = { canvas: HTMLCanvasElement; img: ImageData; px: Uint32Array; key: string };
+const layers: (Layer | null)[] = [null, null];
+
+function layer(c: 0 | 1) {
+  if (layers[c]) return layers[c];
+  const canvas = document.createElement('canvas');
+  canvas.width = PERSIST_COLS;
+  canvas.height = PERSIST_ROWS;
+  const img = new ImageData(PERSIST_COLS, PERSIST_ROWS);
+  return (layers[c] = { canvas, img, px: new Uint32Array(img.data.buffer), key: '' });
+}
+
+// '#rrggbb' → 0xBBGGRR, ImageData's byte order read as a little-endian word.
+const rgbWord = (hex: string) => { const n = parseInt(hex.slice(1, 7), 16); return ((n & 0xff) << 16) | (n & 0xff00) | (n >> 16); };
+
+function drawPersistence(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], p: Persistence) {
+  for (const c of [0, 1] as const) {
+    if (!s.ch[c].on || !p.max[c]) continue;
+    const l = layer(c), color = colors().ch[c], key = `${p.version} ${color}`;
+    if (l.key !== key) {
+      colourize(p.grids[c], p.max[c], rgbWord(color), l.px);
+      l.canvas.getContext('2d')!.putImageData(l.img, 0, 0);
+      l.key = key;
+    }
+    g.imageSmoothingEnabled = true;
+    g.drawImage(l.canvas, 0, 0, W, H);
+  }
 }
 
 // Bottom up: references (each on its channel's scale whether that channel is on or not), CH1/CH2, MATH.
@@ -58,23 +92,6 @@ function waiting(g: CanvasRenderingContext2D, W: number, H: number, dpr: number)
   g.textAlign = 'center';
   g.fillText('Waiting for a frame…', W / 2, H / 2 - 12 * dpr);
   g.textAlign = 'start';
-}
-
-// A rolling record has no trigger. A stopped one under Roll settings (Auto, Stop after a Single) keeps its
-// trigger and is placed by it, as on the device (bench 0.30.0).
-const rolls = (s: State['scope'], f: Frame) => isRolling(s) && !triggered(f);
-
-// The time span across the plot: the frame's own window. Roll (Auto, ≥ 200 ms/div) fills from the
-// right: a record still shorter than the screen ends at its right edge, at the real timebase, as on the device.
-// No frame: time 0 (the trigger) at the trigger point, where a frame would put it (references still show).
-// Zoomed: the zoom's window, so a step redraws the frames held at once, until its own read arrives.
-export function timeWindow(s: State['scope'], f0: Frame | undefined, zoom: Zoom) {
-  const screen = 10 * TIMEBASES[s.tb];
-  if (!f0) return { t0: -(s.trig.pos / 100) * screen, span: screen };
-  const fspan = f0.xinc * f0.volts.length, w = f0.win;
-  if (rolls(s, f0) && fspan < screen) return { t0: f0.xorig + fspan - screen, span: screen };
-  const v = zoom ?? w;
-  return w && v ? { t0: f0.xorig + (v.start - w.first) * w.interval, span: v.len * w.interval } : { t0: f0.xorig, span: fspan };
 }
 
 // The trigger marker's x as a fraction of the plot: TRIG:POS, or zoomed the trigger sample in the window (untriggered:
@@ -137,53 +154,19 @@ const yAt = (H: number, vd: number, offsetDiv: number) => {
 };
 const yOf = (H: number, ch: Channel) => yAt(H, vdiv(ch), ch.offsetDiv);
 
-// Samples wider apart than a pixel (undecimated) are joined in the chosen interpolation (the meter's default Sinc;
-// its own choice has no SCPI to read). Otherwise min/max of the samples (or PEAK buckets) per pixel column.
-// 'ref': a reference waveform, dimmed and dashed so it reads apart from the live trace of the same colour. A live
-// trace is read again for each window; a reference keeps its points, so zoomed in past them it is joined too:
-// as columns, a PEAK bucket holding an edge would fill its whole width from min to max (owner bench 0.38.0).
+// Joined in the chosen interpolation (the meter's default Sinc; its own choice has no SCPI to read) or min/max per
+// pixel column (dsp joins). 'ref': a reference waveform, dimmed and dashed so it reads apart from the live trace of
+// the same colour.
 function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, Y: (v: number) => number, color: string, style: 'live' | 'ref', t0: number, span: number, interp: Interp, dpr: number) {
   const ref = style === 'ref';
   g.strokeStyle = ref ? color + '73' : color; // 45 %: dimmer than the live trace (owner bench 0.38.0)
   g.lineWidth = (ref ? 1 : 1.3) * dpr;
   g.setLineDash(ref ? [4 * dpr, 3 * dpr] : []);
   g.beginPath(); // the first lineTo on an empty path is a moveTo (canvas spec)
-  const sparse = (ref || (f.win && f.xinc < 1.5 * f.win.interval)) && (f.xinc / span) * W > 1;
-  if (sparse) joined(g, W, f, t0, span, Y, interp);
-  else columns(g, W, H, f, t0, span, Y);
+  if (joins(f, span, W, ref)) eachJoinedPoint(f, W, t0, span, interp, (x, v) => g.lineTo(x, Y(v)));
+  else eachColumn(f, W, t0, span, (x, mn, mx) => { g.lineTo(x, clampY(Y(mn), H)); g.lineTo(x, clampY(Y(mx), H)); });
   g.stroke();
   g.setLineDash([]);
-}
-
-// Points on screen (and one past each edge) joined, a point every ~2 px between them for Sinc/Spline. A PEAK bucket
-// is a stroke from its min to its max at its centre; WAV:VIEW? pairs of one sample each are samples (volts = their mean).
-// ponytail: the data read ends one sample past the screen, so the edge gaps narrow to Spline/Linear where the meter
-// (whole record) draws Sinc; pad the read and trim every consumer (measurements, FFT, MATH) to the screen if it shows.
-function joined(g: CanvasRenderingContext2D, W: number, f: Frame, t0: number, span: number, Y: (v: number) => number, interp: Interp) {
-  const n = f.volts.length, x = (i: number) => ((pointTime(f, i) - t0) / span) * W;
-  const first = Math.max(0, Math.floor((t0 - f.xorig) / f.xinc) - 1), end = Math.min(n, Math.ceil((t0 + span - f.xorig) / f.xinc) + 1);
-  const { lo, hi } = f, buckets = lo && hi && !(f.win && f.xinc < 1.5 * f.win.interval);
-  for (let i = first; i < end; i++) {
-    if (buckets) { g.lineTo(x(i), Y(lo[i])); g.lineTo(x(i), Y(hi[i])); continue; }
-    const x0 = x(i);
-    g.lineTo(x0, Y(f.volts[i]));
-    if (interp === 'linear' || i + 1 >= end) continue;
-    const dx = x(i + 1) - x0, steps = Math.ceil(dx / 2);
-    for (let k = 1; k < steps; k++) g.lineTo(x0 + (dx * k) / steps, Y(interpAt(f.volts, i, k / steps, interp)));
-  }
-}
-
-function columns(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, t0: number, span: number, Y: (v: number) => number) {
-  const lo = f.lo ?? f.volts, hi = f.hi ?? f.volts, n = lo.length;
-  for (let x = 0; x < W; x++) {
-    const i0 = Math.max(0, Math.floor((t0 + (x / W) * span - f.xorig) / f.xinc));
-    const i1 = Math.min(n, Math.ceil((t0 + ((x + 1) / W) * span - f.xorig) / f.xinc));
-    if (i1 <= 0 || i0 >= n) continue;
-    let mn = Infinity, mx = -Infinity;
-    for (let i = i0, end = Math.max(i1, i0 + 1); i < end; i++) { if (lo[i] < mn) mn = lo[i]; if (hi[i] > mx) mx = hi[i]; }
-    g.lineTo(x, clampY(Y(mn), H));
-    g.lineTo(x, clampY(Y(mx), H));
-  }
 }
 
 // tag: 'T' on the level the trigger decides on (the Edge look); a band's other end is dotted, tagged H
