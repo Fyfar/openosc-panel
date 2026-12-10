@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ampLimit, genHalvesScope, genMaxHz, HALVED_NOTE, MODELS, SHAPES, SQUARE_ONLY, type Model, type Shape } from '../device';
+import { ampLimit, genHalvesScope, genLabel, genMaxHz, HALVED_NOTE, MODELS, SHAPES, SQUARE_ONLY, type Model, type Shape } from '../device';
 import { fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { useDev, type State } from '../store';
 import { Panel, Row, Seg, SiField, Slider, Toggle, typingIn } from '../ui';
@@ -60,13 +60,8 @@ export function Generator() {
   const set: SetGen = (p) => patch('gen', p);
   const fw = useDev((s) => s.idn?.fw);
   const spec = { ...MODELS[model], maxHz: genMaxHz(model, fw) };
-  const shape = SHAPES.find((s) => s.id === g.shape)!;
-  const max = spec.maxHz[g.shape];
+  const arb = g.shape === 'ARB';
   const [note, setNote] = useState<string | null>(null);
-  const freqField = useRef<HTMLInputElement>(null);
-  useTypeToFocus(freqField);
-  const over = g.freq > max;
-  const clampFreq = (f: number) => Math.min(max, Math.max(spec.minHz, f));
 
   const pickShape = (id: Shape) => {
     const next = SHAPES.find((s) => s.id === id)!;
@@ -74,17 +69,11 @@ export function Generator() {
     setNote(r.note);
     set({ shape: id, freq: r.freq });
   };
-  const commitFreq = (text: string) => {
-    const f = parseHz(text);
-    if (f === null) setNote(`"${text.trim()}" is not a frequency: try 1k, 2.5 MHz or 500 mHz.`);
-    else if (f < spec.minHz) setNote(`"${text.trim()}" is below the generator's ${fmtStable(spec.minHz, 'Hz', 1).text} minimum.`);
-    else { setNote(f > max ? `${shape.label} is limited to ${fmtHz(max)}.` : null); set({ freq: clampFreq(f) }); }
-  };
 
   return (
     <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
       <div className="min-w-0 space-y-4">
-        <Panel title="Waveform">
+        <Panel title="Waveform" right={arb && <span className="rounded border border-accent/40 px-2 py-0.5 text-xs font-semibold text-accent">AWG</span>}>
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
             {SHAPES.map((s) => (
               <button
@@ -111,53 +100,20 @@ export function Generator() {
           title="Frequency"
           right={<span className={clsx('rounded border px-2 py-0.5 text-xs font-semibold', g.out ? 'border-success/40 text-success' : 'border-border text-muted')}>{g.out ? 'OUTPUT ON' : 'OUTPUT OFF'}</span>}
         >
-          <div className="flex flex-col items-center gap-4 py-4">
-            <SiField
-              inputRef={freqField}
-              label="Frequency"
-              value={g.freq}
-              fmt={fmtHz}
-              onCommit={commitFreq}
-              className={clsx(
-                'w-full max-w-xl bg-transparent text-center font-mono text-[length:clamp(2.5rem,7vw,5.5rem)] leading-none font-bold tabular-nums outline-none',
-                over ? 'text-danger' : g.out ? 'text-success' : 'text-accent',
-              )}
-            />
-            <div className="flex flex-wrap justify-center gap-1.5">
-              {['÷10', '÷2', '×2', '×10'].map((k) => (
-                <button
-                  key={k}
-                  onClick={() => set({ freq: clampFreq(g.freq * { '÷10': 0.1, '÷2': 0.5, '×2': 2, '×10': 10 }[k]!) })}
-                  className="rounded-md border border-border bg-canvas px-3 py-1 font-mono text-xs text-muted hover:text-fg"
-                >
-                  {k}
-                </button>
-              ))}
-              <span className="mx-1 w-px bg-border" />
-              {[50, 1000, 10_000, 100_000, 1_000_000].map((f) => (
-                <button key={f} disabled={f > max} onClick={() => set({ freq: f })} className="rounded-md border border-border bg-canvas px-3 py-1 font-mono text-xs text-muted hover:text-fg disabled:opacity-30">
-                  {fmtHz(f, true)}
-                </button>
-              ))}
-            </div>
-            <div className="w-full max-w-xl">
-              <div className="h-1.5 overflow-hidden rounded-full bg-surface">
-                <div className={clsx('h-full', over ? 'bg-danger' : 'bg-accent')} style={{ width: `${Math.min(100, (Math.log10(g.freq / spec.minHz) / Math.log10(max / spec.minHz)) * 100)}%` }} />
-              </div>
-              <div className="mt-1 flex justify-between font-mono text-[10px] text-muted">
-                <span>{fmtHz(spec.minHz, true)}</span>
-                <span className={over ? 'text-danger' : undefined}>{over ? 'over the shape limit' : `${shape.label} max ${fmtHz(max, true)}`}</span>
-              </div>
-            </div>
-            {note && <p className="flex items-center gap-1.5 text-xs text-amber"><Info size={13} /> {note}</p>}
-          </div>
+          {g.shape === 'ARB' ? (
+            <p className="flex items-center justify-center gap-1.5 py-6 text-sm text-muted">
+              <Info size={15} /> The meter plays its arbitrary waveform: set its rate on the Arbitrary workspace.
+            </p>
+          ) : (
+            <FrequencyControls g={g} label={genLabel(g.shape)} max={spec.maxHz[g.shape]} minHz={spec.minHz} note={note} setNote={setNote} set={set} />
+          )}
         </Panel>
 
-        <Preview g={g} model={model} />
+        {!arb && <Preview g={g as Gen & { shape: Shape }} model={model} />}
       </div>
 
       <aside className="space-y-4">
-        <OutputPanel g={g} model={model} over={over} set={set} />
+        <OutputPanel g={g} model={model} over={g.shape !== 'ARB' && g.freq > spec.maxHz[g.shape]} set={set} />
 
         {g.shape === 'SQU' && <SquarePanel g={g} model={model} set={set} />}
         {spec.levels ? <LevelPanel g={g} set={set} /> : spec.amplitude ? <AmplitudePanel g={g} set={set} /> : <LogicLevelPanel />}
@@ -170,7 +126,65 @@ export function Generator() {
   );
 }
 
-function Preview({ g, model }: { g: Gen; model: Model }) {
+// The frequency entry of a built-in shape (under AWG the meter's rate is set on the Arbitrary workspace).
+function FrequencyControls({ g, label, max, minHz, note, setNote, set }: {
+  g: Gen; label: string; max: number; minHz: number; note: string | null; setNote: (n: string | null) => void; set: SetGen;
+}) {
+  const freqField = useRef<HTMLInputElement>(null);
+  useTypeToFocus(freqField);
+  const over = g.freq > max;
+  const clampFreq = (f: number) => Math.min(max, Math.max(minHz, f));
+  const commitFreq = (text: string) => {
+    const f = parseHz(text);
+    if (f === null) setNote(`"${text.trim()}" is not a frequency: try 1k, 2.5 MHz or 500 mHz.`);
+    else if (f < minHz) setNote(`"${text.trim()}" is below the generator's ${fmtStable(minHz, 'Hz', 1).text} minimum.`);
+    else { setNote(f > max ? `${label} is limited to ${fmtHz(max)}.` : null); set({ freq: clampFreq(f) }); }
+  };
+  return (
+    <div className="flex flex-col items-center gap-4 py-4">
+      <SiField
+        inputRef={freqField}
+        label="Frequency"
+        value={g.freq}
+        fmt={fmtHz}
+        onCommit={commitFreq}
+        className={clsx(
+          'w-full max-w-xl bg-transparent text-center font-mono text-[length:clamp(2.5rem,7vw,5.5rem)] leading-none font-bold tabular-nums outline-none',
+          over ? 'text-danger' : g.out ? 'text-success' : 'text-accent',
+        )}
+      />
+      <div className="flex flex-wrap justify-center gap-1.5">
+        {['÷10', '÷2', '×2', '×10'].map((k) => (
+          <button
+            key={k}
+            onClick={() => set({ freq: clampFreq(g.freq * { '÷10': 0.1, '÷2': 0.5, '×2': 2, '×10': 10 }[k]!) })}
+            className="rounded-md border border-border bg-canvas px-3 py-1 font-mono text-xs text-muted hover:text-fg"
+          >
+            {k}
+          </button>
+        ))}
+        <span className="mx-1 w-px bg-border" />
+        {[50, 1000, 10_000, 100_000, 1_000_000].map((f) => (
+          <button key={f} disabled={f > max} onClick={() => set({ freq: f })} className="rounded-md border border-border bg-canvas px-3 py-1 font-mono text-xs text-muted hover:text-fg disabled:opacity-30">
+            {fmtHz(f, true)}
+          </button>
+        ))}
+      </div>
+      <div className="w-full max-w-xl">
+        <div className="h-1.5 overflow-hidden rounded-full bg-surface">
+          <div className={clsx('h-full', over ? 'bg-danger' : 'bg-accent')} style={{ width: `${Math.min(100, (Math.log10(g.freq / minHz) / Math.log10(max / minHz)) * 100)}%` }} />
+        </div>
+        <div className="mt-1 flex justify-between font-mono text-[10px] text-muted">
+          <span>{fmtHz(minHz, true)}</span>
+          <span className={over ? 'text-danger' : undefined}>{over ? 'over the shape limit' : `${label} max ${fmtHz(max, true)}`}</span>
+        </div>
+      </div>
+      {note && <p className="flex items-center gap-1.5 text-xs text-amber"><Info size={13} /> {note}</p>}
+    </div>
+  );
+}
+
+function Preview({ g, model }: { g: Gen & { shape: Shape }; model: Model }) {
   // ZT703S: the DAC codes as set. ZT706S: the nominal amplitude on a 0–5 V scale. ZT702S: its fixed logic level.
   const { levels, amplitude } = MODELS[model];
   const [lo, hi, label] = levels

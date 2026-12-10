@@ -51,6 +51,19 @@ export function blockedHeader(line: string): boolean {
 }
 
 export type Reply = { text?: string; bin?: Uint8Array };
+// A command line, or a header with an IEEE 488.2 definite-length block as its argument (SOUR:ARB:DATA). Only
+// the header is text: the firewall and the channel swap read it, the block's bytes go out untouched.
+export type Line = string | { head: string; block: Uint8Array };
+export const headOf = (l: Line) => (typeof l === 'string' ? l : l.head);
+function lineBytes(l: Line): Uint8Array {
+  if (typeof l === 'string') return enc.encode(l + '\n');
+  const n = String(l.block.length), head = enc.encode(`${l.head} #${n.length}${n}`);
+  const out = new Uint8Array(head.length + l.block.length + 1);
+  out.set(head);
+  out.set(l.block, head.length);
+  out[out.length - 1] = 10;
+  return out;
+}
 
 // A byte pipe to the instrument. The one Link reads and writes it; nothing else may.
 export type Transport = {
@@ -60,7 +73,7 @@ export type Transport = {
   close: () => Promise<void> | void;
 };
 // `each`: called with every reply as it arrives (queued queries draw before the batch ends); it must not throw.
-export type Run = (lines: string[], timeout?: number, each?: (r: Reply) => void) => Promise<Reply[]>;
+export type Run = (lines: Line[], timeout?: number, each?: (r: Reply) => void) => Promise<Reply[]>;
 
 // Settings > Display > Swap CH1/CH2 puts the meter's input 2 on screen as CH1, but SCPI keeps the physical inputs. The
 // panel numbers channels as the screen does, so a swapped link exchanges CHAN1 and CHAN2 here, the one place every
@@ -191,8 +204,11 @@ export class Link {
     });
   }
 
-  private async send(lines: string[]) {
-    if (lines.length) await this.writer!.write(enc.encode(lines.map((l) => l + '\n').join('')));
+  private async send(lines: Line[]) {
+    if (!lines.length) return;
+    const parts = lines.map(lineBytes), out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    parts.reduce((at, p) => (out.set(p, at), at + p.length), 0);
+    await this.writer!.write(out);
   }
 
   // Holds the FIFO chain for the whole of `fn`, so a multi-batch exchange (preamble, then data)
@@ -210,7 +226,7 @@ export class Link {
   }
 
   // Every line containing '?' gets one reply, in order.
-  run(lines: string[], timeout = 3000): Promise<Reply[]> {
+  run(lines: Line[], timeout = 3000): Promise<Reply[]> {
     return this.tx((run) => run(lines, timeout));
   }
 
@@ -218,21 +234,21 @@ export class Link {
   // only once the last reply has gone out, so answers stay in order (scpi/engine.cpp poll). At most
   // IN_FLIGHT lines go out past the last answered query: they all fit its 4-command parser queue, so no
   // line is ever left half-received behind a blocking command (3 s of that resets the parser: -102).
-  private async batch(lines: string[], timeout = 3000, each?: (r: Reply) => void): Promise<Reply[]> {
-    if (lines.some(blockedHeader)) throw new Error('blocked: firmware commands are disabled in this panel');
-    if (this.swapped) lines = lines.map(swapChan);
+  private async batch(lines: Line[], timeout = 3000, each?: (r: Reply) => void): Promise<Reply[]> {
+    if (lines.some((l) => blockedHeader(headOf(l)))) throw new Error('blocked: firmware commands are disabled in this panel');
+    if (this.swapped) lines = lines.map((l) => (typeof l === 'string' ? swapChan(l) : { ...l, head: swapChan(l.head) }));
     if (this.failedSyncs) await this.resync();
     try {
       return await this.exchange(lines, timeout, each);
     } catch (e) {
-      if (!this.closed) { console.warn('[openosc] no reply in time, resync:', lines.join('; ')); await this.resync().catch(() => {}); }
+      if (!this.closed) { console.warn('[openosc] no reply in time, resync:', lines.map(headOf).join('; ')); await this.resync().catch(() => {}); }
       throw e;
     }
   }
 
-  private async exchange(lines: string[], timeout: number, each?: (r: Reply) => void): Promise<Reply[]> {
+  private async exchange(lines: Line[], timeout: number, each?: (r: Reply) => void): Promise<Reply[]> {
     const out: Reply[] = [], queries: number[] = [];
-    let answered = -1, chunk: string[] = [];
+    let answered = -1, chunk: Line[] = [];
     const answer = async () => {
       const at = queries.shift()!;
       let r = await this.next(timeout);
@@ -248,7 +264,7 @@ export class Link {
         while (i - answered > IN_FLIGHT && queries.length) await answer();
       }
       chunk.push(lines[i]);
-      if (lines[i].includes('?')) queries.push(i);
+      if (headOf(lines[i]).includes('?')) queries.push(i);
     }
     await this.send(chunk);
     while (queries.length) await answer();
@@ -311,7 +327,7 @@ export class Link {
     return r.text ?? '';
   }
 
-  async texts(lines: string[], timeout?: number) {
+  async texts(lines: Line[], timeout?: number) {
     return (await this.run(lines, timeout)).map((r) => r.text ?? '');
   }
 
