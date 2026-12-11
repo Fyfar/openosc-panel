@@ -1,10 +1,10 @@
 import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ampLimit, genHalvesScope, genLabel, genMaxHz, HALVED_NOTE, MODELS, SHAPES, SQUARE_ONLY, type Model, type Shape } from '../device';
+import { ampLimit, angleWidth, genHalvesScope, genLabel, genMaxHz, HALVED_NOTE, MODELS, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, SQUARE_ONLY, widthAngle, type Model, type ServoSpan, type Shape } from '../device';
 import { fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { useDev, type State } from '../store';
-import { Panel, Row, Seg, SiField, Slider, Toggle, typingIn, SIDE, SPLIT } from '../ui';
+import { Btn, Panel, Row, Seg, SiField, Slider, Toggle, typingIn, SIDE, SPLIT } from '../ui';
 
 // One period of each shape, y in [0,1].
 const WAVE: Record<Shape, (p: number, duty: number) => number> = {
@@ -117,6 +117,7 @@ export function Generator() {
 
         {g.shape === 'SQU' && <SquarePanel g={g} model={model} set={set} />}
         {spec.levels ? <LevelPanel g={g} set={set} /> : spec.amplitude ? <AmplitudePanel g={g} set={set} /> : <LogicLevelPanel />}
+        <ServoPanel g={g} set={set} />
 
         <Panel title="Power-on">
           <Toggle label="Restore output at power-on" on={g.startup} onChange={(startup) => set({ startup })} />
@@ -216,6 +217,40 @@ function SquarePanel({ g, model, set }: { g: Gen; model: Model; set: SetGen }) {
             <Seg size="xs" value={g.drive} options={[{ id: 'FACT', label: 'Factory' }, { id: 'PWM', label: 'PWM' }]} onChange={(drive) => set({ drive })} />
           </Row>
         )}
+      </div>
+    </Panel>
+  );
+}
+
+// A 50 Hz square by pulse width or angle. Leaves the output as it is (genDiff leaves AWG and orders the commands).
+const ms = (us: number) => `${(us / 1000).toFixed(2)} ms`;
+const SPAN_OPTS = (Object.keys(SERVO_SPANS) as ServoSpan[]).map((id) => ({ id, label: SERVO_SPANS[id].map((us) => (us / 1000).toFixed(1)).join('–') + ' ms' }));
+function ServoPanel({ g, set }: { g: Gen; set: SetGen }) {
+  const { angle, span } = useDev((s) => s.servo);
+  const setServo = (p: Partial<State['servo']>) => useDev.setState((s) => ({ servo: { ...s.servo, ...p } }));
+  const width = servoWidth(g), deg = width === null ? null : widthAngle(width, span);
+  const play = (us: number) => set({ shape: 'SQU', freq: SERVO.hz, duty: servoDuty(us) });
+  return (
+    <Panel title="Servo tester">
+      <div className="space-y-3">
+        <Seg size="xs" value={angle ? 'A' : 'W'} options={[{ id: 'W', label: 'Width' }, { id: 'A', label: 'Angle' }]} onChange={(m) => setServo({ angle: m === 'A' })} />
+        {angle ? (
+          <>
+            <Row label="Span"><Seg size="xs" value={span} options={SPAN_OPTS} onChange={(sp) => setServo({ span: sp })} /></Row>
+            <Slider label="Angle" value={deg ?? 90} min={0} max={180} step={1} reset={null} show={deg === null ? '—' : `${deg.toFixed(0)}° · ${ms(width!)}`} onChange={(d) => play(angleWidth(d, span))} />
+            <div className="flex flex-wrap gap-1.5">{[0, 45, 90, 135, 180].map((d) => <Btn key={d} active={width === angleWidth(d, span)} onClick={() => play(angleWidth(d, span))}>{d}°</Btn>)}</div>
+          </>
+        ) : (
+          <>
+            <Slider label="Pulse width" value={width ?? 1500} min={SERVO.min} max={SERVO.max} step={SERVO.step} reset={null} show={width === null ? '—' : ms(width)} onChange={play} />
+            <div className="flex flex-wrap gap-1.5">{[1000, 1500, 2000].map((us) => <Btn key={us} active={width === us} onClick={() => play(us)}>{(us / 1000).toFixed(1)} ms</Btn>)}</div>
+          </>
+        )}
+        <p className="flex gap-1.5 text-[11px] text-muted">
+          <Info size={13} className="shrink-0" />
+          Sets a 50 Hz square; the output stays as it is. Power the servo from its own 5 V supply, join the grounds, generator on the
+          signal wire. Check the pulse and a 3–5 V level on the scope.
+        </p>
       </div>
     </Panel>
   );

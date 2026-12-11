@@ -2,8 +2,8 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decOptions, decProtocols, decReadFields, decRefusal, decValue, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
-import { decDiff, decMatch, parseDecCsv, parseDecRes, ws2812Led } from '../src/io/decoder.ts';
+import { angleWidth, servoDuty, servoWidth, widthAngle, arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decOptions, decProtocols, decReadFields, decRefusal, decValue, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
+import { decDiff, decMatch, parseDecCsv, parseDecRes, sbusChannels, ws2812Led } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, addStat, harmonics, pointTime, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, interpAt, trigShift, INTERPS, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat, type Thd } from '../src/dsp.ts';
 import { loadRefCsv, parseFrame, parseMeas, scopeCsv, scopeData, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
@@ -959,11 +959,20 @@ checks += 6;
   const lines = Array.from({ length: 300 }, (_, i) => i).join('\n');
   assert.match((parseArbCsv(lines, z6) as { error: string }).error, /20 to 255/);
   assert.equal((parseArbCsv(lines, z3) as { codes: Uint16Array }).codes.length, 300);
-  for (const p of PRESETS) for (const n of [20, 1024]) {
+  for (const p of PRESETS.filter((x) => x.id !== 'dc')) for (const n of [20, 1024]) {
     const c = presetTable(p.id, n, 100, 3000)!;
     assert.deepEqual([c.length, Math.min(...c), Math.max(...c)], [n, 100, 3000], `${p.id} at ${n} spans 100..3000`);
   }
   assert.deepEqual(presetTable('noise', 50, 0, 4095), presetTable('noise', 50, 0, 4095), 'noise is stable');
+  assert.deepEqual([...new Set(presetTable('dc', 64, 100, 3000))], [3000], 'DC: the high code throughout');
+  const pulse = presetTable('pulse', 1000, 0, 4095)!;
+  assert.equal(pulse.filter((c) => c === 4095).length, 100, 'pulse: 10 % duty');
+  // Harmonics played 20 periods into the scope: the panel's THD reads √(0.1² + 0.05²) = 11.2 %.
+  const harm = presetTable('harm', 1024, 0, 4095)!;
+  const played = Float32Array.from({ length: 20 * 1024 }, (_, i) => (harm[i % 1024] / 4095) * 200 - 100);
+  near(harmonics({ ch: 0, seq: 1, xinc: 1e-6, xorig: 0, volts: played, scale: { yinc: 1, zero: 0, yref: 128 }, clipped: false }, 20.3 / (played.length * 1e-6)).pct, 100 * Math.hypot(0.1, 0.05), 0.1, 'Harmonics preset THD');
+  assert.ok(PRESETS.filter((x) => x.fine).map((x) => x.id).join() === 'burst,chirp,am', 'the 200-point note: Burst, Chirp, AM');
+  checks += 4;
   // Silhouettes alternate top and bottom: at the middle of the heart the top dips to 0, the bottom is its point.
   const h = presetTable('heart', 1024, 0, 4095)!;
   assert.ok(h[0] === h[1] && h[512] === h[0] && h[513] === 0 && h[300] - h[301] > 2000, 'heart: flat outside, top then bottom inside');
@@ -1279,6 +1288,27 @@ for (const [args, want] of [
   assert.deepEqual(decDiff(uart, { ...uart }), [], 'unchanged: nothing');
   assert.ok(!decDiff({ ...uart, prot: 'OFF' }, { ...uart, prot: 'CAN' }).some((c) => c.includes('CANFD')), 'CAN is sent as CAN');
   checks += 5;
+  // 0.23.20: MAVLink, SBUS, CRSF, DShot; IR names RC-5/RC-6 only there.
+  const irLabel = (fw: string) => decProtocols(fw).find((p) => p.id === 'IR')?.label;
+  assert.deepEqual([ids('0.23.19').length, irLabel('0.23.19'), ids('0.23.19').includes('SBUS')], [13, 'IR (NEC)', false], '0.23.19: thirteen, NEC only');
+  assert.deepEqual([ids('0.23.20').slice(-4), ids('0.23.20').length, irLabel('0.23.20')], [['MAVLINK', 'SBUS', 'CRSF', 'DSHOT'], 17, 'IR (NEC, RC-5, RC-6)'], '0.23.20: seventeen');
+  assert.deepEqual([decFields('MAVLINK', v), decFields('SBUS', v), decFields('CRSF', v), decFields('DSHOT', v)], [
+    ['src', 'baud', 'pol', 'thr1', 'hystMode'], ['src', 'sbusPol', 'thr1', 'hystMode'], ['src', 'pol', 'thr1', 'hystMode'], ['src', 'dshotMode', 'thr1', 'hystMode'],
+  ], 'shared UART settings where used, own SBUS polarity and DShot mode');
+  const sbus = { ...uart, prot: 'SBUS' };
+  assert.deepEqual(decDiff(sbus, { ...sbus, sbusPol: 'NORM' }), ['DEC:SBUS:POL NORM'], 'SBUS polarity, UART polarity untouched');
+  assert.deepEqual(decDiff({ ...uart, prot: 'DSHOT' }, { ...uart, prot: 'DSHOT', dshotMode: 'BID' }), ['DEC:DSHOT:MODE BID'], 'DShot bidirectional');
+  assert.equal(DEC_DEFAULTS.sbusPol, 'INV', 'SBUS idles low by default (inverted UART)');
+  checks += 6;
+}
+
+// --- servo tester: width ↔ duty on a 50 Hz square, angle on a span, 20 µs steps ---
+{
+  assert.deepEqual([servoDuty(1500), servoDuty(1520), servoDuty(1000)], [7.5, 7.6, 5], 'width → duty, 0.1 % steps');
+  assert.deepEqual([angleWidth(45, 'std'), angleWidth(90, 'wide'), angleWidth(0, 'std'), angleWidth(180, 'wide')], [1260, 1500, 1000, 2500], '45° standard → 1.26 ms (rounded), 90° wide → 1.5 ms');
+  assert.deepEqual([servoWidth({ shape: 'SQU', freq: 50.2, duty: 5 }), servoWidth({ shape: 'SQU', freq: 51, duty: 5 }), servoWidth({ shape: 'SIN', freq: 50, duty: 5 })], [1000, null, null], 'width read back only for a ~50 Hz square');
+  assert.deepEqual([widthAngle(1500, 'std'), widthAngle(2400, 'std'), widthAngle(2400, 'wide')], [90, null, 171], 'angle from width, none outside the span');
+  checks += 4;
 }
 
 // --- workspaces (the second row): the saved one if the instrument lists it, else its first ---
@@ -1300,7 +1330,7 @@ for (const [args, want] of [
   const good = {
     cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], scopeInterp: 'spline', persist: 65535, trendWin: 600,
     trendY: { key: 'VDC V', lo: -1, hi: 2.5 }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
-    workspace: { dmm: 'live', scope: 'trace' },
+    workspace: { dmm: 'live', scope: 'trace' }, servo: { angle: true, span: 'wide' },
   };
   assert.deepEqual(parsePrefs(JSON.stringify(good)), { ...good, scopeFolds: ['ch1', 'acq'] }, 'prefs round trip');
   checks++;
@@ -1310,7 +1340,7 @@ for (const [args, want] of [
   }
   const bad = {
     cursors: 'X', fftWin: 'KAISER', fftScale: 'dB', fftSpan: 'HALF', scopeFolds: ['persistence'], scopeInterp: 'cubic', persist: 2000, trendWin: 30,
-    trendY: { key: 'VDC V', lo: 2, hi: 1 },
+    trendY: { key: 'VDC V', lo: 2, hi: 1 }, servo: { angle: true, span: 'huge' },
   };
   assert.deepEqual(parsePrefs(JSON.stringify(bad)), { scopeFolds: [] }, 'values this build does not offer are dropped');
   checks++;
@@ -1639,7 +1669,10 @@ for (const [type, volts, junction, what] of [
   assert.equal(ws2812Led(ev('ws2812_led', '0001', 'FF 10')), null, 'a partial pixel stays raw');
   assert.equal(ws2812Led(ev('uart_data', '', 'FF 10 0A')), null, 'only WS2812 pixels');
   assert.ok(decMatch(ev('ws2812_led', '000C', 'FF 10 0A'), '#10ff0a', false) && decMatch(ev('ws2812_led', '000C', 'FF 10 0A'), 'led 12', false), 'filter by colour and LED');
-  checks += 4;
+  assert.equal(sbusChannels(ev('sbus_frame', '', '03E0 00AC 0713')), '992 172 1811', 'SBUS channels in decimal');
+  assert.equal(sbusChannels(ev('sbus_fragment', '', '03E0')), null, 'only whole SBUS frames');
+  assert.ok(decMatch(ev('sbus_frame', '', '03E0 00AC'), '992', false), 'filter by a decimal channel value');
+  checks += 7;
 }
 
 { // Persistence: the meter's levels and fade (ui/scope/persistence.cpp), clipped spans, fixed memory.

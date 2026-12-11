@@ -157,6 +157,10 @@ export function ws2812Led(e: DecEvent) {
   return m && /^[0-9A-F]+$/i.test(e.id) ? { led: parseInt(e.id, 16), rgb: `#${m[2]}${m[1]}${m[3]}`.toUpperCase() } : null;
 }
 
+// An SBUS frame's channels (data_hex "03E0 0400 …", one 11-bit value each) in decimal, as RC tools show them.
+export const sbusChannels = (e: DecEvent) =>
+  e.kind === 'sbus_frame' && /^[0-9A-F]{4}( [0-9A-F]{4})*$/i.test(e.hex) ? e.hex.split(' ').map((h) => parseInt(h, 16)).join(' ') : null;
+
 export const decDetails = (extra: Record<string, string>) => Object.entries(extra).map(([k, v]) => `${k}=${v}`).join(' ');
 
 // The table filter: `text` in any shown cell (start time aside), case ignored; `flagged`: only rows with flags.
@@ -164,5 +168,5 @@ export function decMatch(e: DecEvent, text: string, flagged: boolean) {
   if (flagged && !e.flags) return false;
   const q = text.trim().toLowerCase();
   const ws = ws2812Led(e);
-  return !q || [e.kind, e.id, e.hex, e.ascii, e.flags, decDetails(e.extra), ws ? `led ${ws.led} ${ws.rgb}` : ''].some((c) => c.toLowerCase().includes(q));
+  return !q || [e.kind, e.id, e.hex, sbusChannels(e) ?? '', e.ascii, e.flags, decDetails(e.extra), ws ? `led ${ws.led} ${ws.rgb}` : ''].some((c) => c.toLowerCase().includes(q));
 }

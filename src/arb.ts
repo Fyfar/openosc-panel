@@ -66,14 +66,22 @@ const shark = silhouette(
   along([[0, 0.72], [0.05, 0.71], [0.09, 0.675], [0.17, 0.58], [0.225, 0.55], [0.315, 0.55], [0.45, 0.625], [0.626, 0.705], [0.626, 0.845], [0.646, 0.845], [0.702, 0.75], [0.787, 0.69], [0.876, 0.61], [0.955, 0.54], [1, 0.49]]),
   along([[0, 0.71], [0.08, 0.55], [0.085, 0.36], [0.1, 0.36], [0.17, 0.39], [0.29, 0.41], [0.34, 0.4], [0.433, 0.375], [0.433, 0.275], [0.494, 0.275], [0.51, 0.29], [0.6, 0.265], [0.8, 0.27], [0.885, 0.15], [0.89, 0.31], [0.92, 0.33], [0.955, 0.38], [0.99, 0.46], [1, 0.49]]),
 );
+const sin = (cycles: number) => Math.sin(2 * Math.PI * cycles);
 // One period each, p in [0, 1); any scale (toCodes spans low..high). `i` seeds the noise, so a table is stable.
-export const PRESETS: { id: string; label: string; at: (p: number, i: number) => number; filled?: boolean }[] = [
+// `fine`: several cycles a period, so it needs enough points to show.
+export const PRESETS: { id: string; label: string; at: (p: number, i: number) => number; filled?: boolean; fine?: boolean }[] = [
   { id: 'sine', label: 'Sine', at: (p) => -Math.cos(2 * Math.PI * p) },
   { id: 'square', label: 'Square', at: (p) => (p < 0.5 ? 1 : 0) },
   { id: 'sinc', label: 'Sinc', at: (p) => { const x = (p - 0.5) * 8 * Math.PI; return x ? Math.sin(x) / x : 1; } },
   { id: 'decay', label: 'Exp. decay', at: (p) => Math.exp(-5 * p) },
   { id: 'stairs', label: 'Staircase', at: (p) => Math.floor(p * 8) },
   { id: 'noise', label: 'Noise', at: (_, i) => { const s = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return s - Math.floor(s); } },
+  { id: 'pulse', label: 'Pulse', at: (p) => (p < 0.1 ? 1 : 0) },
+  { id: 'dc', label: 'DC', at: () => 0 }, // flat: presetTable holds the high code
+  { id: 'burst', label: 'Burst', at: (p) => (p < 0.5 ? sin(8 * p) : 0), fine: true },
+  { id: 'chirp', label: 'Chirp', at: (p) => sin(p + 5 * p * p), fine: true }, // 1 → 11 cycles: 6 whole, so the wrap joins
+  { id: 'am', label: 'AM', at: (p) => (1 + 0.5 * sin(p)) * sin(10 * p), fine: true },
+  { id: 'harm', label: 'Harmonics', at: (p) => sin(p) + 0.1 * sin(2 * p) + 0.05 * sin(3 * p) }, // THD √(0.1² + 0.05²) = 11.2 %
   { id: 'ecg', label: 'Cardiac', at: (p) => 0.15 * bump(p, 0.2, 0.025) - 0.12 * bump(p, 0.36, 0.008) + bump(p, 0.38, 0.01) - 0.25 * bump(p, 0.4, 0.008) + 0.3 * bump(p, 0.65, 0.05) },
   { id: 'heart', label: 'Heart', at: heart, filled: true },
   { id: 'duck', label: 'Duck', at: duck, filled: true },
@@ -82,7 +90,7 @@ export const PRESETS: { id: string; label: string; at: (p: number, i: number) =>
 
 export const presetTable = (id: string, n: number, low: number, high: number) => {
   const p = PRESETS.find((x) => x.id === id) ?? PRESETS[0];
-  return toCodes(Array.from({ length: n }, (_, i) => p.at(i / n, i)), low, high);
+  return toCodes(Array.from({ length: n }, (_, i) => p.at(i / n, i)), low, high) ?? new Uint16Array(n).fill(high);
 };
 
 // The whole trace resampled (linear) to n points, one period's worth: sample i sits at i·len/n, so the last point

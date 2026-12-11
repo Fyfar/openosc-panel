@@ -90,6 +90,9 @@ function NewTable({ arb, lim }: { arb: Arb; lim: ArbLimits }) {
             {PRESETS.map((p) => <Btn key={p.id} active={p.id === preset} onClick={() => build({ preset: p.id })}>{p.label}</Btn>)}
           </div>
         )}
+        {from === 'preset' && PRESETS.find((p) => p.id === preset)?.fine && (
+          <p className="flex gap-1.5 text-[11px] text-muted"><Info size={13} className="shrink-0" /> Several cycles a period: use 200 points or more.</p>
+        )}
         {from === 'preset' && PRESETS.find((p) => p.id === preset)?.filled && (
           <p className="flex gap-1.5 text-[11px] text-muted">
             <Info size={13} className="shrink-0" />
