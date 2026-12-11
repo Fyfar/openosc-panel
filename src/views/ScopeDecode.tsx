@@ -188,7 +188,7 @@ function Events() {
               </tr>
             </thead>
             <tbody>
-              {rows.map(([e, i]) => { const ws = io.ws2812Led(e); return (
+              {rows.map(([e, i]) => { const ws = io.ws2812Led(e), sbus = io.sbusChannels(e); return (
                 <tr key={i} className="border-t border-border/50">
                   <td className="pr-3 text-muted">{i}</td>
                   <td className="whitespace-nowrap pr-3">{Number.isFinite(e.start) ? fmtTime(e.start) : ''}</td>
@@ -198,7 +198,7 @@ function Events() {
                     <td className="whitespace-nowrap pr-3" title={`G R B as sent: ${e.hex}`}>
                       <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm border border-border align-[-1px]" style={{ background: ws.rgb }} />{ws.rgb}
                     </td>
-                  ) : <td className={clsx('pr-3', e.hex.length > HEX_LINE ? 'min-w-[47ch]' : 'whitespace-nowrap')}>{e.hex}</td>}
+                  ) : <td className={clsx('pr-3', e.hex.length > HEX_LINE ? 'min-w-[47ch]' : 'whitespace-nowrap')} title={sbus ? `Channels 1–16 in decimal; as sent: ${e.hex}` : undefined}>{sbus ?? e.hex}</td>}
                   <td className="whitespace-pre pr-3">{e.ascii}</td>
                   <td className="pr-3 text-amber">{e.flags}</td>
                   {more && <td className="text-muted">{io.decDetails(e.extra)}</td>}

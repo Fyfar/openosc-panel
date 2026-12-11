@@ -171,7 +171,7 @@ export const MODELS: Record<Model, {
     // Sine at exactly 344 kHz is rejected on hardware, so the UI ceiling sits just below.
     maxHz: { SIN: 343_999, SQU: 1_000_000, TRI: 100_000, HALF: 129_000, POS: 294_000, RAMP: 100_000 },
     minHz: 0.001,
-    duty: { min: 0, max: 100, step: 0.5 },
+    duty: { min: 0, max: 100, step: 0.1 },
     levels: true, amplitude: false, counts: 25000,
     channels: 2, bode: true, interleave: true, depths: MEM_DEPTHS,
     // The DAC ceiling on the fastest clock: 6.25 MS/s at 200 MHz (USB), 10 MS/s at 280/360 MHz (wireless links
@@ -186,6 +186,24 @@ export const MODELS: Record<Model, {
     channels: 2, bode: true, interleave: true, depths: MEM_DEPTHS,
     arb: { minPts: 20, maxPts: 255, maxRate: 200_000_000 },
   },
+};
+
+// RC servo tester: a 50 Hz square, pulse width in µs, duty = width ÷ 20 ms. The firmware keeps duty in 0.1 %
+// steps (permille), so widths move in 20 µs. Angle spans: standard 1.0–2.0 ms, wide 0.5–2.5 ms (SG90-type).
+export const SERVO = { hz: 50, step: 20, min: 500, max: 2500 } as const;
+export const SERVO_SPANS = { std: [1000, 2000], wide: [500, 2500] } as const;
+export type ServoSpan = keyof typeof SERVO_SPANS;
+export const servoDuty = (us: number) => Math.round(us / SERVO.step) / 10;
+export const angleWidth = (deg: number, span: ServoSpan) => {
+  const [lo, hi] = SERVO_SPANS[span];
+  return Math.round((lo + ((hi - lo) * deg) / 180) / SERVO.step) * SERVO.step;
+};
+// The width the meter plays: a square within ±1 % of 50 Hz (the timer's actual rate), else null.
+export const servoWidth = (g: { shape: GenFunc; freq: number; duty: number }) =>
+  g.shape === 'SQU' && Math.abs(g.freq - SERVO.hz) <= SERVO.hz / 100 ? Math.round(g.duty * 200) : null;
+export const widthAngle = (us: number, span: ServoSpan) => {
+  const [lo, hi] = SERVO_SPANS[span];
+  return us >= lo && us <= hi ? ((us - lo) / (hi - lo)) * 180 : null;
 };
 
 // Controls a model can't use stay on screen, disabled with one of these as the reason.
@@ -218,7 +236,8 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // 0.22.0-0.22.11 count as 0.21. Values only newer firmware reports (VID, CNT?) need no gate.
 // v023: SYST:CAP? (0.23.3), SYST:WIRE:RSSI? (0.23.5), SYST:DMM:CONT? WARN* (0.23.7),
 // DISP:CONT? POSITION<n> and SYST:SET? "display.swap_channels" (0.23.3); 0.23.0-0.23.6 count as 0.22.
-export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7' } as const;
+// rcDec: decoders MAVLink, SBUS, CRSF, DShot and IR RC-5/RC-6 (0.23.20).
+export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all.
 export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);
@@ -462,6 +481,8 @@ export const DEC_FIELDS = {
   thr2: { label: 'CH2 threshold', path: 'DEC:THR:CHAN2', ...VOLT(400, 1.65) },
   hystMode: { label: 'Hysteresis', path: 'DEC:HYST:MODE', kind: 'choice', options: [{ id: 'AUTO', label: 'Auto' }, { id: 'MAN', label: 'Manual' }], def: 'AUTO' },
   hyst: { label: 'Hysteresis band', path: 'DEC:HYST', ...VOLT(100, 0.2, 0) },
+  sbusPol: { label: 'Polarity', path: 'DEC:SBUS:POL', kind: 'choice', options: IDLE, def: 'INV' },
+  dshotMode: { label: 'Mode', path: 'DEC:DSHOT:MODE', kind: 'choice', options: [{ id: 'NORM', label: 'Unidirectional' }, { id: 'BID', label: 'Bidirectional' }], def: 'NORM' },
 } as const satisfies Record<string, DecField>;
 export type DecKey = keyof typeof DEC_FIELDS;
 type DecValues = Record<DecKey, string | number>; // a choice's keyword, else the value in V, s, % or baud
@@ -470,7 +491,8 @@ export const DEC_DEFAULTS = Object.fromEntries(Object.entries(DEC_FIELDS).map(([
 
 // `lines`: the single-ended inputs it decodes, whose thresholds (DEC:THR:CHANn) apply: its source, both
 // channels, or a source that may be differential (CH1 − CH2 uses the protocol's own threshold). RS-232 has its own.
-type DecProtocol = { id: string; label: string; fw: 'v022' | 'v023'; lines: 'src' | 'both' | 'rs485' | 'can' | 'none'; fields: readonly DecKey[]; labels?: Partial<Record<DecKey, string>> };
+// `newer`: a label from a later firmware level on (IR gained RC-5/RC-6).
+type DecProtocol = { id: string; label: string; fw: 'v022' | 'v023' | 'rcDec'; newer?: ['rcDec', string]; lines: 'src' | 'both' | 'rs485' | 'can' | 'none'; fields: readonly DecKey[]; labels?: Partial<Record<DecKey, string>> };
 const SERIAL: DecKey[] = ['baud', 'bits', 'par', 'stop', 'order'];
 const RS485: DecKey[] = ['rs485Src', 'rs485Pol', 'rs485Thr'];
 // ponytail: LIN's per-ID frame length (DEC:LIN:LENG, 64 IDs, default unknown) is left to the meter's menu.
@@ -486,10 +508,16 @@ export const DEC_PROTOCOLS: readonly DecProtocol[] = [
   { id: 'ONEWIRE', label: '1-Wire', fw: 'v023', lines: 'src', fields: ['src'] },
   { id: 'MODBUS', label: 'Modbus RTU', fw: 'v023', lines: 'rs485', fields: [...RS485, 'baud', 'par', 'stop'] },
   { id: 'WS2812', label: 'WS2812', fw: 'v023', lines: 'src', fields: ['src'] },
-  { id: 'IR', label: 'IR (NEC)', fw: 'v023', lines: 'src', fields: ['src'] },
+  { id: 'IR', label: 'IR (NEC)', fw: 'v023', newer: ['rcDec', 'IR (NEC, RC-5, RC-6)'], lines: 'src', fields: ['src'] },
   { id: 'MDIO', label: 'MDIO', fw: 'v023', lines: 'both', fields: ['src'], labels: { src: 'MDC' } },
+  // Framing fixed by the firmware: MAVLink 8N1 at UART's baud, CRSF 420 kbaud 8N1, SBUS 100 kbaud 8E2; DShot finds its rate.
+  { id: 'MAVLINK', label: 'MAVLink', fw: 'rcDec', lines: 'src', fields: ['src', 'baud', 'pol'] },
+  { id: 'SBUS', label: 'SBUS', fw: 'rcDec', lines: 'src', fields: ['src', 'sbusPol'] },
+  { id: 'CRSF', label: 'CRSF', fw: 'rcDec', lines: 'src', fields: ['src', 'pol'] },
+  { id: 'DSHOT', label: 'DShot', fw: 'rcDec', lines: 'src', fields: ['src', 'dshotMode'] },
 ];
-export const decProtocols = (fw: string | undefined) => DEC_PROTOCOLS.filter((p) => fwHas(fw, p.fw));
+export const decProtocols = (fw: string | undefined) =>
+  DEC_PROTOCOLS.filter((p) => fwHas(fw, p.fw)).map((p) => (p.newer && fwHas(fw, p.newer[0]) ? { ...p, label: p.newer[1] } : p));
 // One input (ZT702S): protocols on both lines and sources other than CH1 are refused (-221).
 export const decOptions = (f: DecField & { kind: 'choice' }, model: Model): (Opt & { disabled?: boolean; title?: string })[] =>
   oneInput(model) && /:(SOUR|SDA|SCLK)$/.test(f.path)

@@ -4,8 +4,8 @@ import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LINK_LABEL, ONE_INPUT, oneInput, vdiv } from '../device';
 import { fmtHz, fmtStable, fmtTime, fmtVolt } from '../format';
 import {
-  extent, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, MIN_FFT_SAMPLES, peakNear, spectrumOf,
-  type FftNote, type FftWindow, type Frame, type Spectrum,
+  extent, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, harmonics, MIN_FFT_SAMPLES, peakNear, spectrumOf, THD_FLOOR_PCT, THD_MAX_H,
+  THD_MIN_PP_CODES, type FftNote, type FftWindow, type Frame, type Spectrum, type Thd,
 } from '../dsp';
 import * as io from '../io';
 import { useDev, type FftScale } from '../store';
@@ -42,6 +42,8 @@ const NOTE: Record<FftNote, string> = {
   periods: '≈ Fewer than 5 periods in the analysed part: the level is rough. A slower timebase helps.',
   rect: '≈ Rect window: values are rough. Use Hann for most signals.',
   beyond: 'Strongest peak is outside the view: choose Full.',
+  thdSmall: `THD needs a larger trace (${THD_MIN_PP_CODES} ADC codes peak-to-peak, about 3 divisions): lower volts/div.`,
+  thdLimit: 'THD: the 2nd harmonic is above the frequency limit. Use a faster timebase.',
 };
 
 const HELP: [head: string, text: string][] = [
@@ -51,6 +53,7 @@ const HELP: [head: string, text: string][] = [
   ['Levels', 'can differ a few percent between channels; ≈ marks a rough value.'],
   ['Weak peaks', 'far below the strongest may be the scope\'s own (8-bit ADC).'],
   ['Window:', 'Hann suits most signals; DC is removed.'],
+  ['THD', `is the RMS of harmonics 2–${THD_MAX_H} over the fundamental, fitted to the samples (2 periods are enough). Under ${THD_FLOOR_PCT} % it is the scope's own (8-bit ADC, measured on a ZT703S), and so may be a single harmonic under ~0.3 %.`],
 ];
 
 // Marker frequencies in Hz, NaN until first shown. Replaced, never mutated: a new object = a move.
@@ -66,18 +69,26 @@ function analyse(f: Frame, win: FftWindow) {
   return cache;
 }
 
+// Harmonics once per data frame and fundamental (~25 ms on 65 536 samples).
+let thdCache: { f: Frame; hz: number; thd: Thd } | null = null;
+function thdOf(f: Frame, hz: number) {
+  if (thdCache?.f !== f || thdCache.hz !== hz) thdCache = { f, hz, thd: harmonics(f, hz) };
+  return thdCache.thd;
+}
+
 // What the panel shows right now: the settings, and the latest data if it is the shown channel's.
 function model() {
-  const { fftSrc, fftWin, fftScale, fftSpan, fftMarkers, scope } = useDev.getState();
+  const { fftSrc, fftWin, fftScale, fftSpan, fftMarkers, fftHarm, scope } = useDev.getState();
   const ch = scope.ch[fftSrc].on ? fftSrc : ((1 - fftSrc) as 0 | 1); // as io reads: the enabled channel
   const f = io.scopeData.fft?.ch === ch ? io.scopeData.fft : null;
   const { sp, swing } = f ? analyse(f, fftWin) : { sp: null, swing: 0 };
   const vd = vdiv(scope.ch[ch]);
   const read = (hz: number) => (sp && fftMarkers ? peakNear(sp, hz, sp.resHz) : null);
+  const peak = sp ? findPeak(sp, vd, fftWin) : null;
   return {
-    ch, f, sp, swing, vd, win: fftWin, level: LEVEL[fftScale], markers: fftMarkers,
-    spanHz: sp ? fftSpanHz(sp, fftSpan) : NaN,
-    peak: sp ? findPeak(sp, vd, fftWin) : null,
+    ch, f, sp, swing, vd, win: fftWin, level: LEVEL[fftScale], markers: fftMarkers, harm: fftHarm,
+    spanHz: sp ? fftSpanHz(sp, fftSpan) : NaN, peak,
+    thd: f && peak?.withheld === null ? thdOf(f, peak.hz) : null,
     a: read(marks.a), b: read(marks.b),
   };
 }
@@ -96,16 +107,16 @@ function everyFrame(changed: () => void) {
 function useSpectrum() {
   useSyncExternalStore(everyFrame, snapshot);
   // The settings the model reads, as one value that changes only when one of them does.
-  useDev((s) => [s.theme, s.fftSrc, s.fftWin, s.fftScale, s.fftSpan, s.fftMarkers,
+  useDev((s) => [s.theme, s.fftSrc, s.fftWin, s.fftScale, s.fftSpan, s.fftMarkers, s.fftHarm,
     ...s.scope.ch.map((c) => `${c.on} ${c.vdivMv} ${c.probe}`)].join());
   return model();
 }
 
 
-function notes({ f, swing, vd, peak, spanHz }: Model): string[] {
+function notes({ f, swing, vd, peak, spanHz, thd }: Model): string[] {
   if (!f) return [];
   const samples = f.volts.length, screen = f.screen ?? samples, via = useDev.getState().via;
-  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: via !== 'usb' && samples <= io.WIRELESS_FFT_MAX });
+  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: via !== 'usb' && samples <= io.WIRELESS_FFT_MAX, thd });
   return ids.map((id) => NOTE[id].replace('{n}', String(Math.round((100 * samples) / screen)))
     .replace('{a}', fmtTime(samples * f.xinc)).replace('{s}', fmtTime(screen * f.xinc)).replace('{link}', LINK_LABEL[via]));
 }
@@ -152,7 +163,19 @@ function markerCells({ a, b, win, level, vd }: Model): Cell[] {
   ];
 }
 
-const cells = (m: Model) => (m.markers ? [...peakCells(m), ...markerCells(m)] : peakCells(m));
+const THD_WHY: Record<NonNullable<Thd['why']>, string> = { periods: 'too low', limit: 'at limit', clipped: 'clipped', small: 'too small', aperiodic: 'not periodic' };
+const pctText = (p: number) => `${p.toFixed(p < 10 ? 2 : 1)} %`;
+function thdText(thd: Thd | null) {
+  if (!thd) return '—';
+  if (thd.why) return THD_WHY[thd.why];
+  return thd.pct < THD_FLOOR_PCT ? `< ${THD_FLOOR_PCT} %` : pctText(thd.pct);
+}
+function thdCell({ thd }: Model): Cell {
+  const top = thd && thd.top >= 2 ? thd.top : THD_MAX_H;
+  return { l: `THD H2–H${top}`, v: thdText(thd), hint: `RMS of harmonics 2–${top} over the fundamental; under ${THD_FLOOR_PCT} % the scope's own` };
+}
+
+const cells = (m: Model) => [...peakCells(m), thdCell(m), ...(m.markers ? markerCells(m) : [])];
 
 export const SpectrumReadout = memo(function SpectrumReadout() {
   const m = useSpectrum();
@@ -319,6 +342,7 @@ function Controls({ shown }: { shown: 0 | 1 }) {
   const scale = useDev((st) => st.fftScale);
   const span = useDev((st) => st.fftSpan);
   const markers = useDev((st) => st.fftMarkers);
+  const harm = useDev((st) => st.fftHarm);
   const ch = useDev((st) => st.scope.ch);
   const one = oneInput(useDev((st) => st.model));
   const setView = useDev((st) => st.set);
@@ -330,6 +354,21 @@ function Controls({ shown }: { shown: 0 | 1 }) {
       <Seg size="xs" value={scale} options={SCALES} onChange={(fftScale) => setView({ fftScale })} />
       <Seg size="xs" value={span} options={[{ id: 'AUTO', label: 'Auto span' }, { id: 'FULL', label: 'Full' }]} onChange={(fftSpan) => setView({ fftSpan })} />
       <Seg size="xs" value={markers ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: 'No markers' }, { id: 'ON', label: 'Markers A B' }]} onChange={(v) => setView({ fftMarkers: v === 'ON' })} />
+      <Seg size="xs" value={harm ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: 'No table' }, { id: 'ON', label: 'Harmonics' }]} onChange={(v) => setView({ fftHarm: v === 'ON' })} />
+    </div>
+  );
+}
+
+// Each counted harmonic over the fundamental; "—" past the frequency limit. Muted while THD is withheld.
+function HarmonicsTable({ thd }: { thd: Thd | null }) {
+  const rows = Array.from({ length: THD_MAX_H - 1 }, (_, i) => i + 2);
+  const rel = (h: number) => thd?.rel[h] ?? NaN;
+  return (
+    <div className={`flex flex-wrap gap-x-4 gap-y-0.5 border-t border-border px-3 py-1.5 font-mono text-[11px] ${thd && !thd.why ? 'text-fg' : 'text-muted'}`}>
+      <span><b className="text-fft">H1</b> {thd ? `${hzText('h1', thd.hz)} · ${fmtVolt(thd.rms)} rms` : '—'}</span>
+      {rows.map((h) => (
+        <span key={h}><b className="text-fft">H{h}</b> {Number.isNaN(rel(h)) ? '—' : `${pctText(100 * rel(h))} · ${db(rel(h)).toFixed(1)} dBc`}</span>
+      ))}
     </div>
   );
 }
@@ -388,6 +427,7 @@ export const SpectrumPanel = memo(function SpectrumPanel({ canvas }: { canvas: R
         onPointerCancel={onPointer}
         className={`block h-[clamp(200px,30vh,340px)] w-full ${m.markers ? 'cursor-ew-resize touch-none' : ''}`}
       />
+      {m.harm && <HarmonicsTable thd={m.thd} />}
       <details className="border-t border-border px-3 py-1.5 text-[11px] text-muted">
         <summary className="cursor-pointer select-none">About this FFT</summary>
         <ul className="mt-1 list-disc space-y-1 pl-4">
