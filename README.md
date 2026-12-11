@@ -43,7 +43,8 @@ wireless client at a time; USB takes priority. A dropped connection comes back b
 OpenOSC 0.23.7 or newer the status bar shows the signal level and warns you when it gets weak.
 
 **Over Bluetooth** use Chrome or Edge and **OpenOSC 0.23.20 or newer** on the meter and the Wireless
-Module; older module firmware answers only the first connection after pairing.
+Module; older module firmware answers only the first connection after pairing. On iPhone and iPad
+open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy** browser (Safari has no Bluetooth).
 
 > [!NOTE]
 > Wireless is slower and less precise than USB because of the protocol's limits. Expect roughly
