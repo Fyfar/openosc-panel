@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { ampLimit, genHalvesScope, genLabel, genMaxHz, HALVED_NOTE, MODELS, SHAPES, SQUARE_ONLY, type Model, type Shape } from '../device';
 import { fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { useDev, type State } from '../store';
-import { Panel, Row, Seg, SiField, Slider, Toggle, typingIn } from '../ui';
+import { Panel, Row, Seg, SiField, Slider, Toggle, typingIn, SIDE, SPLIT } from '../ui';
 
 // One period of each shape, y in [0,1].
 const WAVE: Record<Shape, (p: number, duty: number) => number> = {
@@ -71,7 +71,7 @@ export function Generator() {
   };
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
+    <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
       <div className="min-w-0 space-y-4">
         <Panel title="Waveform" right={arb && <span className="rounded border border-accent/40 px-2 py-0.5 text-xs font-semibold text-accent">AWG</span>}>
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
@@ -112,7 +112,7 @@ export function Generator() {
         {!arb && <Preview g={g as Gen & { shape: Shape }} model={model} />}
       </div>
 
-      <aside className="space-y-4">
+      <aside className={`space-y-4 ${SIDE}`}>
         <OutputPanel g={g} model={model} over={g.shape !== 'ARB' && g.freq > spec.maxHz[g.shape]} set={set} />
 
         {g.shape === 'SQU' && <SquarePanel g={g} model={model} set={set} />}

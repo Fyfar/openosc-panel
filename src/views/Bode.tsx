@@ -9,7 +9,7 @@ import * as io from '../io';
 import { axis, Plot, legendIn, legendValue } from '../Plot';
 import { useDev, type Theme } from '../store';
 import { colors } from '../theme';
-import { Btn, Panel, Row, Seg, Select, SiField, Stat } from '../ui';
+import { Btn, Panel, Row, Seg, Select, SiField, Stat, SIDE, SPLIT } from '../ui';
 
 export function Bode() {
   const b = useDev((s) => s.bode);
@@ -53,13 +53,13 @@ export function Bode() {
   const field = 'w-28 rounded-md border border-border bg-canvas px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-accent';
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
+    <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
       <div className="min-w-0 space-y-4">
         <ResponseChart pts={pts} res={res} progress={b.running ? b.progress : null} slow={b.at !== null && bodeSlow(b.at) ? b.at : null} />
         <Results pts={pts} res={res} planned={plan.length} />
       </div>
 
-      <aside className="space-y-4">
+      <aside className={`space-y-4 ${SIDE}`}>
         <Panel title="Sweep">
           <div className="space-y-3">
             {/* A sweep runs the plan it started with: Stop it to change the plan. */}

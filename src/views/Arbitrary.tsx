@@ -6,7 +6,7 @@ import { genHalvesScope, genLabel, HALVED_NOTE, MODELS } from '../device';
 import { fmtHz, parseHz } from '../format';
 import * as io from '../io';
 import { useDev, type State } from '../store';
-import { Btn, Panel, Row, Seg, SiField, Slider } from '../ui';
+import { Btn, Panel, Row, Seg, SiField, Slider, SIDE, SPLIT } from '../ui';
 
 type Arb = State['arb'];
 type From = Arb['from'];
@@ -29,12 +29,12 @@ export function Arbitrary() {
   const lim = MODELS[useDev((s) => s.model)].arb!; // the workspace opens only where AWG exists (workspaceBlocker)
   useEffect(() => { void io.readArb(); }, []);
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
+    <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
       <div className="min-w-0 space-y-4">
         <NewTable arb={arb} lim={lim} />
         <Preview arb={arb} />
       </div>
-      <aside className="space-y-4">
+      <aside className={`space-y-4 ${SIDE}`}>
         <MeterPanel arb={arb} />
         <RatePanel lim={lim} points={arb.points || arb.pending?.length || 0} />
         <OutputPanel loaded={arb.points > 0} />

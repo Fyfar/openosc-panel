@@ -28,10 +28,11 @@ export function CaptureButtons({ children }: { children?: React.ReactNode }) {
   const stopped = stat === 'STOP';
   return (
     <>
-      <Btn tone={stopped ? 'danger' : 'success'} active className="w-24" title="Run / Stop (Space)" onClick={() => void (stopped ? io.scopeRun() : io.scopeStop())}>
-        {stopped ? <><Square size={12} /> Stopped</> : <><Play size={12} /> Running</>}
+      <Btn tone={stopped ? 'danger' : 'success'} active className="w-24 @max-[46rem]/bar:w-auto" title="Run / Stop (Space)" onClick={() => void (stopped ? io.scopeRun() : io.scopeStop())}>
+        {stopped ? <Square size={12} /> : <Play size={12} />}
+        <span className="@max-[46rem]/bar:sr-only">{stopped ? 'Stopped' : 'Running'}</span>
       </Btn>
-      <Btn onClick={() => void io.scopeSingle()} active={single} title="Single (S)"><StepForward size={13} /> Single</Btn>
+      <Btn onClick={() => void io.scopeSingle()} active={single} title="Single (S)"><StepForward size={13} /> <span className="@max-6xl/bar:sr-only">Single</span></Btn>
       {children}
       <span className={clsx('rounded border px-2 py-0.5 font-mono text-xs font-semibold', statClass(stat))}>{stat}</span>
     </>
@@ -80,10 +81,11 @@ export function ChannelSwitch({ i }: { i: 0 | 1 }) {
       aria-label={`Switch CH${i + 1} ${c.on ? 'off' : 'on'}`}
       aria-pressed={c.on}
       title={none ? ONE_INPUT : last ? 'The last enabled channel cannot be switched off' : c.on ? 'Switch off' : 'Switch on'}
-      className={clsx('flex h-5 w-9 shrink-0 items-center justify-center rounded font-mono text-[11px] font-bold disabled:cursor-not-allowed', c.on ? 'text-on-channel' : 'text-on-border')}
-      style={{ background: c.on ? CH_COLOR[i] : 'var(--color-border)' }}
+      className="flex shrink-0 items-center disabled:cursor-not-allowed"
     >
-      {c.on ? 'ON' : 'OFF'}
+      <span className={clsx('flex h-5 w-9 items-center justify-center rounded font-mono text-[11px] font-bold', c.on ? 'text-on-channel' : 'text-on-border')} style={{ background: c.on ? CH_COLOR[i] : 'var(--color-border)' }}>
+        {c.on ? 'ON' : 'OFF'}
+      </span>
     </button>
   );
 }

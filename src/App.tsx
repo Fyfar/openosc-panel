@@ -57,7 +57,7 @@ export function App() {
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <WorkspaceRow />
-          <main className="relative min-h-0 flex-1 overflow-auto p-4">
+          <main className="relative min-h-0 flex-1 overflow-auto p-4 [container:main/size]">
             <Body />
             {(link === 'switching' || link === 'reconnecting') && <SwitchingOverlay reconnecting={link === 'reconnecting'} />}
           </main>

@@ -11,7 +11,7 @@ import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, REC_MAX, type Trace } from '../recording';
 import { useDev, type Cond, type SaveOff, type State } from '../store';
 import { colors } from '../theme';
-import { Btn, Panel, Row, Seg, Stat, Toggle } from '../ui';
+import { Btn, Panel, Row, Seg, Stat, Toggle, SIDE, SPLIT } from '../ui';
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
 // the mA jack). A pair is one button: clicking it again flips DC ⇄ AC.
@@ -43,7 +43,7 @@ export function Dmm() {
   const sc = dmmScale(func, rangeMax, fahrenheit);
   const recordedSc = useRecordedScale(sc);
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
+    <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
       <div className="min-w-0 space-y-4">
         <Readout sc={sc} />
 
@@ -54,7 +54,7 @@ export function Dmm() {
         <Statistics sc={recordedSc} />
       </div>
 
-      <aside className="space-y-4">
+      <aside className={`space-y-4 ${SIDE}`}>
         <FunctionPanel />
 
         <RangePanel />

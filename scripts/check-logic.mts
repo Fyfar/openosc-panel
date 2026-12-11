@@ -18,6 +18,7 @@ import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
 import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
 import { measuredAs } from '../src/dmmlog.ts';
 import { addRecord, clearPersistence, colourize, newPersistence, PERSIST_COLS, PERSIST_ROWS } from '../src/persist.ts';
+import { dragPatch, plotHandles } from '../src/views/plotHandles.ts';
 
 let checks = 0;
 const near = (got: number, want: number, tol: number, what: string) => {
@@ -1638,6 +1639,66 @@ for (const [type, volts, junction, what] of [
   const steady = g[64 * PERSIST_COLS + 10];
   assert.ok(steady > 4 && steady < 8 && p.max[0] === steady, `250 ms at a record every 16 ms: a steady weight (${steady}), neither piling up nor gone`);
   checks += 15;
+}
+
+// --- plot handles: what can be dragged, where its tag sits, and the patch for a drag --------
+{
+  const base = useDev.getState().scope;
+  type Sc = typeof base;
+  const ch = (p: Partial<Sc['ch'][0]> = {}) => ({ on: true, coup: 'DC' as const, probe: 1, vdivMv: 1000, offsetDiv: 0, shiftDiv: 0, ...p });
+  const sc = (c0 = {}, c1 = {}, trig: Partial<Sc['trig']> = {}): Sc => ({
+    ...base, ch: [ch(c0), ch({ on: false, ...c1 })],
+    trig: { ...base.trig, type: 'EDGE', src: 1, slope: 'POS', level: 0, pos: 50, lvLow: -1, lvHigh: 1, ...trig },
+  });
+  const ids = (s: Sc, zoomed = false, xy = false) => plotHandles(s, zoomed, xy).map((h) => h.id);
+  const at = (s: Sc, id: string) => plotHandles(s, false, false).find((h) => h.id === id)!.at;
+
+  // Stacking order: later is on top (level over position, CH2 over CH1).
+  assert.deepEqual(ids(sc()), ['pos', 'ch0', 'level']);
+  assert.deepEqual(ids(sc({}, { on: true })), ['pos', 'ch0', 'ch1', 'level']);
+  assert.deepEqual(ids(sc({}, {}, { type: 'RUNT' })), ['pos', 'ch0', 'lvHigh', 'lvLow']);
+  assert.deepEqual(ids(sc({}, {}, { type: 'VID' })), ['pos', 'ch0'], 'video: no level');
+  assert.deepEqual(ids(sc({}, {}, { src: 2 })), ['pos', 'ch0'], 'source channel off: no level');
+  assert.deepEqual(ids(sc({ on: false }, { on: true })), ['pos', 'ch1'], 'channel off: no zero tag');
+  assert.deepEqual(ids(sc(), true), [], 'zoomed: none');
+  assert.deepEqual(ids(sc(), false, true), [], 'X-Y: none');
+  checks += 8;
+
+  near(plotHandles(sc({}, {}, { type: 'RUNT', lvLow: -1, lvHigh: 3 }), false, false).at(-1)!.mid!, 0.375, 1e-9, 'band: the two grab areas meet halfway');
+  near(at(sc(), 'pos'), 0.5, 1e-9, 'position at 50 %');
+  near(at(sc({ offsetDiv: 1 }), 'ch0'), 0.375, 1e-9, 'zero tag one division up');
+  near(at(sc({ offsetDiv: 1 }, {}, { level: 1 }), 'level'), 0.25, 1e-9, 'level tag two divisions up');
+  near(at(sc({}, {}, { level: 100 }), 'level'), 0, 0, 'off screen: clamped with its tag');
+
+  const level = (s: Sc, dy: number, from = s.trig.level) => dragPatch(s, 'level', from, 0, dy).trig!.level;
+  near(level(sc(), -1 / 8), 1, 1e-9, 'one division up at 1 V/div');
+  near(level(sc(), -2), 4, 1e-9, 'stops at the top of the screen');
+  near(level(sc({ offsetDiv: 1.5, shiftDiv: 0.5 }), -2), 3, 1e-9, 'limit follows the analog offset, not the meter view shift');
+  near(level(sc({ offsetDiv: 1.5, shiftDiv: 0.5 }), 2), -5, 1e-9, 'lower limit likewise');
+  near(level(sc(), -0.0063), 0.04, 1e-9, 'snapped to the slider step');
+
+  const offs = (s: Sc, dy: number) => dragPatch(s, 'ch0', s.ch[0].offsetDiv, 0, dy).ch![0].offsetDiv;
+  near(offs(sc(), -1 / 8), 1, 1e-9, 'channel one division up');
+  near(offs(sc(), -0.0101), 0.1, 1e-9, 'channel snapped to 0.05 div');
+  near(offs(sc({ shiftDiv: 0.5 }), -2), 4.5, 1e-9, 'channel limit moves with the view shift');
+  near(offs(sc({ shiftDiv: 0.5 }), 2), -3.5, 1e-9, 'lower channel limit');
+
+  const pos = (dx: number, from = 50) => dragPatch(sc(), 'pos', from, dx, 0).trig!.pos;
+  near(pos(-0.1), 40, 0, 'one division left');
+  near(pos(0.0033), 50.5, 0, 'snapped to 0.5 %');
+  near(pos(-2), 0, 0, 'left limit');
+  near(pos(2), 100, 0, 'right limit');
+
+  const band = sc({}, {}, { type: 'RUNT' });
+  near(dragPatch(band, 'lvLow', -1, 0, -1).trig!.lvLow, 1 - 1 / 25, 1e-9, 'low stays below high');
+  near(dragPatch(band, 'lvHigh', 1, 0, 1).trig!.lvHigh, -1 + 1 / 25, 1e-9, 'high stays above low');
+
+  // Changed from the meter or the keys after the press: the patch must not undo it.
+  const later = sc({}, { on: true, coup: 'AC' }, { slope: 'NEG', level: 0.5 });
+  assert.equal(dragPatch(later, 'ch0', 0, 0, -1 / 8).ch![1].coup, 'AC');
+  assert.equal(dragPatch(later, 'pos', 50, 0.1, 0).trig!.slope, 'NEG');
+  near(dragPatch(later, 'level', 0, 0, -1 / 8).trig!.level, 1, 1e-9, 'from the press value, not the current one');
+  checks += 2;
 }
 
 console.log(`check-logic: ${checks} checks passed`);

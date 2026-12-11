@@ -7,19 +7,23 @@ import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
 import { mathShown, useDev, type Channel, type CursorMode, type State } from '../store';
 import { colors } from '../theme';
-import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, Toggle } from '../ui';
+import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, SegOrSelect, Select, Slider, Stepper, Toggle, SIDE, SPLIT } from '../ui';
 import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
 import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
 import { trigText } from './ScopeTrigger';
 import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
+import { OFFSET_STEP, offsetRange } from './plotHandles';
 import { MATH_COLOR, MathControls, MathFold, mathLabel } from './ScopeMath';
+import { ScopeHandles } from './ScopeHandles';
 import { ScopeOverview } from './ScopeOverview';
 import { PersistChip, persistPngText, PersistSection } from './ScopePersist';
 import { useShown, useXyGuard, XyControls } from './ScopeXy';
 import { draw, hasT, hasV, type Cur, type CurLine } from './scopeCanvas';
 
 const CURSOR_OPTS: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: 'Off' }, { id: 'T', label: 'Time' }, { id: 'V', label: 'Level' }, { id: 'TV', label: 'Both' }];
-const CURSOR_CLASS: Record<CursorMode, string | false> = { OFF: false, T: 'cursor-ew-resize', V: 'cursor-ns-resize', TV: 'cursor-crosshair' };
+// touch-*: a finger drag the plot uses must not scroll the page. Horizontal-only ones leave vertical swipes to it.
+const SIDEWAYS = 'touch-pan-y touch-pinch-zoom';
+const CURSOR_CLASS: Record<CursorMode, string | false> = { OFF: false, T: `cursor-ew-resize ${SIDEWAYS}`, V: 'cursor-ns-resize touch-none', TV: 'cursor-crosshair touch-none' };
 
 function nearestLine(c: Cur, mode: CursorMode, x: number, y: number, w: number, h: number): CurLine {
   const lines: [CurLine, number][] = [];
@@ -67,6 +71,9 @@ export function Scope() {
   useXyGuard();
   useScopeKeys(say, true);
 
+  // The browser took the gesture for a scroll: no pointerup follows.
+  const endDrag = () => { cur.current.drag = null; panX.current = null; };
+
   const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (shownCursors === 'OFF') return pans && panDrag(e, panX);
     const r = e.currentTarget.getBoundingClientRect();
@@ -84,15 +91,17 @@ export function Scope() {
   };
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
+    <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_340px]`}>
       <div className="min-w-0 space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <CaptureButtons>
-            <Btn onClick={() => void io.scopeForce()} disabled={stat !== 'WAIT'} title="TFORce"><Zap size={13} /> Force</Btn>
-            <Btn onClick={() => void auto()}><Sparkles size={13} /> Auto</Btn>
-          </CaptureButtons>
-          {toast && <span className="text-xs text-muted">{toast}</span>}
-          <PlotTools onExport={(fmt) => void save(fmt)} refs={refs} onRefs={() => setRefs(io.scopeData.refs)} say={say} />
+        {/* One row down to an iPad mini in portrait: labels give way by this row's own width. */}
+        <div className="@container/bar">
+          <div className="flex flex-wrap items-center gap-2 @max-[46rem]/bar:gap-1">
+            <CaptureButtons>
+              <Btn onClick={() => void io.scopeForce()} disabled={stat !== 'WAIT'} title="Force a trigger (TFORce)"><Zap size={13} /> <span className="@max-6xl/bar:sr-only">Force</span></Btn>
+              <Btn onClick={() => void auto()} title="Auto setup"><Sparkles size={13} /> <span className="@max-6xl/bar:sr-only">Auto</span></Btn>
+            </CaptureButtons>
+            <PlotTools onExport={(fmt) => void save(fmt)} refs={refs} onRefs={() => setRefs(io.scopeData.refs)} say={say} />
+          </div>
         </div>
 
         <div className="relative overflow-hidden rounded-lg border border-border bg-plot">
@@ -102,9 +111,11 @@ export function Scope() {
             onPointerDown={onPointer}
             onPointerMove={onPointer}
             onPointerUp={onPointer}
-            className={clsx(canvasClass(showFft, shownCursors, xy), pans && 'cursor-grab active:cursor-grabbing')}
+            onPointerCancel={endDrag}
+            className={clsx(canvasClass(showFft, shownCursors, xy), pans && `cursor-grab active:cursor-grabbing ${SIDEWAYS}`)}
           />
           <ChannelLabels s={s} xy={xy} refs={refs} />
+          <PlotOverlay toast={toast} xy={xy} />
           {picking && <MeasPicker onClose={closePicker} />}
         </div>
         <ScopeOverview />
@@ -168,31 +179,42 @@ function PlotTools({ onExport, refs, onRefs, say }: { onExport: (fmt: ExportFmt)
   const xy = useDev((st) => st.xy);
   const setView = useDev((st) => st.set);
   return (
-    <div className="ml-auto flex flex-wrap items-center gap-2">
+    <div className="ml-auto flex flex-wrap items-center gap-2 @max-[46rem]/bar:gap-1">
       <XyControls />
       {!xy && <>
-        <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
+        <span className="flex items-center gap-1.5 text-xs text-muted" title="Cursors"><Crosshair size={13} /><SegOrSelect label="Cursors" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
         <MathControls />
         <HistoryMenu refs={refs} onChange={onRefs} say={say} />
-        <ZoomButtons />
       </>}
-      <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted"><Keyboard size={15} /></span>
+      <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted pointer-coarse:hidden"><Keyboard size={15} /></span>
       <ExportMenu onExport={onExport} />
     </div>
   );
 }
 
-// Zoom of a stopped record (also the wheel, a drag with cursors Off, Esc). Disabled while running.
+// Over the plot, not in the toolbar: neither a message nor Stop may rewrap it.
+function PlotOverlay({ toast, xy }: { toast: string | null; xy: boolean }) {
+  return (
+    <>
+      {toast && <span className="pointer-events-none absolute top-7 left-1/2 z-10 -translate-x-1/2 w-max max-w-9/10 rounded border border-border bg-panel px-2 py-0.5 text-center text-xs text-muted">{toast}</span>}
+      <ScopeHandles xy={xy} />
+      {!xy && <ZoomButtons />}
+    </>
+  );
+}
+
+// Zoom of a stopped record (also the wheel, a drag with cursors Off, Esc). Shown only while stopped.
 function ZoomButtons() {
   const stopped = useDev((st) => st.scopeStatus.stat === 'STOP'), zoomed = useDev((st) => io.heldZoom(st) !== null);
+  if (!stopped) return null;
   const step = (dir: 1 | -1) => io.zoomScope({ step: dir, at: 0.5 });
   return (
-    <span className="flex items-center gap-1" title={stopped ? undefined : 'Stop or Single to zoom'}>
+    <span className="absolute right-12 bottom-7 z-10 flex items-center gap-1">
       <ZoomIn size={13} className="text-muted" />
-      <Btn onClick={() => step(1)} disabled={!stopped} title={stopped ? 'Zoom out (wheel)' : undefined}>−</Btn>
-      <Btn onClick={() => step(-1)} disabled={!stopped} title={stopped ? 'Zoom in (wheel over the plot)' : undefined}>+</Btn>
-      <Btn onClick={() => io.zoomScope({ fit: true })} disabled={!stopped} title={stopped ? 'The whole record' : undefined}>Fit</Btn>
+      <Btn onClick={() => step(1)} title="Zoom out (wheel)">−</Btn>
+      <Btn onClick={() => step(-1)} title="Zoom in (wheel over the plot)">+</Btn>
+      <Btn onClick={() => io.zoomScope({ fit: true })} title="The whole record">Fit</Btn>
       <Btn onClick={io.resetZoom} disabled={!zoomed} title={zoomed ? 'The normal 10-division screen (Esc)' : undefined}>Reset</Btn>
     </span>
   );
@@ -211,7 +233,7 @@ function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
   return (
     <>
       <Btn popoverTarget="scope-export" title="Save the full record or the plot" className="[anchor-name:--export]">
-        <Download size={13} /> Export <ChevronDown size={12} />
+        <Download size={13} /> <span className="@max-6xl/bar:sr-only">Export</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" />
       </Btn>
       <div ref={menu} id="scope-export" popover="auto" className="inset-auto mt-1 mr-0 w-64 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--export] [position-area:bottom_span-left]">
         {EXPORTS.map(({ fmt, Icon, label, hint }) => (
@@ -258,7 +280,7 @@ function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void
   return (
     <>
       <Btn popoverTarget="scope-refs" title="Persistence and reference waveforms" className="[anchor-name:--refs]">
-        <History size={13} /> History <ChevronDown size={12} />
+        <History size={13} /> <span className="@max-6xl/bar:sr-only">History</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" />
       </Btn>
       <div ref={menu} id="scope-refs" popover="auto" className="inset-auto mt-1 mr-0 w-72 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--refs] [position-area:bottom_span-left]">
         <PersistSection />
@@ -300,7 +322,7 @@ function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: P
       <Stepper label="Volts/div" value={VDIV_MV.indexOf(c.vdivMv)} count={VDIV_MV.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: VDIV_MV[k] })} />
       {/* Screen position; the meter takes ±4 div of analog offset around its own view shift (shiftDiv). */}
       <Slider label={c.shiftDiv ? `Position (meter view ${c.shiftDiv > 0 ? '+' : ''}${c.shiftDiv.toFixed(2)})` : 'Position'} value={c.offsetDiv}
-        min={c.shiftDiv - 4} max={c.shiftDiv + 4} step={0.05} reset={c.shiftDiv} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
+        {...offsetRange(c)} step={OFFSET_STEP} reset={c.shiftDiv} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
       <Row label="Probe">
         <Select label={`CH${i + 1} probe`} value={c.probe} options={probes.map((p) => ({ id: p, label: `×${p}` }))} onChange={(probe) => onChange({ probe })} />
       </Row>
@@ -316,7 +338,7 @@ function Sidebar({ s, set, setCh, say }: {
   const srate = useDev((st) => st.scopeStatus.srate);
   const interp = useDev((st) => st.scopeInterp);
   return (
-    <aside className="space-y-2">
+    <aside className={`space-y-2 ${SIDE}`}>
       {([0, 1] as const).map((i) => {
         const c = s.ch[i];
         const summary = c.on ? `${fmtVolt(vdiv(c))}/div · ${c.coup} · ×${c.probe} · ${c.offsetDiv.toFixed(2)} div` : 'off';
@@ -430,23 +452,24 @@ function panDrag(e: React.PointerEvent<HTMLCanvasElement>, last: React.RefObject
 }
 
 // The wheel (and trackpad pinch, ctrl+wheel) zooms a stopped record around the pointer, one 1-2-5 step per notch.
-// React's wheel listener is passive: this one isn't, so the page never scrolls under the Y-T plot.
+// React's wheel listener is passive: this one isn't, so the page never scrolls under the Y-T plot. It listens on the
+// plot's box to catch the drag handles over the canvas too.
 const WHEEL_STEP = 50; // px of wheel delta a step (a mouse notch is ~100)
 function useWheelZoom(ref: React.RefObject<HTMLCanvasElement | null>) {
   useEffect(() => {
-    const c = ref.current!;
+    const c = ref.current!, box = c.parentElement!;
     let acc = 0;
     const onWheel = (e: WheelEvent) => {
-      const st = useDev.getState();
-      if (st.xy) return;
+      const st = useDev.getState(), on = e.target as Element;
+      if (st.xy || (on !== c && !on.closest('[data-handle]'))) return;
       e.preventDefault();
       acc += (e.deltaMode ? 40 * e.deltaY : e.deltaY) * (e.ctrlKey ? 4 : 1); // lines → px; a pinch sends small deltas
       if (st.scopeStatus.stat !== 'STOP' || Math.abs(acc) < WHEEL_STEP) return;
       io.zoomScope({ step: acc > 0 ? 1 : -1, at: (e.clientX - c.getBoundingClientRect().left) / c.clientWidth });
       acc = 0;
     };
-    c.addEventListener('wheel', onWheel, { passive: false });
-    return () => c.removeEventListener('wheel', onWheel);
+    box.addEventListener('wheel', onWheel, { passive: false });
+    return () => box.removeEventListener('wheel', onWheel);
   }, [ref]);
 }
 
