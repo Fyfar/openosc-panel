@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decOptions, decProtocols, decReadFields, decRefusal, decValue, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, decMatch, parseDecCsv, parseDecRes, ws2812Led } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, addStat, pointTime, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, interpAt, trigShift, INTERPS, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
+import { addMeas, addStat, harmonics, pointTime, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, interpAt, trigShift, INTERPS, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat, type Thd } from '../src/dsp.ts';
 import { loadRefCsv, parseFrame, parseMeas, scopeCsv, scopeData, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { genRestore, pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
@@ -555,7 +555,8 @@ const tonePk = (L: number, periods: number, win: FftWindow, phase = 0) => {
 // --- fftNotes: one id per condition, in the order the panel lists them -----------------------
 {
   const peak = tonePk(1000, 20.5, 'HANN').p; // 20.5 kHz
-  const fine = { samples: 1000, screen: 1000, clipped: false, swing: 4, vdiv: 1, peak, spanHz: 1e5, wireless: false };
+  const fine = { samples: 1000, screen: 1000, clipped: false, swing: 4, vdiv: 1, peak, spanHz: 1e5, wireless: false, thd: null };
+  const thd = (why: Thd['why']): Thd => ({ hz: 1e3, rms: 1, top: 10, rel: [], pct: 1, why });
   assert.deepEqual(fftNotes(fine), [], 'nothing wrong, no notes');
   for (const [change, ids] of [
     [{ screen: 2000 }, ['partial']],
@@ -569,16 +570,66 @@ const tonePk = (L: number, periods: number, win: FftWindow, phase = 0) => {
     [{ peak: { ...peak, fewPeriods: true } }, ['periods']],
     [{ peak: { ...peak, approxHz: true } }, ['rect']],
     [{ spanHz: 1e4 }, ['beyond']],
+    [{ thd: thd('small') }, ['thdSmall']],
+    [{ thd: thd('limit') }, ['thdLimit']],
+    [{ thd: thd('aperiodic') }, []],
+    [{ thd: thd(null) }, []],
     [{ spanHz: 1e4, peak: { ...peak, withheld: 'none' } }, []],
     [{ spanHz: 1e4, screen: 2000, clipped: true, peak: { ...peak, fewPeriods: true, approxHz: true } }, ['partial', 'clipped', 'periods', 'rect', 'beyond']],
   ] as const) {
     assert.deepEqual(fftNotes({ ...fine, ...change }), ids, ids.join() || 'no signal is not "beyond the view"');
   }
-  checks += 14;
+  checks += 18;
   // The Wi-Fi case at 2 ms/div: the middle 8 192 of 64 516 samples at 3.2258 MS/s, as the note words its times.
   const xinc = 1 / 3.2258e6;
   assert.deepEqual([fmtTime(8192 * xinc), fmtTime(64516 * xinc)], ['2.54 ms', '20 ms']);
   checks++;
+}
+
+// --- harmonics: THD by fit, on 8-bit codes with ~1 code of noise --------------------------------
+{
+  let seed = 7;
+  const noise = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; }; // ±0.5, σ ≈ 0.29
+  // n codes around 128: a sine of amplitude A codes with `periods` periods, plus harmonics {h: share of A}.
+  const sig = (n: number, periods: number, A: number, hs: Record<number, number>, xinc = 1e-6, extra = (_t: number) => 0): Frame => {
+    const volts = new Float32Array(n);
+    let clipped = false;
+    for (let i = 0; i < n; i++) {
+      const t = (2 * Math.PI * periods * i) / n;
+      let y = A * Math.sin(t + 0.3) + extra(t);
+      for (const [h, r] of Object.entries(hs)) y += A * r * Math.sin(Number(h) * t + Number(h));
+      const c = Math.min(255, Math.max(0, Math.round(128 + y + 3 * noise())));
+      clipped ||= c === 0 || c === 255;
+      volts[i] = c - 128;
+    }
+    return { ch: 0, seq: 1, xinc, xorig: 0, volts, scale: { yinc: 1, zero: 0, yref: 128 }, clipped };
+  };
+  // The spectrum's guess, 0.3 resolution off (its peak is within 0.1).
+const thdOf = (f: Frame, periods: number) => harmonics(f, (periods + 0.3) / (f.volts.length * f.xinc));
+  const want = 100 * Math.hypot(0.01, 0.005);
+  for (const [n, periods, tol] of [[65536, 20.37, 0.05], [65536, 2.5, 0.1], [8192, 20.37, 0.05], [4000, 2.53, 0.1]] as const) {
+    const t = thdOf(sig(n, periods, 100, { 3: 0.01, 5: 0.005 }), periods);
+    near(t.pct, want, tol, `1 % H3 + 0.5 % H5, ${n} samples, ${periods} periods`);
+    near(t.rel[3], 0.01, 0.0005, `H3 alone, ${n} samples, ${periods} periods`);
+    assert.equal(t.why, null);
+    near(t.hz * n * 1e-6, periods, 0.001, 'the fundamental, refined from the guess');
+  }
+  // 300 periods in 65 536: averaged in blocks of 8, H10 at 0.37 cycles per block (gain 0.80, divided out).
+  near(thdOf(sig(65536, 300, 100, { 10: 0.01 }), 300).rel[10], 0.01, 0.0005, 'block averaging is corrected at H10');
+  // A square's odd harmonics to H9 (1/h): 42.9 %, the rest (~22 % of H1) left over but periodic.
+  const square = thdOf(sig(65536, 20.37, 90, {}, 1e-6, (t) => 90 * ((Math.PI / 4) * Math.sign(Math.sin(t + 0.3)) - Math.sin(t + 0.3))), 20.37);
+  near(square.pct, 100 * Math.hypot(1 / 3, 1 / 5, 1 / 7, 1 / 9), 1.5, 'square wave');
+  assert.equal(square.why, null, 'a square is one periodic signal');
+  assert.equal(thdOf(sig(65536, 20.37, 55, {}, 1e-6, (t) => 55 * Math.sin(1.37 * t)), 20.37).why, 'aperiodic', 'two unrelated equal tones');
+  assert.equal(thdOf(sig(65536, 20.37, 140, {}), 20.37).why, 'clipped', 'a sine past the ADC rails');
+  assert.equal(thdOf(sig(65536, 20.37, 20, {}), 20.37).why, 'small', '40 codes peak-to-peak');
+  assert.equal(thdOf(sig(65536, 20.37, 40, {}), 20.37).why, null, '80 codes peak-to-peak is enough');
+  assert.equal(thdOf(sig(4000, 1.5, 100, {}), 1.5).why, 'periods', '1.5 periods');
+  // 15 kHz at 250 kSa/s: half the rate 125 kHz, 0.9 of it 112.5 kHz → H7 is the last counted.
+  const fast = thdOf(sig(8000, 480, 100, { 3: 0.01 }, 4e-6), 480);
+  assert.deepEqual([fast.top, fast.why, Number.isNaN(fast.rel[8])], [7, null, true], '15 kHz at 250 kSa/s');
+  assert.equal(thdOf(sig(8000, 1900, 100, {}, 4e-6), 1900).why, 'limit', '59.4 kHz: H2 past 0.9 × half the rate');
+  checks += 22;
 }
 
 // --- fftSpanHz: Auto shows 1000 resolution steps, never past half the sample rate ------------

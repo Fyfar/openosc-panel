@@ -113,6 +113,7 @@ export type State = {
   fftSrc: 0 | 1;
   fftSpan: FftSpan;
   fftMarkers: boolean;
+  fftHarm: boolean; // the harmonics table under the spectrum
   decoder: Decoder | null; // null: not read yet on the Decoder workspace
   xy: boolean; // the scope plots CH2 against CH1 (the meter itself stays Y-T); off on every load
   xyStyle: XyStyle;
@@ -228,6 +229,7 @@ export const useDev = create<State>((set) => ({
   fftSrc: 0,
   fftSpan: 'AUTO',
   fftMarkers: false,
+  fftHarm: false,
   decoder: null,
   xy: false,
   xyStyle: 'dots',
