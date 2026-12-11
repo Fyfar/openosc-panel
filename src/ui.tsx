@@ -70,6 +70,11 @@ export function M({ l, v, hint }: { l: string; v: string; hint?: string }) {
   );
 }
 
+// A view with a controls sidebar: two columns once `main` (App.tsx) has room. The sidebar stays in view
+// while the content scrolls, and scrolls on its own when taller than `main`.
+export const SPLIT = 'grid gap-4 @4xl/main:grid-cols-[1fr_300px]';
+export const SIDE = '@4xl/main:sticky @4xl/main:top-0 @4xl/main:max-h-[100cqh] @4xl/main:self-start @4xl/main:overflow-y-auto';
+
 export function Panel({ title, right, children, className }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={clsx('rounded-lg border border-border bg-panel p-4', className)}>
@@ -114,6 +119,27 @@ export function Seg<T extends string | number>({ value, options, onChange, size 
   );
 }
 
+// An xs Seg that turns into a Select where its toolbar (an @container/bar) is narrow.
+export function SegOrSelect<T extends string>({ label, value, options, onChange }: {
+  label: string; value: T; options: { id: T; label: string; title?: string; disabled?: boolean }[]; onChange: (v: T) => void;
+}) {
+  // A pointer pick gives the focus up: Space and the arrows are the scope's keys, and typingIn counts a select.
+  // A keyboard pick keeps it, to step on.
+  const byPointer = useRef(false);
+  const pick = (v: T) => {
+    onChange(v);
+    if (byPointer.current) (document.activeElement as HTMLElement).blur();
+  };
+  return (
+    <>
+      <Seg size="xs" className="@max-[58rem]/bar:hidden" value={value} options={options} onChange={onChange} />
+      <span className="hidden @max-[58rem]/bar:inline-flex" onPointerDown={() => { byPointer.current = true; }} onKeyDown={() => { byPointer.current = false; }}>
+        <Select label={label} value={value} options={options} onChange={pick} />
+      </span>
+    </>
+  );
+}
+
 export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <label className={clsx('flex items-center justify-between gap-3 text-xs', disabled && 'opacity-40')}>
@@ -124,9 +150,12 @@ export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChang
         aria-label={label}
         disabled={disabled}
         onClick={() => onChange(!on)}
-        className={clsx('relative h-5 w-9 shrink-0 rounded-full transition-colors', on ? 'bg-accent' : 'bg-surface border border-border')}
+        className="flex shrink-0 items-center"
       >
-        <span className={clsx('absolute top-0.5 h-4 w-4 rounded-full transition-all', on ? 'left-4.5 bg-knob' : 'left-0.5 bg-knob-off')} />
+        {/* The track is a child: on touch screens the button is 44px tall (index.css). */}
+        <span className={clsx('relative h-5 w-9 rounded-full border transition-colors', on ? 'border-transparent bg-accent' : 'border-border bg-surface')}>
+          <span className={clsx('absolute top-px h-4 w-4 rounded-full transition-all', on ? 'left-4.25 bg-knob' : 'left-px bg-knob-off')} />
+        </span>
       </button>
     </label>
   );
@@ -162,7 +191,7 @@ export function Row({ label, children }: { label: string; children: ReactNode })
 }
 
 export function Select<T extends string | number>({ value, options, onChange, label }: {
-  value: T; options: { id: T; label: string }[]; onChange: (v: T) => void; label: string;
+  value: T; options: { id: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; label: string;
 }) {
   return (
     <select
@@ -171,7 +200,7 @@ export function Select<T extends string | number>({ value, options, onChange, la
       onChange={(e) => onChange(options.find((o) => String(o.id) === e.target.value)!.id)}
       className="rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-fg"
     >
-      {options.map((o) => <option key={String(o.id)} value={String(o.id)}>{o.label}</option>)}
+      {options.map((o) => <option key={String(o.id)} value={String(o.id)} disabled={o.disabled}>{o.label}</option>)}
     </select>
   );
 }

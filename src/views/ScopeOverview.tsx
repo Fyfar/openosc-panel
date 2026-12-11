@@ -45,8 +45,8 @@ export function ScopeOverview() {
 
   return (
     <canvas
-      ref={ref} onPointerDown={onPointer} onPointerMove={onPointer} onPointerUp={onPointer}
-      className="block h-12 w-full cursor-pointer rounded-md border border-border bg-plot"
+      ref={ref} onPointerDown={onPointer} onPointerMove={onPointer} onPointerUp={onPointer} onPointerCancel={() => { drag.current = null; }}
+      className="block h-12 w-full cursor-pointer touch-pan-y rounded-md border border-border bg-plot"
       title="The whole record: drag the box to pan, its edges to resize, press elsewhere to jump"
     />
   );

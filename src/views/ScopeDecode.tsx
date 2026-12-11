@@ -8,7 +8,7 @@ import { DEC_FIELDS, decFields, decOptions, decProtocol, decProtocols, decRefusa
 import { fmtTime, parseSI } from '../format';
 import * as io from '../io';
 import { useDev, type DecRes, type State } from '../store';
-import { Btn, CH_COLOR, Panel, Row, Seg, Select, SiField, Toggle } from '../ui';
+import { Btn, CH_COLOR, Panel, Row, Seg, Select, SiField, Toggle, SIDE, SPLIT } from '../ui';
 import { CAPTURE_KEYS_HELP, CaptureButtons, ChannelSwitch, Coupling, HorizontalFold, TriggerFold, useScopeKeys } from './ScopeCapture';
 
 export function ScopeDecoder() {
@@ -17,7 +17,7 @@ export function ScopeDecoder() {
   useScopeKeys(say, false);
   const connected = useDev((s) => s.link === 'connected');
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
+    <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_340px]`}>
       <div className="min-w-0 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <CaptureButtons />
@@ -30,7 +30,7 @@ export function ScopeDecoder() {
           <Events />
         </> : <Panel title="Decoder"><p className="text-sm text-muted">Not connected: connect a meter to read its decoder.</p></Panel>}
       </div>
-      <aside className="space-y-2">
+      <aside className={`space-y-2 ${SIDE}`}>
         {([0, 1] as const).map((i) => (
           <section key={i} className="flex items-center gap-2 rounded-lg border border-border bg-panel px-3 py-2">
             <ChannelSwitch i={i} />

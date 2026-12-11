@@ -1,10 +1,11 @@
 // The scope trigger panel: Edge and the qualified types (Pulse width, Runt, Rise/fall time, FW.qualTrig).
-import { decidesHigh, FW, fwHas, isBand, TRIG_TIME, TRIG_TYPES, vdiv, type TrigType, type TrigWhen } from '../device';
+import { decidesHigh, FW, fwHas, isBand, TRIG_TIME, TRIG_TYPES, type TrigType, type TrigWhen } from '../device';
 import { fmtTime, fmtVolt, parseSI } from '../format';
 import { extent } from '../dsp';
 import * as io from '../io';
 import { useDev, type ScopeTrig, type State } from '../store';
 import { Btn, CH_COLOR, Row, Seg, SiField, Slider, Toggle } from '../ui';
+import { bandLevel, levelRange } from './plotHandles';
 
 type Scope = State['scope'];
 type SetScope = (p: Partial<Scope>) => void;
@@ -79,23 +80,20 @@ function Trigger50({ s, set, say }: { s: Scope; set: SetScope; say: (m: string) 
   return <Btn className="flex-1" title="Level to the signal midpoint, pretrigger 50 %" onClick={go}>Trigger 50 %</Btn>;
 }
 
-// A trigger level: the meter accepts ±4 div around the trigger channel's analog offset (8-bit codes).
 function LevelSlider({ s, v, label, onChange }: { s: Scope; v: number; label: string; onChange: (v: number) => void }) {
-  const src = s.ch[s.trig.src - 1], vd = vdiv(src), offs = src.offsetDiv - src.shiftDiv;
   return (
-    <Slider label={label} value={v} min={(-4 - offs) * vd} max={(4 - offs) * vd} step={vd / 25}
+    <Slider label={label} value={v} {...levelRange(s)}
       show={fmtVolt(v)} color={CH_COLOR[s.trig.src - 1]} onChange={onChange} />
   );
 }
 
-// Runt and Rise/fall: low stays one slider step below high (the meter takes equal levels; its docs say
-// keep them distinct). The deciding level is named.
+// Runt and Rise/fall: the deciding level is named.
 function BandLevels({ s, setT }: { s: Scope; setT: (p: Partial<ScopeTrig>) => void }) {
-  const t = s.trig, gap = vdiv(s.ch[t.src - 1]) / 25, high = decidesHigh(t);
+  const t = s.trig, high = decidesHigh(t);
   return (
     <>
-      <LevelSlider s={s} v={t.lvHigh} label={high ? 'High level (trigger)' : 'High level'} onChange={(v) => setT({ lvHigh: Math.max(v, t.lvLow + gap) })} />
-      <LevelSlider s={s} v={t.lvLow} label={high ? 'Low level' : 'Low level (trigger)'} onChange={(v) => setT({ lvLow: Math.min(v, t.lvHigh - gap) })} />
+      <LevelSlider s={s} v={t.lvHigh} label={high ? 'High level (trigger)' : 'High level'} onChange={(v) => setT({ lvHigh: bandLevel(s, 'lvHigh', v) })} />
+      <LevelSlider s={s} v={t.lvLow} label={high ? 'Low level' : 'Low level (trigger)'} onChange={(v) => setT({ lvLow: bandLevel(s, 'lvLow', v) })} />
     </>
   );
 }

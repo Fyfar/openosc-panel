@@ -5,7 +5,7 @@ import { vdiv } from '../device';
 import { MATH_SCALES, mathScaleNear, type MathOp } from '../dsp';
 import { fmtVolt } from '../format';
 import { mathBlocker, useDev, type State } from '../store';
-import { Seg, Slider, Stepper } from '../ui';
+import { SegOrSelect, Slider, Stepper } from '../ui';
 import { Fold, useFold } from './ScopeCapture';
 
 export const MATH_COLOR = 'var(--color-math)';
@@ -32,9 +32,9 @@ export function MathControls() {
   const op = useDev((st) => st.math.op);
   const why = useDev(mathBlocker);
   return (
-    <span className="flex items-center gap-1.5 text-xs text-muted" title={op === 'OFF' ? undefined : SAMPLES_HINT}>
+    <span className="flex items-center gap-1.5 text-xs text-muted" title={why ?? (op === 'OFF' ? undefined : SAMPLES_HINT)}>
       <Sigma size={13} aria-label="MATH" />
-      <Seg size="xs" value={op} onChange={choose} options={OPS.map((o) => ({
+      <SegOrSelect label="MATH" value={op} onChange={choose} options={OPS.map((o) => ({
         ...o,
         title: o.id === 'OFF' ? 'No MATH trace' : why ?? `${OP_LABEL[o.id]}. ${SAMPLES_HINT}`,
         disabled: o.id !== 'OFF' && o.id !== op && !!why,
