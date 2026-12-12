@@ -334,7 +334,7 @@ const frame = (ch: 0 | 1, n: number, xinc: number, fn: (t: number) => number): F
   // The bound holds inside the window: at 5 R, CH2 0.16 dB low and 1° late move a 2 Ω ESR by less than the floor
   // (at the 10 R edge, both errors at their worst, it is ~at the floor: an "about", not a guarantee).
   const p0 = pt(10_000, 2, 500, 100), skewed = impedance({ ...p0, db: p0.db - 0.16, ph: p0.ph - 1 }, 100);
-  assert.ok(skewed.ok && Math.abs(skewed.rs - 2) > 10 && Math.abs(skewed.rs - 2) < skewed.floor, `10 R, 0.16 dB + 1°: rs ${skewed.rs} within floor ${skewed.floor}`);
+  assert.ok(skewed.ok && Math.abs(skewed.rs - 2) > 10 && Math.abs(skewed.rs - 2) < skewed.floor, `5 R, 0.16 dB + 1°: rs ${skewed.rs} within floor ${skewed.floor}`);
   // Past the window the floor fails (2 % low at 37 R: ESR 2 → ~174 Ω, floor ~113 Ω), so the point claims no loss.
   const p1 = pt(10_000, 2, 371, 10), past = impedance({ ...p1, db: p1.db + 20 * Math.log10(0.98) }, 10);
   assert.ok(past.rs > past.floor && !past.lossOk, `37 R: rs ${past.rs} over floor ${past.floor}, yet no loss claimed`);

@@ -178,7 +178,7 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
   const cur = useRef<Cur>({ a: 0, b: Math.max(0, n - 1), drag: null }); // A first, B last
   const onMove = useRef(() => {}); // the readout re-renders on a drag (set by CursorReadout)
   const hover = useRef<HTMLDivElement>(null), latest = useRef(spec); // hover text: written by uPlot, no React render
-  latest.current = spec;
+  useEffect(() => { latest.current = spec; }, [spec]);
   useEffect(() => { marks.current = spec.marks; plot.current?.redraw(false); }, [spec.marks]);
   const toggle = (on: boolean) => {
     cur.current = { a: 0, b: Math.max(0, n - 1), drag: null };
@@ -192,7 +192,7 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
       draw: [(u) => drawMarks(u, marks.current, cursors ? cur.current : null)],
       setCursor: [(u) => {
         const s = latest.current, i = u.cursor.idx;
-        if (hover.current) hover.current.textContent = i == null || !s.data[0].length ? (s.hover ?? '') : s.point(i);
+        if (hover.current) hover.current.textContent = i == null ? (s.hover ?? '') : s.point(i);
       }],
       destroy: [(u) => { zoom.current = { theme, min: u.scales.x.min, max: u.scales.x.max }; plot.current = null; }],
     },

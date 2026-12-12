@@ -96,7 +96,7 @@ const LIMITS = [
   'Best with R near |Z|: points over 10 R, or more than 40 dB under CH1, are drawn dimmed.',
   'The scope\'s input sits across the part: above ~100 kΩ you partly read the probe (×10 lightens it).',
   'ESR, Q and D under the channels\' error floor (~4 % of |X| at R ≈ |X|, growing with |X|/R) read as bounds.',
-  'The meter\'s Scope calibration, DC Gain of the ranges used, raises the ~59 R ceiling and lowers that floor.',
+  'The meter\'s DC Gain calibration (Scope calibration, the ranges used) raises the ~59 R ceiling and lowers that floor.',
   'AC coupled: no DC resistance point.',
 ];
 
