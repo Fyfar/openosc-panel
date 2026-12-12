@@ -4,7 +4,7 @@ import { clsx } from 'clsx';
 import { ChevronRight, Play, Square, StepForward } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { ONE_INPUT, oneInput, TIMEBASES, VDIV_MV, XY_TB_MAX } from '../device';
-import { fmtTime } from '../format';
+import { clamp, fmtTime } from '../format';
 import * as io from '../io';
 import { useDev, type Channel, type ScopeFold } from '../store';
 import { Btn, CH_COLOR, Seg, Slider, Stepper, typingIn } from '../ui';
@@ -123,13 +123,19 @@ export function TriggerFold({ say }: { say: (m: string) => void }) {
   );
 }
 
-export const KEYS_HELP = 'Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1/2 pick the channel for ↑/↓ · Esc end the zoom';
+export const KEYS_HELP = 'Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1/2 pick the channel for ↑/↓ · Esc end the zoom · stopped: , / . an older / newer frame, Home/End the oldest / held one';
 export const CAPTURE_KEYS_HELP = 'Keys: Space Run/Stop · S Single · ←/→ Time/div';
 
 // Esc ends a zoom, unless it closes an open menu (Export, Reference) first: one Esc, one thing.
 // Trace only (`channels`): the Decoder has no zoom.
 const zoomKeys = (st: ReturnType<typeof useDev.getState>, channels: boolean) =>
   (channels && io.heldZoom(st) && !document.querySelector(':popover-open') ? { Escape: io.resetZoom } : {});
+// Frame history while it can be stepped. , and . by their place on the keyboard (e.code): e.key is another letter on
+// a non-US layout (Ukrainian б ю).
+const historyKeys = (st: ReturnType<typeof useDev.getState>, channels: boolean) =>
+  (channels && io.historyOn(st) ? { Comma: () => io.stepHistory(1), Period: () => io.stepHistory(-1), Home: () => io.showHistory(Infinity), End: () => io.showHistory(0) } : {});
+const BY_CODE = new Set(['Comma', 'Period']);
+const keyOf = (e: KeyboardEvent) => (BY_CODE.has(e.code) ? e.code : e.key.length === 1 ? e.key.toLowerCase() : e.key);
 
 // Hands on the probes: the keys step the same lists as the sidebar steppers (← → and ↓ ↑ as its ‹ ›).
 // Same guards as the generator's type-to-focus: no modifier key, not typing in a field, no dialog open.
@@ -148,7 +154,7 @@ export function useScopeKeys(say: (m: string) => void, channels: boolean) {
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || field || dialog || st.shot || st.lease || st.link !== 'connected') return;
       const s = st.scope, i = sel.current, arrow = e.key.startsWith('Arrow');
       if (arrow && slider) return;
-      const step = (k: number, n: number, d: number) => Math.min(n - 1, Math.max(0, k + d));
+      const step = (k: number, n: number, d: number) => clamp(k + d, 0, n - 1);
       const vdiv = (d: number) => {
         if (!s.ch[i].on) return say(`CH${i + 1} is off`);
         const ch = [...s.ch] as [Channel, Channel];
@@ -167,8 +173,8 @@ export function useScopeKeys(say: (m: string) => void, channels: boolean) {
           2: () => { if (!oneInput(st.model)) { sel.current = 1; say('CH2: ↑/↓ step its Volts/div'); } },
         } : {}),
       };
-      Object.assign(act, zoomKeys(st, channels));
-      const run = act[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+      Object.assign(act, zoomKeys(st, channels), historyKeys(st, channels));
+      const run = act[keyOf(e)];
       if (!run) return;
       e.preventDefault(); // no page scroll, and Space doesn't also click the focused button
       run();

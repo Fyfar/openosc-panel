@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { DEC_DEFAULTS, fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
-import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow, type Interp, type MathOp } from './dsp';
+import { emptyStats, IMP_R, MEAS_KEYS, type BodePt, type DmmStats, type FftSpan, type FftWindow, type Interp, type MathOp } from './dsp';
 import type { TcType } from './thermocouple';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
 
@@ -125,6 +125,7 @@ export type State = {
   // Record zoom (view-only, honoured only while stopped: io/scope.ts heldZoom): `len` samples from `start`
   // (fractional) of the held record `seq`, `samples` long. null: the normal screen window.
   zoom: { start: number; len: number; seq: number; samples: number } | null;
+  scopeHistory: number; // frame history (view-only, stopped only): 0 the held record, k the k-th fetched record before it
   bodeCursors: boolean;
   logging: boolean;
   armed: boolean; // waiting for `trig.start`; never while logging
@@ -170,14 +171,17 @@ export type State = {
   // The meter's decoder setup (FW.v022, device.ts DEC_FIELDS), synced like the other slices (io/decoder.ts).
   dec: DecSetup;
   gen: { shape: GenFunc; freq: number; arbRate: number; duty: number; prof: 'DED' | 'LOW' | 'HIGH' | 'CUST'; low: number; high: number; drive: 'FACT' | 'PWM'; amp: number; out: boolean; startup: boolean };
-  bode: { start: number; stop: number; custom: boolean; ppd: number; count: number; running: boolean; stopping: boolean; progress: number; at: number | null; points: { f: number; db: number; ph: number }[] };
+  // points: the Sweep workspace's result, zPoints the Impedance one's (both H = CH2/CH1 points; a sweep fills the
+  // workspace it started on). The settings are shared.
+  bode: { start: number; stop: number; custom: boolean; ppd: number; count: number; running: boolean; stopping: boolean; progress: number; at: number | null; points: BodePt[]; zPoints: BodePt[] };
+  bodeR: number; // Impedance: the known series resistor, Ω (view-only, prefs)
 
   set: (p: Partial<State>) => void;
   patch: <K extends 'dmm' | 'scope' | 'gen' | 'dec' | 'bode'>(k: K, p: Partial<State[K]>) => void;
 };
 
 // What a reload or close would lose: the DMM log and Bode results exist only in memory.
-export const unsavedData = (s: State) => s.dstats.n > 0 || s.bode.running || s.bode.points.length > 0;
+export const unsavedData = (s: State) => s.dstats.n > 0 || s.bode.running || s.bode.points.length > 0 || s.bode.zPoints.length > 0;
 
 // Why MATH can't be shown now, null when it can. MATH pairs both channels of one WAV:FRAM? acquisition (as X-Y):
 // slower records come per channel, two acquisitions while running.
@@ -239,6 +243,7 @@ export const useDev = create<State>((set) => ({
   servo: { angle: false, span: 'std' },
   math: { op: 'OFF', scale: 1, offsetDiv: 0 },
   zoom: null,
+  scopeHistory: 0,
   bodeCursors: false,
   logging: false,
   armed: false,
@@ -274,7 +279,8 @@ export const useDev = create<State>((set) => ({
 
   dec: { prot: 'OFF', ...DEC_DEFAULTS },
   gen: { shape: 'SIN', freq: 1000, arbRate: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, out: false, startup: false },
-  bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [] },
+  bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [], zPoints: [] },
+  bodeR: IMP_R.initial,
 
   set: (p) => set(p),
   patch: (k, p) => set((s) => ({ [k]: { ...s[k], ...p } }) as Partial<State>),

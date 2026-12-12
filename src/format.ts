@@ -1,5 +1,7 @@
 // Text in and out: SI formatting of readouts and parsing of typed values. No device facts here.
 
+export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
 export function fmtTime(s: number): string {
   const a = Math.abs(s);
   if (a === 0) return '0 s';
@@ -36,9 +38,9 @@ export function fmtStable(v: number, unit: string, digits: number, prev?: number
   if (!Number.isFinite(v)) return { text: '—', exp: prev ?? 0 };
   const a = Math.abs(v), r = prev === undefined ? NaN : a / 10 ** prev;
   const natural = a ? Math.floor(Math.log10(a) / 3) * 3 : (prev ?? 0);
-  const exp = Math.min(9, Math.max(-12, (r >= 0.95 && r < 1000) || a === 0 ? (prev ?? natural) : natural));
+  const exp = clamp((r >= 0.95 && r < 1000) || a === 0 ? (prev ?? natural) : natural, -12, 9);
   const x = v / 10 ** exp;
-  const dp = x ? Math.min(digits - 1, Math.max(0, digits - 1 - Math.floor(Math.log10(Math.abs(x))))) : digits - 1;
+  const dp = x ? clamp(digits - 1 - Math.floor(Math.log10(Math.abs(x))), 0, digits - 1) : digits - 1;
   const s = x.toFixed(dp);
   if (Math.abs(+s) >= 1000 && exp < 9) return fmtStable(v, unit, digits, exp + 3); // 999.996 rounds to 1000.0
   return { text: `${s} ${SI_PREFIX[(exp + 12) / 3]}${unit}`, exp };

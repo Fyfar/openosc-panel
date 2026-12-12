@@ -8,7 +8,7 @@ import { DEC_FIELDS, decFields, decOptions, decProtocol, decProtocols, decRefusa
 import { fmtTime, parseSI } from '../format';
 import * as io from '../io';
 import { useDev, type DecRes, type State } from '../store';
-import { Btn, CH_COLOR, Panel, Row, Seg, Select, SiField, Toggle, SIDE, SPLIT } from '../ui';
+import { Btn, CH_COLOR, Panel, Refusal, Row, Seg, Select, SIDE, SiField, SPLIT, Toggle } from '../ui';
 import { CAPTURE_KEYS_HELP, CaptureButtons, ChannelSwitch, Coupling, HorizontalFold, TriggerFold, useScopeKeys } from './ScopeCapture';
 
 export function ScopeDecoder() {
@@ -114,7 +114,7 @@ function Settings() {
           </Row>
         );
       })}
-      {note && <p role="alert" className="text-xs text-danger sm:col-span-2">{note}</p>}
+      <Refusal text={note} className="text-xs sm:col-span-2" />
     </div>
   );
 }

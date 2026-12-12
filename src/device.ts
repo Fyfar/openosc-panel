@@ -13,7 +13,7 @@ export const WORKSPACES = {
   dmm: [{ id: 'live', label: 'Live' }, { id: 'test', label: 'Test' }],
   scope: [{ id: 'trace', label: 'Trace' }, { id: 'decoder', label: 'Decoder' }],
   gen: [{ id: 'output', label: 'Output' }, { id: 'arb', label: 'Arbitrary' }],
-  bode: [{ id: 'sweep', label: 'Sweep' }],
+  bode: [{ id: 'sweep', label: 'Sweep' }, { id: 'impedance', label: 'Impedance' }],
 } as const satisfies Record<Mode, readonly { id: string; label: string }[]>;
 export type Workspace = (typeof WORKSPACES)[Mode][number]['id'];
 export const shownWorkspace = <T extends string>(list: readonly { id: T }[], saved: string | undefined): T =>

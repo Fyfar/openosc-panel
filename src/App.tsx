@@ -19,6 +19,7 @@ import { ScopeDecoder } from './views/ScopeDecode';
 import { Arbitrary } from './views/Arbitrary';
 import { Generator } from './views/Generator';
 import { Bode } from './views/Bode';
+import { Impedance } from './views/BodeImpedance';
 
 const TABS: { id: Mode; label: string; icon: React.ReactNode }[] = [
   { id: 'dmm', label: 'Multimeter', icon: <Gauge size={15} /> },
@@ -36,6 +37,7 @@ const WORKSPACE_UI: Record<Workspace, { body: () => React.ReactNode; icon?: Reac
   output: { body: Generator },
   arb: { body: Arbitrary },
   sweep: { body: Bode },
+  impedance: { body: Impedance },
 };
 
 // A workspace this meter can't open (AWG on a ZT702S) is never shown, even when it was saved.

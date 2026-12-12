@@ -6,6 +6,7 @@
 import { vdiv } from './device';
 import { eachColumn, eachJoinedPoint, joins, timeWindow, type Frame, type Interp } from './dsp';
 import type { State } from './store';
+import { clamp } from './format';
 
 export const PERSIST_COLS = 1024;
 export const PERSIST_ROWS = 256;
@@ -151,6 +152,6 @@ function alphaTable(top: number) {
   for (let k = 1; k < alphaOf.length; k++) {
     weightBits[0] = (k << 19) | (1 << 18); // the middle of the bucket
     const t = top > 0 ? (Math.log2(weightAt[0]) + 1) / top : 1; // peak under one level: all shown at it, as the meter (level >= peak → full)
-    alphaOf[k] = Math.round(FLOOR_ALPHA + (255 - FLOOR_ALPHA) * Math.min(1, Math.max(0, t)));
+    alphaOf[k] = Math.round(FLOOR_ALPHA + (255 - FLOOR_ALPHA) * clamp(t, 0, 1));
   }
 }

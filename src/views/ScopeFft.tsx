@@ -2,7 +2,7 @@
 // measurements panel and its part of the PNG export. All of them show the same `model()`.
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LINK_LABEL, ONE_INPUT, oneInput, vdiv } from '../device';
-import { fmtHz, fmtStable, fmtTime, fmtVolt } from '../format';
+import { clamp, fmtHz, fmtStable, fmtTime, fmtVolt } from '../format';
 import {
   extent, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, harmonics, MIN_FFT_SAMPLES, peakNear, spectrumOf, THD_FLOOR_PCT, THD_MAX_H,
   THD_MIN_PP_CODES, type FftNote, type FftWindow, type Frame, type Spectrum, type Thd,
@@ -10,7 +10,7 @@ import {
 import * as io from '../io';
 import { useDev, type FftScale } from '../store';
 import { colors } from '../theme';
-import { Columns, M, Seg, strokeGrid } from '../ui';
+import { Columns, fitCanvas, M, Seg, strokeGrid } from '../ui';
 
 const SNAP_PX = 6; // a placed marker takes the highest point this close to the pointer
 const WINDOW_LABEL: Record<FftWindow, string> = { RECT: 'Rect', HANN: 'Hann', HAMM: 'Hamming', BLACK: 'Blackman' };
@@ -178,9 +178,9 @@ function thdCell({ thd }: Model): Cell {
 const cells = (m: Model) => [...peakCells(m), thdCell(m), ...(m.markers ? markerCells(m) : [])];
 
 export const SpectrumReadout = memo(function SpectrumReadout() {
-  const m = useSpectrum();
+  const m = useSpectrum(), onHistory = useDev(io.onHistory); // a history frame shown: still the held record's
   return (
-    <Columns className="border-t border-border pt-1.5" head={<span className="font-bold text-fft">FFT</span>}>
+    <Columns className="border-t border-border pt-1.5" head={<span className="font-bold text-fft">FFT{onHistory && ' (held record)'}</span>}>
       {cells(m).map((c) => <M key={c.l} {...c} />)}
     </Columns>
   );
@@ -205,7 +205,7 @@ type Plot = { g: CanvasRenderingContext2D; W: number; top: number; h: number; dp
 // A level (0 = plot top … 1 = bottom) of a bin's peak volts, kept inside the plot.
 function yOf({ top, h }: Plot, { level, vd }: Model, amp: number) {
   const [hi, lo] = level.range(4 * vd);
-  return top + Math.min(1, Math.max(0, (hi - level.value(amp, 4 * vd)) / (hi - lo))) * h;
+  return top + clamp((hi - level.value(amp, 4 * vd)) / (hi - lo), 0, 1) * h;
 }
 
 // 1-2-5 step giving at most 10 divisions of `span`.
@@ -246,7 +246,7 @@ function drawFrequencies({ g, W, top, h, dpr }: Plot, { spanHz }: Model) {
   g.fillStyle = colors().muted;
   for (let i = 0; i * px <= W + 1; i += every) {
     const text = fmtHz(i * step, true), w = g.measureText(text).width;
-    g.fillText(text, Math.min(W - w - 2 * dpr, Math.max(2 * dpr, i * px - w / 2)), top + h + 12 * dpr);
+    g.fillText(text, clamp(i * px - w / 2, 2 * dpr, W - w - 2 * dpr), top + h + 12 * dpr);
   }
 }
 
@@ -306,10 +306,8 @@ function caption({ ch, f, sp, win, level }: Model) {
 }
 
 function drawSpectrum(c: HTMLCanvasElement, m: Model) {
-  const dpr = devicePixelRatio || 1;
-  c.width = Math.round(c.clientWidth * dpr);
-  c.height = Math.round(c.clientHeight * dpr);
-  const g = c.getContext('2d')!;
+  const { g, dpr } = fitCanvas(c);
+  g.textAlign = 'start'; // the waiting note centres it, and the context keeps it
   g.font = FONT(dpr);
   const head = wrap(g, caption(m), ' · ', c.width - 16 * dpr);
   g.fillStyle = colors().fft;
@@ -380,7 +378,7 @@ function useMarkerDrag(m: Model) {
     if (e.type === 'pointerup' || e.type === 'pointercancel') drag.current = null;
     else if (m.markers && m.sp) {
       const r = e.currentTarget.getBoundingClientRect();
-      const at = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * m.spanHz;
+      const at = clamp((e.clientX - r.left) / r.width, 0, 1) * m.spanHz;
       if (e.type === 'pointerdown') {
         drag.current = Math.abs(marks.a - at) <= Math.abs(marks.b - at) ? 'a' : 'b';
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -407,16 +405,18 @@ function useSpectrumCanvas(canvas: React.RefObject<HTMLCanvasElement | null>, m:
 
 // memo (also on the readout): the scope view re-renders on status polls and cursor drags, which would
 // redraw and rescan an unchanged spectrum. Everything shown here arrives through useSpectrum.
+const HELD_NOTE = 'FFT and THD of the held record: a history frame has too few points for a spectrum.';
 export const SpectrumPanel = memo(function SpectrumPanel({ canvas }: { canvas: React.RefObject<HTMLCanvasElement | null> }) {
   const m = useSpectrum();
   const onPointer = useMarkerDrag(m);
   useSpectrumCanvas(canvas, m);
+  const onHistory = useDev(io.onHistory), shown = onHistory ? [HELD_NOTE, ...notes(m)] : notes(m);
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-plot">
       <Controls shown={m.ch} />
-      {notes(m).length > 0 && (
+      {shown.length > 0 && (
         <div className="space-y-0.5 px-3 py-1.5 text-[11px]">
-          {notes(m).map((n) => <p key={n} className="text-amber">{n}</p>)}
+          {shown.map((n) => <p key={n} className="text-amber">{n}</p>)}
         </div>
       )}
       <canvas

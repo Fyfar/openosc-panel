@@ -2,17 +2,17 @@
 // the meter reports them on connect. The theme has its own key (theme.ts).
 import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeRangeError, PERSISTENCES, SERVO_SPANS, WORKSPACES, type Mode, type ServoSpan } from './device';
 import { TEST_FUNCS } from './dmmtest';
-import { FFT_WINDOWS, INTERPS } from './dsp';
+import { FFT_WINDOWS, IMP_R, INTERPS } from './dsp';
 import { CURSOR_MODES, FFT_SCALES, MEAS_MAX, MEAS_PICKS, SCOPE_FOLDS, TREND_WINDOWS, useDev, type State } from './store';
 
 const KEY = 'openosc-panel.prefs';
 type Bode = Pick<State['bode'], 'start' | 'stop' | 'custom' | 'ppd' | 'count'>;
-type Prefs = Pick<State, 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'persist' | 'scopeFolds' | 'scopeInterp' | 'scopeMeas' | 'servo' | 'trendWin' | 'trendY' | 'workspace'> & { bode: Bode; testRefs: State['test']['refs'] };
+type Prefs = Pick<State, 'bodeR' | 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'persist' | 'scopeFolds' | 'scopeInterp' | 'scopeMeas' | 'servo' | 'trendWin' | 'trendY' | 'workspace'> & { bode: Bode; testRefs: State['test']['refs'] };
 
 const pick = (s: State): Prefs => {
   const { start, stop, custom, ppd, count } = s.bode;
   return {
-    cursors: s.cursors, fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, persist: s.persist, scopeFolds: s.scopeFolds, scopeInterp: s.scopeInterp,
+    bodeR: s.bodeR, cursors: s.cursors, fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, persist: s.persist, scopeFolds: s.scopeFolds, scopeInterp: s.scopeInterp,
     scopeMeas: s.scopeMeas, servo: s.servo, trendWin: s.trendWin, trendY: s.trendY, workspace: s.workspace, bode: { start, stop, custom, ppd, count }, testRefs: s.test.refs,
   };
 };
@@ -65,6 +65,7 @@ function servo(v: unknown): Prefs['servo'] | undefined {
 }
 
 const FIELDS: { [K in keyof Prefs]: (v: unknown) => Prefs[K] | undefined } = {
+  bodeR: (v) => (num(v) && v >= IMP_R.min && v <= IMP_R.max ? v : undefined),
   cursors: oneOf(CURSOR_MODES),
   fftWin: oneOf(FFT_WINDOWS),
   fftScale: oneOf(FFT_SCALES),

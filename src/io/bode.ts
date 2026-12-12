@@ -260,6 +260,9 @@ function startError(max: number): string | null {
   return bad && `Bode: ${bad}`;
 }
 
+// The result a sweep fills: the workspace's it starts on (store bode: points Sweep's, zPoints Impedance's).
+const resultOf = () => (get().workspace.bode === 'impedance' ? 'zPoints' : 'points');
+
 export async function bodeSweep() {
   const { model, gen: g0, bode: b } = get();
   const max = bodeMaxHz(model, g0.amp, get().idn?.fw);
@@ -268,7 +271,8 @@ export async function bodeSweep() {
   const freqs = bodeSweepPlan(b, max);
   set({ lease: 'bode' });
   opened = link.opens;
-  get().patch('bode', { running: true, progress: 0, at: null, points: [] });
+  const into = resultOf(); // the tabs stay locked while the lease is held
+  get().patch('bode', { running: true, progress: 0, at: null, [into]: [] });
   let restore: string[] = [];
   let skipped = 0;
   const serial = get().idn?.serial;
@@ -290,7 +294,7 @@ export async function bodeSweep() {
     for (let k = 0; k < freqs.length && sweeping(); k++) {
       get().patch('bode', { at: freqs[k] });
       const p = await steadyPoint(freqs[k], vdiv, probe, freqs[k - 1], setup, serial);
-      if (p) get().patch('bode', { points: [...get().bode.points, p] });
+      if (p) get().patch('bode', { [into]: [...get().bode[into], p] });
       else if (sweeping()) skipped++;
       get().patch('bode', { progress: (k + 1) / freqs.length });
     }
@@ -309,7 +313,14 @@ async function endSweep(g0: State['gen'], model: Model, restore: string[], seria
   if (!ours()) await rejoin(serial);
   if (ours()) {
     await link.run(['WAV:SNAP'], wait()).catch(() => {});
-    await ctl([...genRestore(g0, model), ...restore], wait());
+    // The level on its own: the meter takes it only if it fits the trigger channel's ADC codes at the restored
+    // V/div, offset and probe, and one it reported before the sweep can fail that (×10 probes, bench 2026-12-12:
+    // 7.3625 V read, -222 on writing it back). Refused: said plainly, the rest still restored.
+    const at = restore.findIndex((c) => c.startsWith('TRIG:EDGE:LEV '));
+    const level = at < 0 ? [] : [restore[at]], rest = at < 0 ? [] : restore.slice(at + 1);
+    await ctl([...genRestore(g0, model), ...(at < 0 ? restore : restore.slice(0, at))], wait());
+    if (level.length && (await ctl(level, wait(), true))) fail(`Bode: trigger level ${level[0].split(' ')[1]} V not restored: the meter refuses it at the restored V/div and offset.`);
+    if (rest.length) await ctl(rest, wait());
     await readGen(true);
   }
   get().patch('bode', { running: false, stopping: false });

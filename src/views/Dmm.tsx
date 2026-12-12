@@ -11,7 +11,7 @@ import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, REC_MAX, type Trace } from '../recording';
 import { useDev, type Cond, type SaveOff, type State } from '../store';
 import { colors } from '../theme';
-import { Btn, Panel, Row, Seg, Stat, Toggle, SIDE, SPLIT } from '../ui';
+import { Btn, Panel, Refusal, Row, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from '../ui';
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
 // the mA jack). A pair is one button: clicking it again flips DC ⇄ AC.
@@ -223,7 +223,7 @@ function JunctionField({ label, value, onCommit }: { label: string; value: numbe
           className="w-20 rounded border border-border bg-canvas px-2 py-1 text-right font-mono"
         />
       </label>
-      {note && <p role="alert" className="text-[11px] text-danger">{note}</p>}
+      <Refusal text={note} className="text-[11px]" />
     </div>
   );
 }
@@ -367,7 +367,11 @@ function Trend({ sc }: { sc: Scale }) {
       </div>
       {kind === 'line' ? (
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div className="w-36"><Toggle label="Auto Y" on={!manual} onChange={(auto) => setManual(auto ? null : range(yAuto(...windowExtent(trace.t, trace.v, x0, x1), sc.lsd)))} /></div>
+          <div className="w-36"><Toggle label="Auto Y" on={!manual} onChange={(auto) => {
+            if (auto) return setManual(null);
+            const [lo, hi] = yAuto(...windowExtent(trace.t, trace.v, x0, x1), sc.lsd);
+            setManual({ lo, hi });
+          }} /></div>
           {manual && <YInput label="Min" v={manual.lo} sc={sc} onCommit={(lo) => setY(lo, lo, manual.hi)} />}
           {manual && <YInput label="Max" v={manual.hi} sc={sc} onCommit={(hi) => setY(hi, manual.lo, hi)} />}
         </div>
@@ -509,7 +513,6 @@ function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: { lo: number; hi: n
   };
 }
 
-const range = ([lo, hi]: [number, number]) => ({ lo, hi });
 
 // Typed in the display unit; an unparseable value, or one onCommit refuses (returning why), snaps back
 // to the current one with a note. The field shows rounded text, so left untouched it commits nothing.
@@ -539,15 +542,6 @@ function YInput({ label, v, sc, onCommit, disabled }: { label: string; v: number
       {note && <span role="alert" className="text-[11px] text-danger">{note}</span>}
     </label>
   );
-}
-
-function useNow(ms: number) {
-  const [t, setT] = useState(() => Date.now() / 1000);
-  useEffect(() => {
-    const id = setInterval(() => setT(Date.now() / 1000), ms);
-    return () => clearInterval(id);
-  }, [ms]);
-  return t;
 }
 
 function FunctionPanel() {

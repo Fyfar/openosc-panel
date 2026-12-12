@@ -1,13 +1,13 @@
 import { clsx } from 'clsx';
-import { AudioWaveform, ChevronDown, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
+import { AudioWaveform, ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
 import { approxFreq, timeWindow, type Interp, type Refs } from '../dsp';
-import { fmtStable, fmtTime, fmtVolt } from '../format';
+import { clamp, fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
 import { mathShown, useDev, type Channel, type CursorMode, type State } from '../store';
 import { colors } from '../theme';
-import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, SegOrSelect, Select, Slider, Stepper, Toggle, SIDE, SPLIT } from '../ui';
+import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, SegOrSelect, Select, Slider, Stepper, Toggle, SIDE, SPLIT, useChangedDraw } from '../ui';
 import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
 import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
 import { trigText } from './ScopeTrigger';
@@ -85,7 +85,7 @@ export function Scope() {
     }
     if (e.type === 'pointerup') c.drag = null;
     if (c.drag) {
-      c[c.drag] = Math.min(1, Math.max(0, c.drag.startsWith('y') ? y : x));
+      c[c.drag] = clamp(c.drag.startsWith('y') ? y : x, 0, 1);
       onDrag.current();
     }
   };
@@ -141,12 +141,13 @@ function zoomText(st: State): string | null {
 const tdivText = (st: State) => zoomText(st) ?? `${fmtTime(TIMEBASES[st.scope.tb])}/div`;
 
 function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; halved: boolean }) {
-  const tdiv = useDev(tdivText), zoomed = useDev((st) => io.heldZoom(st) !== null);
+  const tdiv = useDev(tdivText), zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-3 py-1.5 font-mono text-[11px] text-muted">
       <span>
         <span className={clsx(zoomed && 'text-accent')}>{tdiv}</span> · {fmtSps(srate)}{halved && <span className="text-amber" title={HALVED_NOTE}> (GEN: max /2)</span>} · {(s.mdepth / 1024).toFixed(0)}K pts
-        {!isRolling(s) && s.mdepth / srate > 1 && <CaptureAge />}
+        {!back && !isRolling(s) && s.mdepth / srate > 1 && <CaptureAge />}
+        {back > 0 && <span className="text-accent"> · history −{back}</span>}
       </span>
       <span>T {trigText(s.trig)}</span>
     </div>
@@ -200,6 +201,7 @@ function PlotOverlay({ toast, xy }: { toast: string | null; xy: boolean }) {
       {toast && <span className="pointer-events-none absolute top-7 left-1/2 z-10 -translate-x-1/2 w-max max-w-9/10 rounded border border-border bg-panel px-2 py-0.5 text-center text-xs text-muted">{toast}</span>}
       <ScopeHandles xy={xy} />
       {!xy && <ZoomButtons />}
+      {!xy && <HistoryButtons />}
     </>
   );
 }
@@ -220,6 +222,23 @@ function ZoomButtons() {
   );
 }
 
+// Frame history of a stopped record (also , . Home End): mirrors the zoom buttons, shown only while it can step.
+function HistoryButtons() {
+  useFrameTick(); // the history's length lives in io
+  const on = useDev(io.historyOn), back = useDev((st) => st.scopeHistory);
+  if (!on) return null;
+  const n = io.scopeData.history.length, oldest = back >= n - 1;
+  return (
+    <span className="absolute bottom-7 left-12 z-10 flex items-center gap-1" title="The frames the panel fetched, not every capture of the meter">
+      <Btn onClick={() => io.showHistory(Infinity)} disabled={oldest} title="The oldest frame kept (Home)"><ChevronFirst size={13} /></Btn>
+      <Btn onClick={() => io.stepHistory(1)} disabled={oldest} title="An older frame (,)"><ChevronLeft size={13} /></Btn>
+      <span className={clsx('min-w-[7ch] text-center font-mono text-[11px]', back ? 'text-accent' : 'text-muted')}>{back ? `−${back}` : 0} / {n}</span>
+      <Btn onClick={() => io.stepHistory(-1)} disabled={!back} title="A newer frame (.)"><ChevronRight size={13} /></Btn>
+      <Btn onClick={() => io.showHistory(0)} disabled={!back} title="The held record (End)"><ChevronLast size={13} /></Btn>
+    </span>
+  );
+}
+
 type ExportFmt = 'csv' | 'png' | 'sr';
 const EXPORTS: { fmt: ExportFmt; Icon: LucideIcon; label: string; hint: string }[] = [
   { fmt: 'csv', Icon: FileSpreadsheet, label: 'CSV', hint: 'Full record, for a spreadsheet' },
@@ -229,7 +248,7 @@ const EXPORTS: { fmt: ExportFmt; Icon: LucideIcon; label: string; hint: string }
 
 // A native popover like the theme menu: Escape or a click outside closes it, and so does a pick.
 function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
-  const menu = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null), onHistory = useDev(io.onHistory);
   return (
     <>
       <Btn popoverTarget="scope-export" title="Save the full record or the plot" className="[anchor-name:--export]">
@@ -241,7 +260,7 @@ function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
             <Icon size={15} className="shrink-0 text-muted" />
             <span className="flex flex-col">
               <span className="font-semibold">{label}</span>
-              <span className="text-[11px] text-muted">{hint}</span>
+              <span className="text-[11px] text-muted">{onHistory && fmt !== 'png' ? 'The held record in full, not the history frame shown' : hint}</span>
             </span>
           </button>
         ))}
@@ -284,6 +303,14 @@ function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void
       </Btn>
       <div ref={menu} id="scope-refs" popover="auto" className="inset-auto mt-1 mr-0 w-72 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--refs] [position-area:bottom_span-left]">
         <PersistSection />
+        <div className="mx-2 my-1 border-t border-border" />
+        <button onClick={() => pick(() => { io.clearHistory(); return 'Frame history cleared'; })} className={MENU_ITEM}>
+          <Eraser size={15} className="shrink-0 text-muted" />
+          <span className="flex flex-col">
+            <span className="font-semibold">Clear frame history</span>
+            <span className="text-[11px] text-muted">The frames kept to step back through when stopped: those the panel fetched, not every capture</span>
+          </span>
+        </button>
         <div className="mx-2 my-1 border-t border-border" />
         <div className="px-2 pt-1 font-semibold">References</div>
         {items.map(({ Icon, label, hint, off, act }) => (
@@ -480,20 +507,15 @@ function useWheelZoom(ref: React.RefObject<HTMLCanvasElement | null>) {
 const persistShown = (st: State) => st.persist !== 0 && !io.heldZoom(st) && !isRolling(st.scope);
 
 function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.RefObject<Cur>) {
-  useEffect(() => {
-    let raf = 0, last: unknown[] = [];
-    const loop = () => {
-      raf = requestAnimationFrame(loop);
-      const st = useDev.getState(), c = ref.current!, k = cur.current;
-      const math = mathShown(st), zoom = io.heldZoom(st);
-      const persist = persistShown(st) ? io.scopeData.persist : null;
-      const now = [io.scopeData.frames, io.scopeData.refs, io.scopeData.math, math, st.math, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.scopeInterp, st.theme, persist, io.scopeData.persist.version, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
-      if (now.every((v, i) => v === last[i])) return;
-      last = now;
-      draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? st.xyStyle : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0, persist);
+  useChangedDraw(() => {
+    const st = useDev.getState(), c = ref.current!, k = cur.current;
+    const math = mathShown(st), zoom = io.heldZoom(st);
+    const persist = persistShown(st) ? io.scopeData.persist : null;
+    const hist = io.scopeData.hist;
+    return {
+      key: [io.scopeData.frames, hist, io.scopeData.refs, io.scopeData.math, math, st.math, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.scopeInterp, st.theme, persist, io.scopeData.persist.version, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio],
+      draw: () => draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: hist ? hist.math : io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? st.xyStyle : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0, persist, hist?.frames ?? null),
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
   }, [ref, cur]);
 }
 
@@ -531,7 +553,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, 
   ], ' · ', colors().muted);
   s.ch.forEach((c, i) => {
     if (!c.on) return;
-    const m = io.scopeData.meas[i];
+    const m = io.shownMeas()[i];
     const parts = [`${xy ? (i ? 'Y ' : 'X ') : ''}CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`];
     if (m) {
       parts.push(`Freq ${approxFreq(m.src) ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}`, `Vpp ${fmtStable(m.vpp, 'V', 4).text}`);
@@ -542,6 +564,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, 
   const st = useDev.getState();
   if (mathShown(st)) add([mathLabel(st.math)], ' ', colors().math);
   if (!xy) io.scopeData.refs.forEach((r, i) => r && add([`R${i + 1} (dashed): reference on CH${i + 1}'s scale`], ' ', colors().ch[i]));
+  if (st.scopeHistory) add([`history −${st.scopeHistory} / ${io.scopeData.history.length}: an earlier frame the panel fetched, readouts from its points`], ' ', colors().accent);
   const persist = !xy && persistShown(st) ? persistPngText() : null;
   if (persist) add([persist], ' ', colors().muted);
   const cells = cursorCells(cursors, cur, s, io.heldZoom(st));
