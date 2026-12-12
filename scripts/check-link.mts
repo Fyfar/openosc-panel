@@ -1,12 +1,12 @@
 // Self-check for src/link.ts (framing, pipelining, late replies, identify), the Bode sweep and the
 // firmware dialog, against a fake one-command-at-a-time device. Run: `npm run check`.
-import assert from 'node:assert/strict';
+import { assert, near, passed } from './assert.mts';
 import { blockedHeader, Link, sleep, swapChan } from '../src/link.ts';
 import { ctl, link } from '../src/io/core.ts';
 import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setMode, startDmmLog } from '../src/io/index.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
-import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
+import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 import { readArb, uploadArb } from '../src/io/gen.ts';
 import { arbBlock, codesOf } from '../src/arb.ts';
@@ -20,7 +20,6 @@ import { arbBlock, codesOf } from '../src/arb.ts';
     for (let r = l.take(); r; r = l.take()) got.push(r.text ?? [...r.bin!]);
   }
   assert.deepEqual(got, ['a', [1, 10, 35, 10, 2], 'next']);
-  check();
 }
 
 // --- a block line (SOUR:ARB:DATA): its bytes go out untouched, whatever they look like as text. Codes 10, 59,
@@ -40,7 +39,6 @@ import { arbBlock, codesOf } from '../src/arb.ts';
   await assert.rejects(l.run([{ head: 'MMEM:UPL:DATA', block: codes }, 'A?']), /blocked/);
   assert.equal(dev.written.length, before, 'a block to a firmware command sends nothing');
   await l.close();
-  check(5);
 }
 
 // --- a '#' that starts no valid block (sample bytes after a resync cleared the buffer mid-transfer, or the rest
@@ -55,7 +53,6 @@ import { arbBlock, codesOf } from '../src/arb.ts';
     for (let r = l.take(), n = 0; r && n < 20; r = l.take(), n++) got.push(r.text ?? '<bin>');
     assert.equal(got.at(-1), IDN, `a reply after junk ${junk} still arrives: ${JSON.stringify(got)}`);
   }
-  check(3);
 }
 
 // Slow on purpose (a resync gives up only after ~4 s of silence): started here, awaited at the end of the file.
@@ -68,7 +65,6 @@ async function lateSlow(after: number, what: string) {
   await l.open(dev.port);
   await assert.rejects(l.run(['SLOW?'], 300), /timeout/);
   assert.equal(await l.q('A?'), 'a', what);
-  check();
   await l.close();
 }
 const lateAfterResync = lateSlow(5000, 'a late reply after a failed resync answered the next query'); // 5 s: its resync fails too
@@ -81,7 +77,6 @@ const deadLink = (async () => {
   l.onClose = () => closes++;
   for (let i = 0; i < 5 && !l.closed; i++) await assert.rejects(l.run(['A?'], 300));
   assert.deepEqual([l.closed, closes], [true, 1], 'a dead wireless link is closed after 4 failed resyncs');
-  check();
 })();
 
 // --- run: one reply per query, none for set-commands -------------------------------------
@@ -90,14 +85,12 @@ const deadLink = (async () => {
   const l = new Link();
   await l.open(dev.port);
   assert.deepEqual((await l.run(['X 1', 'A?', 'Y 2', 'B?'])).map((r) => r.text), ['a', 'b']);
-  check();
 
   // tx holds the chain: a run queued meanwhile goes after both of the tx's batches.
   const t = l.tx(async (run) => { await run(['A?']); await sleep(50); await run(['B?']); });
   const r = l.run(['A?']);
   await Promise.all([t, r]);
   assert.deepEqual(dev.written.slice(-3), ['A?', 'B?', 'A?']);
-  check();
   await l.close();
 
   // A batch queued for one connection never runs on the next: a reconnect inside a long transaction.
@@ -112,7 +105,6 @@ const deadLink = (async () => {
   await hold;
   assert.equal(await stale, 'not connected');
   assert.deepEqual(next.written, [], "an earlier connection's batch reached the new one");
-  check(2);
   await l2.close();
 }
 
@@ -127,7 +119,6 @@ const deadLink = (async () => {
   assert.deepEqual((await l.run(lines)).map((r) => r.text), ['slow', 'a', 'b', 'c', 'd', 'e', 'f', 'g']);
   assert.ok(dev.seen.ahead >= 3, `queries pipelined: at most ${dev.seen.ahead} line(s) ahead of an answer`);
   assert.ok(dev.seen.ahead <= 4, `${dev.seen.ahead} lines ahead of the last answer: more than the parser holds`);
-  check(3);
   await l.close();
 }
 
@@ -146,7 +137,6 @@ await lateSlow(1000, 'late "slow" reply shifted the next answer');
   await l.open(dev.port);
   await assert.rejects(l.run(['SLOW?'], 300), /timeout/);
   assert.deepEqual([await l.q('A?'), await l.q('B?'), idn], ['a', 'b', 2], 'replies in step after a stalled resync');
-  check();
   await l.close();
 }
 
@@ -156,7 +146,6 @@ await lateSlow(1000, 'late "slow" reply shifted the next answer');
   const l = new Link();
   await l.open(dev.port);
   assert.equal(await l.identify(), IDN);
-  check();
   await l.close();
 }
 
@@ -167,7 +156,6 @@ await lateSlow(1000, 'late "slow" reply shifted the next answer');
   const allowed = ['SYST:REM?', 'SYST:RECX', 'MMEM:CAT? "REC"', 'SYST:MODE?;:REC', '*IDN?', 'WAV:FRAM?', 'SYST:ERR?', 'MMEM:DATA? "LOGS/A.CSV"'];
   for (const l of blocked) assert.equal(blockedHeader(l), true, `not blocked: ${l}`);
   for (const l of allowed) assert.equal(blockedHeader(l), false, `blocked: ${l}`);
-  check(blocked.length + allowed.length);
 
   const dev = fakePort((c) => (c.includes('?') ? '0' : null));
   const l = new Link();
@@ -176,7 +164,6 @@ await lateSlow(1000, 'late "slow" reply shifted the next answer');
   await sleep(20);
   assert.deepEqual(dev.written, [], 'a refused batch writes nothing, not even a resync');
   assert.equal(await l.q('SYST:ERR?'), '0', 'the link still works after a refusal');
-  check(3);
   await l.close();
 }
 
@@ -187,7 +174,6 @@ await lateSlow(1000, 'late "slow" reply shifted the next answer');
   l.openTransport({ kind: 'wifi', readable: dev.port.readable!, writable: dev.port.writable!, close: () => {} });
   assert.deepEqual([l.kind, l.port, l.opens], ['wifi', null, 1], 'a transport is a connection of its own kind');
   assert.equal(await l.q('A?'), 'a');
-  check(2);
 
   await l.close();
 }
@@ -222,7 +208,6 @@ await lateSlow(1000, 'late "slow" reply shifted the next answer');
   await assert.rejects(l.tx((run) => run(['NONE?'], 100)), /timeout/);
   const waited = performance.now() - t1;
   assert.ok(waited > 90 && waited < 400, `a silent reply times out on time (${Math.round(waited)} ms incl. resync)`);
-  check(2);
   l.onClose = null;
   await l.close();
 }
@@ -233,7 +218,7 @@ await lateSlow(1000, 'late "slow" reply shifted the next answer');
 // frequency set answer NAN; `stuckAt`: all of them; `outOffAt`: that OUTP? query reads 0, `muteAt`: never answers; `pairMissAt`: that CH2 read is of the next record; `amp`: volts
 // peak per channel; `saved`: the V/div CHAN1:SCAL? reports before the sweep.
 function fakeBode() {
-  const st = { mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, poin: 0, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, muteAt: 0, outQ: 0, ch2Seq: 0, pairMissAt: 0, freqSets: 0, star: [] as string[] };
+  const st = { mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, poin: 0, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, muteAt: 0, outQ: 0, ch2Seq: 0, pairMissAt: 0, freqSets: 0, star: [] as string[], levRefused: false, err: '' };
   const xinc = () => (20 * st.tb) / 65536;
   const cfg: Record<string, string> = {
     '*IDN?': 'OpenOSC,DS1052,T,0.21.14', '*OPC?': '1', 'SYST:ERR?': '0,"No error"', 'TIM:SCAL?': '0.001', 'TIM:OFFS?': '0',
@@ -253,6 +238,7 @@ function fakeBode() {
     'SOUR:FREQ': (a) => { st.freq = +a; if (++st.freqSets === st.nanAt) st.nan = 2; },
     'TIM:SCAL': (a) => (st.tb = +a), 'CHAN1:SCAL': (a) => (st.vd[0] = +a), 'CHAN2:SCAL': (a) => (st.vd[1] = +a),
     'WAV:SOUR': (a) => (st.src = +a.slice(4)), 'WAV:STAR': (a) => st.star.push(a), 'WAV:POIN': (a) => (st.poin = +a),
+    'TRIG:EDGE:LEV': (a) => { if (st.levRefused && +a !== 0) st.err = '-222,"Data out of range"'; }, '*CLS': () => (st.err = ''),
   };
   const pre = () => {
     if (st.freqSets === st.stuckAt || st.nan-- > 0) return 'NAN';
@@ -260,14 +246,13 @@ function fakeBode() {
     return `0,0,65536,1,${xinc()},0,0,${st.vd[st.src - 1] / 25},0,128`;
   };
   const wave: Record<string, () => Answer> = {
-    'CHAN1:SCAL?': () => st.saved, 'TRIG:MODE?': () => st.mode, 'WAV:PRE?': pre,
+    'CHAN1:SCAL?': () => st.saved, 'TRIG:MODE?': () => st.mode, 'WAV:PRE?': pre, 'SYST:ERR?': () => st.err || '0,"No error"',
     'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, ask), 'ACQ:SETT?': () => grouped(ACQ_SETT_FIELDS.slice(st.shortSett ? 1 : 0), ask), 'WAV:SEQ?': () => String(st.seq + (st.src === 2 && ++st.ch2Seq === st.pairMissAt ? 1 : 0)), 'WAV:DATA?': data, 'OUTP?': () => (++st.outQ === st.outOffAt ? '0' : st.outQ === st.muteAt ? null : '1'),
   };
   const ask = (q: string) => (q === 'CHAN1:SCAL?' ? st.saved : q === 'TRIG:MODE?' ? st.mode : cfg[q]);
   const dev = tableDevice(setting, wave, cfg);
   return { dev, st };
 }
-const near = (got: number, want: number, tol: number, what: string) => assert.ok(Math.abs(got - want) <= tol, `${what}: got ${got}, want ${want} ± ${tol}`);
 async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 15, fw = '0.21.14', kind: 'usb' | 'wifi' = 'usb') {
   const { dev, st } = fakeBode();
   setup(st);
@@ -290,7 +275,6 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   for (const p of r.points) { near(p.db, -6.02, 0.1, 'Wi-Fi Bode gain'); near(p.ph, -45, 0.5, 'Wi-Fi Bode phase'); }
   const reads = r.sent.flatMap((c, i) => (c === 'WAV:DATA?' ? [r.sent.slice(0, i).findLast((x) => /^WAV:POIN \d/.test(x))] : []));
   assert.ok(reads.length >= 6 && reads.every((x) => x === 'WAV:POIN 2048'), `every Wi-Fi Bode read is 2048 samples: ${[...new Set(reads)]}`);
-  check(4);
 }
 {
   const r = await runBode((st) => (st.nanAt = 2)); // the 2nd point's first two PRE? answer NAN
@@ -310,16 +294,23 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.ok(!sweep.includes('*OPC?'), 'ZT703S: no *OPC? per point');
   assert.equal(r.ats.at(-1), null, 'no point being measured after the sweep');
   [1000, 10 ** 3.5, 10_000].forEach((f, i) => near(r.ats[i] ?? NaN, f, 1e-6, 'point being measured, in plan order'));
-  check(7);
 
   const fast = await runBode((st) => (st.nanAt = 2), 6); // Scope screen last at 1 µs/div
   assert.deepEqual(fast.points, r.points, 'the Scope screen\'s timebase changes nothing');
+  // Impedance: its own result; the Sweep result stays, and the reverse.
+  useDev.setState({ workspace: { bode: 'impedance' } });
+  const z = await runBode((st) => (st.nanAt = 2));
+  assert.deepEqual([z.points, useDev.getState().bode.zPoints.length], [fast.points, 3], 'an Impedance sweep fills its own points only');
+  useDev.setState({ workspace: { bode: 'sweep' } });
+  await runBode((st) => (st.nanAt = 2));
+  assert.equal(useDev.getState().bode.zPoints.length, 3, 'a Sweep sweep leaves the Impedance result');
+  useDev.setState({ workspace: {} });
+  useDev.getState().patch('bode', { zPoints: [] });
   // Whatever V/div the scope was left at, the sweep starts from its own and measures the same.
   for (const left of ['0.02', '10']) {
     const other = await runBode((st) => { st.nanAt = 2; st.saved = left; });
     assert.deepEqual(other.points, r.points, `scope left at ${left} V/div changes nothing`);
   }
-  check(4);
 
   // 0.21.19 left in Runt: Edge before any channel change, Runt back after the channels and the level.
   const runt = await runBode((st) => (st.nanAt = 2), 15, '0.21.19');
@@ -329,6 +320,13 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.ok(first(back, /^TRIG:MODE RUNT$/) > back.findLastIndex((c) => /^CHAN\d:(SCAL|OFFS) /.test(c)), 'Runt restored after the channels');
   assert.ok(back.includes('TRIG:EDGE:LEV 1.44375'), 'the edge level restored');
   assert.deepEqual(runt.points, r.points, 'same result as on 0.21.14');
+  // A level the meter refuses on the way back (-222: off the restored channel's codes): a plain note, Runt and the run
+  // state still restored after it.
+  const off = await runBode((st) => { st.nanAt = 2; st.levRefused = true; }, 15, '0.21.19');
+  const offBack = off.sent.slice(off.sent.lastIndexOf('WAV:SNAP'));
+  assert.match(off.error ?? '', /trigger level 1\.44375 V not restored/, 'the refused level is named');
+  assert.deepEqual(off.points, r.points, 'the sweep itself unaffected');
+  assert.ok(offBack.indexOf('TRIG:MODE RUNT') > offBack.indexOf('TRIG:EDGE:LEV 1.44375'), 'Runt still restored after a refused level');
   // Video set on the meter (0.22.11): the sweep runs on Edge and puts Video back.
   const video = await runBode((st) => { st.nanAt = 2; st.mode = 'VID'; }, 15, '0.21.19');
   assert.ok(video.sent.slice(video.sent.lastIndexOf('WAV:SNAP')).includes('TRIG:MODE VID'), 'Video restored after the sweep');
@@ -344,14 +342,12 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   const short = await runBode((st) => { st.nanAt = 2; st.shortSett = true; }, 15, '0.22.15');
   const save = short.sent.slice(0, short.sent.indexOf('TRIG:MODE EDGE'));
   assert.ok(save.includes('CHAN1:COUP?') && save.filter((c) => c === 'WAV:SEQ?').length === 1, `one WAV:SEQ? before the fallback reads: ${save.join(' ')}`);
-  check(5);
 }
 {
   const r = await runBode((st) => (st.stuckAt = 3)); // SOUR:FREQ #1 is the setup, #3 the 2nd point
   assert.equal(r.points.length, 2, 'a point with no record before its deadline is skipped');
   assert.match(r.error ?? '', /1 point\(s\) skipped/);
   assert.equal(useDev.getState().bode.running, false);
-  check(3);
 }
 {
   const r = await runBode((st) => (st.outOffAt = 3));
@@ -360,7 +356,6 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.ok(r.sent.lastIndexOf('ACQ:MDEP 262144') > r.sent.lastIndexOf('WAV:DATA?'), 'restore still sent');
   assert.equal(r.ats.at(-1), null, 'generator stop: no point being measured');
   near(r.ats.at(-2) ?? NaN, 10_000, 1e-6, 'generator stop: the point with the output off was the last measured');
-  check(5);
 }
 
 {
@@ -370,7 +365,6 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.equal(silent.points.length, 3, `silent CH2: ${silent.points.length} points, ${silent.error}`);
   const climb = await runBode((st) => (st.amp = [30, 15])); // 60 Vpp input: climbs from the 1 V/div start to 10 V/div
   assert.equal(climb.points.length, 3, `60 Vpp input: ${climb.points.length} points, ${climb.error}`);
-  check(2);
 }
 
 {
@@ -398,7 +392,6 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   assert.equal(r.ats.at(-1), null, 'stop: no point being measured');
   const again = await runBode(() => {});
   assert.equal(again.points.length, 3, `a stop does not carry into the next sweep: ${again.points.length} points`);
-  check(9);
 }
 // The link drops while a point settles (10 Hz: 0.5 s with no link call). The lease goes with the connection;
 // `back` decides what the panel's reconnect brings: the same meter, another one, or nothing.
@@ -447,13 +440,11 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
     assert.deepEqual([o.sent, o.running], [[], false], `${back}: nothing sent to the next session, ended`);
     assert.ok(o.ms < 1000, `${back}: ends at once (${Math.round(o.ms)} ms)`);
   }
-  check(10);
 }
 // CH2 read from another record than CH1: the pair is read again, the point not skipped.
 {
   const r = await runBode((st) => (st.pairMissAt = 2));
   assert.deepEqual([r.points.length, r.error], [3, null], `a mismatched pair read again: ${r.points.length} points, ${r.error}`);
-  check();
 }
 // A lost reply (one OUTP? never answered): the point is measured again, the sweep goes on, no toast.
 {
@@ -461,7 +452,6 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   assert.equal(r.points.length, 3, `points after a lost reply: ${r.points.length}, ${r.error}`);
   assert.equal(r.error, null, 'a lost reply is no toast');
   assert.ok(r.st.outQ >= 4, `the point was checked again: ${r.st.outQ} OUTP?`);
-  check(3);
 }
 {
   // The reverse: with Files open a sweep never starts (the dialog covers Run; this is the io guard).
@@ -471,7 +461,6 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   assert.match(useDev.getState().error ?? '', /Files/);
   assert.equal(useDev.getState().lease, 'files', 'the Files lease is left alone');
   useDev.setState({ lease: null, link: 'disconnected' });
-  check(3);
 }
 
 // A USB connect to a meter on `fw` that answers `answer` (undefined: '0' to a query, nothing otherwise).
@@ -499,7 +488,6 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.equal(await probe('3e+0', '0,"No error"', false), 'ZT706S', 'ZT706S');
   assert.equal(await probe('NAN', '-241,"Hardware missing"', true), 'ZT703S', 'a ZT703S behind a leftover reply stays a ZT703S');
   assert.equal(await probe('3e+0', '0,"No error"', true), 'ZT706S', 'a ZT706S behind a leftover reply is still found');
-  check(4);
 }
 
 // --- board from SYST:CAP? on the 0.23 level; the SOUR:VOLT? probe below it, or when CAP names no known board ---
@@ -517,7 +505,6 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.deepEqual(await probe('0.23.10', 'FW=0.23.10,CHAN=2'), { model: 'ZT706S', cap: true, volt: true }, 'no MODEL: the old probe decides');
   assert.deepEqual((await probe('0.23.10', 'MODEL=ZT706S,CHAN=2', true)).model, 'ZT706S', 'a leftover reply in front of CAP still ends on the right board');
   assert.deepEqual(await probe('0.23.6', 'MODEL=ZT706S,CHAN=2'), { model: 'ZT706S', cap: false, volt: true }, 'below the 0.23 level: no SYST:CAP?');
-  check(4);
 }
 
 // --- Swap CH1/CH2: SCPI keeps the physical inputs, so a swapped link exchanges CHAN1 and CHAN2 on the way out, and a
@@ -544,7 +531,6 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.deepEqual(plain.got, ['0.5', 'CHAN2', 'CHAN1', '1,CHAN2']);
   assert.deepEqual(swapped.wrote.filter((c) => /^CHAN/.test(c)), ['CHAN2:SCAL 0.2', 'CHAN2:SCAL?'], 'swapped: input 2 for the screen\'s CH1');
   assert.deepEqual(swapped.got, ['0.5', 'CHAN1', 'CHAN2', '1,CHAN2'], 'a bare channel name flips; a reply with more in it is left alone');
-  check(10);
 
   // connect reads display.swap_channels on 0.23.3 and later; anything but true, or older firmware, is unswapped
   const read = async (fw: string, reply?: string, model = 'ZT703S') => {
@@ -564,7 +550,6 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.deepEqual(await read('0.23.6', 'true'), { swapped: false, asked: false }, 'below the 0.23 level: not asked');
   assert.deepEqual(await read('0.23.16', 'true', 'ZT702S'), { swapped: false, asked: false }, 'one input: nothing to swap');
   link.swapped = false;
-  check(5);
 }
 
 // --- firmware below FW.min or unreadable: nothing after identification until the user answers -----
@@ -595,7 +580,6 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.equal(useDev.getState().link, 'connected', 'Connect anyway connects');
   assert.ok(old.dev.written.includes('SYST:REM?'), 'and starts talking to the meter');
   await disconnect();
-  check(4);
 
   const declined = connectTo('');
   await until(() => useDev.getState().fwWarn !== null);
@@ -604,7 +588,6 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   await declined.done;
   assert.equal(useDev.getState().link, 'disconnected', 'Disconnect closes');
   assert.deepEqual(unmark(declined.dev.written), ID_BATCH, 'Disconnect sends nothing more');
-  check(3);
 
   const pulled = connectTo('0.21.3');
   await until(() => useDev.getState().fwWarn !== null);
@@ -615,13 +598,11 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   answerFw(true); // a late click on a dialog that is gone
   await sleep(50);
   assert.deepEqual(unmark(pulled.dev.written), ID_BATCH, 'a late Connect anyway starts nothing');
-  check(3);
 
   const fine = connectTo('0.21.19');
   await fine.done;
   assert.equal(useDev.getState().fwWarn, null, 'supported firmware: no dialog');
   assert.equal(useDev.getState().link, 'connected');
-  check(2);
 
   // Typed in the console: logged with the reason, nothing written, still connected.
   await consoleSend('SYST:MODE?;REC');
@@ -629,7 +610,6 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.ok(!fine.dev.written.some((c) => c.includes('REC')), 'the blocked line never reached the device');
   assert.equal(useDev.getState().link, 'connected');
   await disconnect();
-  check(3);
 }
 
 // --- device files: every page of a listing, exact bytes, .gz unpacked, the device's reason on a refusal ---
@@ -658,7 +638,6 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   void listFolder('LOGS').then(() => { listed = true; });
   await filesIdle();
   assert.ok(listed, 'filesIdle waits for a listing still paging');
-  check(7);
 
   const log = await readFile('LOGS', all.files[3]);
   assert.equal(log.name, 'L3.CSV');
@@ -668,7 +647,6 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.equal(await cap.blob.text(), 't,v\n0,1.5\n', 'and unpacked');
   await assert.rejects(readFile('DECODE', { name: 'DEC.CSV', bytes: 1 }), /in use/, '-221 names the reason');
   assert.equal(await link.q('SYST:ERR?'), '0,"No error"', 'the refusal was read, not left queued');
-  check(6);
   await link.close();
 }
 
@@ -714,21 +692,18 @@ const CONNECT_0_21_19 = [
   assert.equal(useDev.getState().mode, 'dmm', 'the view follows the meter profile');
   assert.deepEqual(unmark(sentAtConnect), ['*IDN?', '*ESE n', '*ESE?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?', 'SYST:REM?'], 'only identification while reconnecting');
   await disconnect();
-  check(5);
 
   // The Generator view works in both profiles: it stays.
   await session('gen', device('XDM1041'));
   await waitFor(() => useDev.getState().link === 'connected', 'reconnected from gen');
   assert.equal(useDev.getState().mode, 'gen');
   await disconnect();
-  check(2);
 
   // The same meter back on unsupported firmware (reflashed, rebooted): the firmware dialog asks first.
   await session('gen', device('DS1052', 'TEST0001', '0.20.9'));
   await waitFor(() => useDev.getState().fwWarn === '0.20.9', 'old firmware after a reboot asks first');
   answerFw(false);
   await waitFor(() => useDev.getState().link === 'disconnected', 'Disconnect at the dialog');
-  check(2);
 
   // Another granted meter is never taken over: the session waits for its own serial.
   const other = device('DS1052', 'OTHER001');
@@ -736,7 +711,6 @@ const CONNECT_0_21_19 = [
   await waitFor(() => useDev.getState().link === 'connected', 'reconnected to its own meter');
   assert.equal(useDev.getState().idn?.serial, 'TEST0001', 'not the other meter');
   await disconnect();
-  check(2);
 
   // Disconnect while reconnecting: the device coming back afterwards is left alone, and the next
   // unexpected close still reconnects (Disconnect left no expectClose behind).
@@ -752,7 +726,6 @@ const CONNECT_0_21_19 = [
   await waitFor(() => useDev.getState().link === 'connected', 'the next close reconnects again');
   assert.deepEqual(links, ['reconnecting', 'connected']);
   await disconnect();
-  check(5);
 
   // The panel's own profile switch (SYST:MODE) shares the wait for the new port, without "reconnecting".
   {
@@ -775,7 +748,6 @@ const CONNECT_0_21_19 = [
     assert.equal(useDev.getState().profile, 'DS1052');
     assert.equal(useDev.getState().error, null);
     await disconnect();
-    check(3);
 
     // Disconnect during the switch: the scope coming back is left alone, no toast.
     await connectSwitching();
@@ -787,7 +759,6 @@ const CONNECT_0_21_19 = [
     assert.equal(useDev.getState().link, 'disconnected', 'Disconnect ends the switch');
     assert.ok(!links.includes('connected'), 'and nothing reconnects later');
     assert.equal(useDev.getState().error, null, 'no "Mode switch failed" toast');
-    check(3);
 
     // Firefox hands back the same SerialPort after the re-enumeration: open() fails until the device
     // is back, then gives the port the new profile's streams.
@@ -817,7 +788,6 @@ const CONNECT_0_21_19 = [
     assert.equal(useDev.getState().profile, 'DS1052');
     assert.equal(useDev.getState().error, null);
     await disconnect();
-    check(3);
   }
 
   // The Files dialog stops the live loop while open and restarts it on close.
@@ -839,7 +809,6 @@ const CONNECT_0_21_19 = [
     await openFiles();
     await disconnect();
     assert.equal(useDev.getState().lease, null, 'leaving the session closes the dialog, so the next loop can start');
-    check(4);
   }
 
   // Close while a listing still pages, then a mode click: no loop until the read ends, then exactly one.
@@ -866,7 +835,6 @@ const CONNECT_0_21_19 = [
     assert.deepEqual(w.slice(cats[0], cats[1]).filter((c) => !c.startsWith('MMEM')), [], `no meter poll between the pages (${w.join('; ')})`);
     assert.equal(w.filter((c) => c === 'FUNC2 FREQ').length, 1, 'one loop starts afterwards, not one per caller');
     await disconnect();
-    check(2);
   }
 
   // Disconnect is the user's: no reconnect.
@@ -878,7 +846,6 @@ const CONNECT_0_21_19 = [
   await disconnect();
   await sleep(800);
   assert.deepEqual(links, ['disconnected'], 'Disconnect never reconnects');
-  check();
 
   // Cable pulled: nothing of its own comes back within 5 s (another granted meter doesn't count), today's
   // toast. Files can't be opened meanwhile, so it can't pop up on the next connect.
@@ -892,7 +859,6 @@ const CONNECT_0_21_19 = [
   assert.ok(waited > 4500 && waited < 6500, `gave up after ${Math.round(waited)} ms`);
   assert.deepEqual(links, ['reconnecting', 'disconnected']);
   assert.match(useDev.getState().error ?? '', /Device disconnected/);
-  check(5);
 }
 
 // --- 0.21.19 gets exactly the connect commands it got before 0.22 support (scope profile, Generator view:
@@ -908,7 +874,6 @@ for (const fw of ['0.21.19', '0.22.15']) {
   await disconnect();
   const want = fw === '0.21.19' ? CONNECT_0_21_19 : [...CONNECT_0_21_19, 'SOUR:ARB:SRAT?'].sort();
   assert.deepEqual(distinct(dev.written), want, `connect commands on ${fw}`);
-  check();
 }
 
 // --- AWG on a fake 0.22 ZT703S: the workspace reads the table once; a rate edit is one SOUR:ARB:SRAT and never a
@@ -962,7 +927,6 @@ for (const fw of ['0.21.19', '0.22.15']) {
   assert.deepEqual([...useDev.getState().arb.loaded!], [...codes], 'a refused table leaves the old one shown');
   assert.match(useDev.getState().error ?? '', /-221/, 'and says so');
   await disconnect();
-  check(9);
 }
 
 // --- SYST:PAR (0.22.10, set by SCPI only): one session serves scope and DMM, SYST:MODE then changes only the
@@ -1032,7 +996,6 @@ function parMeter(c: string, m: Par): Answer {
   await until(() => a.sent.includes('WAV:SEQ?'), 'PAR: the scope loop starts');
   assert.ok(a.sent.includes('SYST:MODE SCOPe') && a.drops === 0 && links.length === 0, 'Multimeter → Scope: screen only, no reconnect');
   await disconnect();
-  check(6);
 
   // DMM profile, PAR on: Bode runs over it, no reconnect.
   const b = parState('XDM1041', true);
@@ -1049,7 +1012,6 @@ function parMeter(c: string, m: Par): Answer {
   assert.notEqual(useDev.getState().error, 'Bode needs the scope profile.');
   await until(() => !useDev.getState().bode.running, 'sweep wound down', 8000);
   await disconnect();
-  check(2);
 
   // Turned off from the console in the Multimeter view over the scope profile: the meter restarts the
   // session as its DMM profile; the panel reconnects there and readings go on.
@@ -1063,7 +1025,6 @@ function parMeter(c: string, m: Par): Answer {
   await until(() => reading() > r, 'readings go on');
   assert.deepEqual([c.drops, useDev.getState().mode, useDev.getState().par], [1, 'dmm', false]);
   await disconnect();
-  check(2);
 
   // PAR off, and firmware below the 0.22 level: today's switch; never SYST:PAR ON|OFF from the panel.
   for (const [fw, asks] of [['0.22.15', true], ['0.22.10', false], ['0.21.19', false]] as const) {
@@ -1073,7 +1034,6 @@ function parMeter(c: string, m: Par): Answer {
     await until(() => useDev.getState().link === 'connected' && useDev.getState().profile === 'XDM1041', `${fw}: switched by reconnect`, 5000);
     assert.deepEqual([d.sent.includes('SYST:PAR?'), d.drops], [asks, 1], `${fw}: SYST:PAR? ${asks ? 'read' : 'never sent'}, USB switch`);
     await disconnect();
-    check();
   }
   // Leaving the Scope's Decoder for another instrument: DEC:PROT OFF before the profile changes (also when a
   // second click supersedes the first switch while its loop stops); Disconnect too.
@@ -1089,7 +1049,6 @@ function parMeter(c: string, m: Par): Answer {
     await disconnect();
     const seen = sent ?? m.sent, off = seen.indexOf('DEC:PROT OFF'), mode = seen.findIndex((c) => c.startsWith('SYST:MODE DMM'));
     assert.ok(off >= 0 && (leave !== 'dmm' || (mode > off)), `${leave}: DEC:PROT OFF first: ${seen.filter((c) => /DEC:PROT|SYST:MODE/.test(c))}`);
-    check();
   }
   // An instrument tab clicked while disconnected, the Decoder saved as the Scope's workspace: nothing owed to
   // the meter connected next (it never showed that Decoder).
@@ -1101,7 +1060,6 @@ function parMeter(c: string, m: Par): Answer {
     await setMode('gen');
     await disconnect();
     assert.ok(!m.sent.includes('DEC:PROT OFF'), 'no DEC:PROT OFF owed from a click while disconnected');
-    check();
   }
   useDev.setState({ workspace: {} });
 
@@ -1132,12 +1090,10 @@ function parMeter(c: string, m: Par): Answer {
     await until(() => useDev.getState().mode === 'scope', 'ZT702S USB: a switch on the meter is followed', 4000);
     assert.ok(!m.sent.includes('SYST:WIRE:RSSI?'), 'no Wireless Module signal read over USB');
     await disconnect();
-    check(4);
   }
 
 
   for (const m of [a, b, c]) assert.ok(!m.sent.some((x) => /^SYST:PAR (ON|OFF|1|0)/.test(x) && x !== 'SYST:PAR OFF'), 'the panel never sends SYST:PAR ON|OFF');
-  check();
 }
 
 // --- an edit over Wi-Fi rides out a module stall (2–6 s measured) instead of failing at 3 s ------------------
@@ -1145,7 +1101,6 @@ function parMeter(c: string, m: Par): Answer {
   const dev = fakePort((c) => (c === 'SYST:ERR?' ? { after: 4000, reply: '0,"No error"' } : null));
   link.openTransport({ kind: 'wifi', readable: dev.port.readable!, writable: dev.port.writable!, close: () => {} });
   assert.equal(await ctl(['CHAN1:SCAL 1']), null, 'a 4 s Wi-Fi stall failed the edit');
-  check();
   await link.close();
 }
 
@@ -1165,7 +1120,27 @@ function parMeter(c: string, m: Par): Answer {
   const took = performance.now() - t;
   assert.ok(took < 3000, `Disconnect on a silent meter took ${Math.round(took)} ms`);
   assert.equal(useDev.getState().link, 'disconnected');
-  check(2);
+}
+
+// a large reply (MMEM:DATA? of a file) grows the receive buffer; once drained it shrinks back ----------------------
+{
+  const l = new Link(), size = () => (l as unknown as { buf: Uint8Array }).buf.length, base = size();
+  const n = 3 << 20, data = new Uint8Array(n).map((_, i) => i & 0xff), head = enc.encode(`#7${String(n).padStart(7, '0')}`);
+  l.push(head);
+  for (let i = 0; i < n; i += 65536) l.push(data.subarray(i, i + 65536));
+  assert.ok(size() > base, 'the buffer grew for the file');
+  assert.equal(l.take(), null, 'a block without its terminator is still arriving');
+  l.push(enc.encode('\n'));
+  const r = l.take();
+  assert.equal(r?.bin?.length, n);
+  assert.equal(r!.bin![n - 1], (n - 1) & 0xff);
+  assert.equal(size(), base, 'drained: back to the usual size');
+  l.push(enc.encode('a\nb'));
+  assert.equal(l.take()?.text, 'a');
+  assert.equal(size(), base);
+  assert.equal(l.take(), null, 'a part-received line is kept, not drained');
+  l.push(enc.encode('c\n'));
+  assert.equal(l.take()?.text, 'bc');
 }
 
 await Promise.all([lateAfterResync, deadLink]);

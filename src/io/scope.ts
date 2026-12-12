@@ -7,6 +7,7 @@ import { sigrokSession } from '../srzip';
 import { mathShown, useDev, type State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
 import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, onOff, remote, set } from './core';
+import { clamp } from '../format';
 
 type Scope = State['scope'];
 type Status = State['scopeStatus'];
@@ -19,25 +20,86 @@ type Status = State['scopeStatus'];
 // record: the record `frames` come from, what a zoom is measured against. overview: a stopped record whole, as
 // min/max columns per channel (WAV:ENV?, `frames` empty when that read failed), and the geometry it was read under.
 // persist: the persistence image's hit grids (persist.ts), fed by publish with each new record.
+// history: the last HISTORY_N records fetched, newest last (the held record itself), trigger-relative like refs;
+// hist: the one shown (store scopeHistory k ≥ 1) with its MATH and its browser readouts, null at k = 0.
 export const scopeData = {
   frames: [] as Frame[], math: null as Frame | null, meas: [null, null, null] as (Meas | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
   refs: [null, null] as Refs, record: null as (Rec & { seq: number }) | null, overview: null as { seq: number; key: string; frames: Frame[] } | null,
   persist: newPersistence(),
+  history: [] as Frame[][], hist: null as { frames: Frame[]; math: Frame | null; meas: (Meas | null)[] } | null,
 };
 
 // Refs are replaced, never mutated: the draw loop keys on their identity.
 const withRef = (ch: 0 | 1, f: Frame | null): Refs => (ch ? [scopeData.refs[0], f] : [f, scopeData.refs[1]]);
 
-// A copy of the channel's trace on screen; false when it has none yet. ponytail: the live frame's columns (1024,
-// 320 over a running Wi-Fi link); a full-rate read of the held record's window would keep detail when zoomed in.
-// Kept in trigger-relative time: an untriggered frame is shifted to its pretrigger point (Roll: one endless record, as is).
+// Trigger-relative time: an untriggered frame is shifted to its pretrigger point (Roll: one endless record, as is).
+function trigRelative(f: Frame): Frame {
+  const r = scopeData.record, s = get().scope;
+  return r && !isRolling(s) ? { ...f, xorig: f.xorig - trigShift(f, r.samples, s.trig.pos) } : f;
+}
+
+// A copy of the channel's trace on screen (a history frame when one is shown); false when it has none yet.
+// ponytail: the live frame's columns (1024, 320 over a running Wi-Fi link); a full-rate read of the held record's
+// window would keep detail when zoomed in.
 export function freezeRef(ch: 0 | 1) {
-  const f = scopeData.frames.find((x) => x.ch === ch), r = scopeData.record, s = get().scope;
+  const old = scopeData.hist?.frames.find((x) => x.ch === ch), live = scopeData.frames.find((x) => x.ch === ch);
+  const f = old ?? (live && trigRelative(live)); // a history frame is trigger-relative already
   if (!f) return false;
-  const shift = r && !isRolling(s) ? trigShift(f, r.samples, s.trig.pos) : 0;
-  scopeData.refs = withRef(ch, { ...f, xorig: f.xorig - shift, volts: f.volts.slice(), lo: f.lo?.slice(), hi: f.hi?.slice() });
+  scopeData.refs = withRef(ch, { ...f, volts: f.volts.slice(), lo: f.lo?.slice(), hi: f.hi?.slice() });
   return true;
 }
+
+// ponytail: 100 is a starting value (owner, 2026-12-12), no picker; the bench decides (how far back it reaches).
+const HISTORY_N = 100;
+// What a frame is (not where it's drawn: V/div, timebase, trigger keep the history, drawn on the current scale).
+const historyKey = () => { const st = get(); return JSON.stringify([st.scope.ch.map((c) => c.on), st.xy, mathShown(st) && st.math.op]); };
+let historyKeyNow = '';
+
+export function clearHistory() {
+  scopeData.history = [];
+  showHistory(0);
+}
+
+// The fresh record of a pass, kept as it is (each fetch's arrays are new); Y-T, not Roll.
+function keepRecord(got: Frame[], fresh: boolean) {
+  const key = historyKey();
+  if (key !== historyKeyNow) { historyKeyNow = key; clearHistory(); }
+  if (!fresh || get().xy || isRolling(get().scope)) return;
+  scopeData.history.push(got.map(trigRelative));
+  if (scopeData.history.length > HISTORY_N) scopeData.history.shift();
+  if (get().scopeHistory) showHistory(0); // a new record (Run, Single, the meter's own keys): back to it
+}
+
+// MATH of one pass's frames, when shown; two records, or PEAK frames: none.
+function mathOf(frames: Frame[]) {
+  const pair = mathShown(get()) ? xyPair(frames) : null;
+  return pair && mathFrame(pair[0], pair[1], get().math.op as MathOp);
+}
+
+// A history record with its MATH and the browser's readouts, measured once, never in the statistics.
+function historyEntry(frames: Frame[]) {
+  const math = mathOf(frames);
+  const meas: (Meas | null)[] = [null, null, null], a = frames.find((f) => f.ch === 0), b = frames.find((f) => f.ch === 1);
+  for (const f of frames) meas[f.ch] = measure(f);
+  if (a && b) Object.assign(meas[1]!, phaseDelay(a, b));
+  if (math) meas[2] = { ...measure(math), clipped: frames.some((f) => meas[f.ch]?.clipped) };
+  return { frames, math, meas };
+}
+
+// k ≥ 1: the k-th record before the held one (the history's newest), clamped: Infinity the oldest, 0 the held one.
+export function showHistory(k: number) {
+  const h = scopeData.history, at = Math.max(0, Math.min(k, h.length - 1));
+  scopeData.hist = at ? historyEntry(h[h.length - 1 - at]) : null;
+  if (get().scopeHistory !== at) set({ scopeHistory: at });
+  scopeData.version++; // the readouts poll it
+}
+
+// Steppable (buttons, keys): stopped in Y-T, not Roll, with a record before the held one.
+export const historyOn = (st: State) => st.scopeStatus.stat === 'STOP' && !st.xy && !isRolling(st.scope) && scopeData.history.length > 1;
+export const onHistory = (st: State) => st.scopeHistory > 0;
+export const stepHistory = (d: number) => showHistory(get().scopeHistory + d);
+// The readouts on screen: a history frame's while one is shown.
+export const shownMeas = () => scopeData.hist?.meas ?? scopeData.meas;
 
 export const clearRef = (ch: 0 | 1) => { scopeData.refs = withRef(ch, null); };
 
@@ -485,10 +547,10 @@ function cut(samples: number, start: number, len: number) {
   const S = Math.round(len);
   if (S >= samples) return { first: 0, end: samples, start, len };
   if (len + 3 <= LIVE_PTS) {
-    start = Math.min(samples - len, Math.max(0, start));
+    start = clamp(start, 0, samples - len);
     return { first: Math.floor(start), end: Math.min(samples, Math.ceil(start + len) + 1), start, len };
   }
-  const first = Math.round(Math.min(samples - S, Math.max(0, start)));
+  const first = Math.round(clamp(start, 0, samples - S));
   return { first, end: first + S, start: first, len: S };
 }
 
@@ -517,13 +579,13 @@ export function nextZoom(rec: Rec, s: Pick<Scope, 'tb'> & { trig: Pick<Scope['tr
   let { start, len } = from;
   if ('step' in act) {
     const anchor = start + act.at * len;
-    len = Math.min(max, Math.max(MIN_ZOOM, (10 * step125((len * rec.interval) / 10, act.step)) / rec.interval));
+    len = clamp((10 * step125((len * rec.interval) / 10, act.step)) / rec.interval, MIN_ZOOM, max);
     start = anchor - act.at * len;
   } else if ('pan' in act) start += act.pan * len;
   else if ('fit' in act) ({ start, len } = { start: 0, len: N });
-  else ({ start, len } = { start: act.to.start, len: Math.min(max, Math.max(MIN_ZOOM, act.to.len)) });
+  else ({ start, len } = { start: act.to.start, len: clamp(act.to.len, MIN_ZOOM, max) });
   if (len >= normal.len * (1 - 1e-9) && normal.len >= N) return null; // a 1-2-5 step can land an ulp short (Node 22: 19999.999999999996)
-  return { start: len <= N ? Math.min(N - len, Math.max(0, start)) : Math.min(0, Math.max(N - len, start)), len };
+  return { start: len <= N ? clamp(start, 0, N - len) : clamp(start, N - len, 0), len };
 }
 
 // A zoom action on the record shown: only stopped, in Y-T.
@@ -541,6 +603,10 @@ export const resetZoom = () => set({ zoom: null });
 useDev.subscribe((s, prev) => {
   if (s.zoom && (s.scope !== prev.scope || s.xy || s.mode !== 'scope' || s.workspace.scope === 'decoder')) resetZoom();
   if (s.zoom !== prev.zoom) wake();
+});
+// A history frame is shown only while it can step (historyOn), in the Trace (Run, Single, Roll, the meter's keys end it).
+useDev.subscribe((s) => {
+  if (s.scopeHistory && (!historyOn(s) || s.mode !== 'scope' || s.workspace.scope === 'decoder')) showHistory(0);
 });
 
 // A stopped pass sleeps until a zoom change wakes it: a pan doesn't wait the full sleep for its detail.
@@ -738,6 +804,7 @@ export async function scopeLoop(id: number) {
   scopeData.fft = null;
   scopeData.overview = null;
   scopeData.version++;
+  clearHistory();
   set({ decoder: null });
   forgetWav();
   const st: Live = { ready: false, lastSeq: NaN, seen: 0, missed: 0, winN: 0, winT: now(), viewN: 0, geo: null, measDue: 0, how: '', preview: false, fftCh: -1, fftDue: 0, decoder: false };
@@ -885,9 +952,9 @@ function publish(got: Frame[], st: Live) {
   persistRecord(got, seq !== st.lastSeq);
   if (get().zoom && get().zoom!.seq !== seq) resetZoom(); // a new record on the meter
   scopeData.record = rec && { samples: rec.samples, interval: rec.interval, origin0: rec.origin0, seq };
+  keepRecord(got, seq !== st.lastSeq);
   scopeData.frames = got;
-  const pair = mathShown(get()) ? xyPair(got) : null; // two records, or PEAK frames: no MATH this pass
-  scopeData.math = pair && mathFrame(pair[0], pair[1], get().math.op as MathOp);
+  scopeData.math = mathOf(got);
   scopeData.version++;
   if (seq !== st.lastSeq) {
     if (Number.isFinite(st.lastSeq) && seq > st.lastSeq) st.missed += seq - st.lastSeq - 1;
@@ -929,7 +996,7 @@ function persistRecord(got: Frame[], fresh: boolean) {
 
 // Columns of the overview strip (its CSS width, set by the view), within what WAV:ENV? takes.
 let overviewN = 1024;
-export const setOverviewWidth = (px: number) => { overviewN = Math.min(2048, Math.max(100, Math.round(px))); };
+export const setOverviewWidth = (px: number) => { overviewN = clamp(Math.round(px), 100, 2048); };
 // ponytail: the cost of WAV:ENV? on a 512K record is not measured yet (bench); a generous wait until it is.
 const OVERVIEW_MS = 5000;
 
@@ -1045,12 +1112,30 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
   });
 }
 
-export function scopeCsv(got: Frame[]) {
-  const n = Math.min(...got.map((f) => f.volts.length)), f0 = got[0];
-  const head = ['time_s', ...got.map((f) => `CH${f.ch + 1}_V`)].join(',');
-  const lines = new Array<string>(n);
-  for (let i = 0; i < n; i++) lines[i] = [(f0.xorig + i * f0.xinc).toExponential(6), ...got.map((f) => f.volts[i].toPrecision(5))].join(',');
-  return `${head}\n${lines.join('\n')}\n`;
+// In parts of CSV_ROWS rows, each joined as it is made: one join of every row took 0.53 s and +74 MB for 512K samples
+// × 2 channels, these parts 0.31 s and +45 MB (Node). Appending rows to one string per part was worse (+117 MB).
+const CSV_ROWS = 16384;
+function* scopeCsvParts(got: Frame[]) {
+  const n = Math.min(...got.map((f) => f.volts.length)), f0 = got[0], rows: string[] = [];
+  yield `time_s,${got.map((f) => `CH${f.ch + 1}_V`).join(',')}\n`;
+  for (let i0 = 0; i0 < n; i0 += CSV_ROWS) {
+    rows.length = 0;
+    for (let i = i0, end = Math.min(n, i0 + CSV_ROWS); i < end; i++) {
+      let row = (f0.xorig + i * f0.xinc).toExponential(6);
+      for (const f of got) row += ',' + f.volts[i].toPrecision(5);
+      rows.push(row);
+    }
+    yield rows.join('\n') + '\n';
+  }
+}
+
+export const scopeCsv = (got: Frame[]) => [...scopeCsvParts(got)].join('');
+
+// A pause after each part keeps the tab responsive during a long export.
+async function scopeCsvBlob(got: Frame[]) {
+  const parts: string[] = [];
+  for (const part of scopeCsvParts(got)) { parts.push(part); await sleep(0); }
+  return new Blob(parts, { type: 'text/csv' });
 }
 
 // The full record of every enabled channel as CSV or a sigrok session (.sr, PulseView). No channel on: no file.
@@ -1060,7 +1145,7 @@ export function exportScope(fmt: 'csv' | 'sr') {
       const chans = ([0, 1] as const).filter((i) => get().scope.ch[i].on);
       if (!chans.length) return;
       const got = await fetchRecord(chans);
-      const blob = fmt === 'csv' ? new Blob([scopeCsv(got)], { type: 'text/csv' }) : new Blob([sigrokSession(got)], { type: 'application/octet-stream' });
+      const blob = fmt === 'csv' ? await scopeCsvBlob(got) : new Blob([sigrokSession(got)], { type: 'application/octet-stream' });
       download(`scope-${Date.now()}.${fmt}`, blob);
     } catch (e) {
       fail(`${fmt === 'csv' ? 'CSV' : '.sr'} export failed: ${errText(e)}`);

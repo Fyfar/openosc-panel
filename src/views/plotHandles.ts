@@ -2,6 +2,7 @@
 // Also the limits they share with the sidebar sliders. Pure.
 import { isBand, vdiv } from '../device';
 import type { Channel, ScopeTrig, State } from '../store';
+import { clamp } from '../format';
 
 type Scope = State['scope'];
 type Band = 'lvLow' | 'lvHigh';
@@ -27,7 +28,6 @@ export function bandLevel(s: Scope, key: Band, v: number) {
 // A channel's position, div: ±4 around the meter's own view shift (shiftDiv).
 export const offsetRange = (c: Channel) => ({ min: c.shiftDiv - 4, max: c.shiftDiv + 4 });
 
-const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 const snap = (v: number, step: number) => +(Math.round(v / step) * step).toPrecision(6);
 
 // The level tags drawn (scopeCanvas drawMarkers): none for a video trigger or a source channel that is off.

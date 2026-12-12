@@ -1,6 +1,6 @@
 // Self-check for the DMM loop against a fake meter: timeouts, readings, units, charge, thermocouples.
 // Run: `npm run check`.
-import assert from 'node:assert/strict';
+import { assert, passed } from './assert.mts';
 import { sleep } from '../src/link.ts';
 import { link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
@@ -8,7 +8,7 @@ import { dmmRec, liveReading, logMatches, setDmmFunc, setThermocouple, startDmmL
 import { dmmLoop, flushDmm } from '../src/io/dmm.ts';
 import { clearBatch, setTestRef } from '../src/dmmtest.ts';
 import { useDev } from '../src/store.ts';
-import { check, distinct, dmmCsv, dmmPrefix, fakePort, freshDmm, IDN, passed, recValues, until } from './fake-device.mts';
+import { distinct, dmmCsv, dmmPrefix, fakePort, freshDmm, IDN, recValues, until } from './fake-device.mts';
 
 const DMM_0_21_19 = [
   '*CLS', 'AUTO', 'AUTO?', 'FUNC2', 'FUNC?', 'RANGe', 'SYST:DMM:HOLD:MODE?', 'SYST:DMM:HOLD?', 'SYST:DMM:RANG:LIST?',
@@ -40,12 +40,10 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   assert.ok((useDev.getState().reading?.seq ?? 0) >= 6, `loop stopped at seq ${useDev.getState().reading?.seq}`);
   assert.equal(useDev.getState().reading?.sec, 50.02, 'secondary (AC frequency) reaches the reading');
   assert.equal(useDev.getState().dmm.cj, 22.5, 'stored manual junction is read back');
-  check(3);
 
   const csv = dmmCsv().trim().split('\n');
   assert.equal(csv[0], 'time,function,value,unit');
   assert.match(csv[1], /^\d{4}-\d\d-\d\dT[\d:.]+Z,AC Voltage,1\.234,V$/);
-  check();
 }
 
 // --- Type K hint: set only by a refused CONF:TEMP (no cold junction), cleared by a function change
@@ -78,7 +76,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   assert.equal(useDev.getState().junctionNeeded, false, 'any other function change clears it');
   await link.close();
   await freshDmm();
-  check(6);
 }
 
 // --- an overload reading: SYST:DMM:RES? sends NAN with status 6 (not MEAS?'s 1E+9) --------
@@ -94,7 +91,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await link.close();
   const r = useDev.getState().reading;
   assert.deepEqual([r?.over, r?.blank, r?.v], [true, false, null], 'overload shows OL, not ----');
-  check();
 }
 
 // --- a hidden tab: READ? (answered at the meter's next reading) paces the loop, not the 100 ms timer,
@@ -133,7 +129,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   assert.equal(visible.read, 0, 'visible: no READ?');
   assert.ok(visible.res >= 2, 'visible: the timed poll goes on');
   assert.equal(held.read, 0, 'under HOLD: no READ?');
-  check(4);
 }
 
 // --- °F: RES? stays in °C (the meter converts only its screen), so the panel converts, without the
@@ -167,7 +162,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await stopLoop();
   await link.close();
   await freshDmm();
-  check(9);
 }
 
 // --- charge: readings under REL (a difference, not the current) add nothing, the total stays -------
@@ -190,7 +184,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await stopLoop();
   await link.close();
   await freshDmm();
-  check();
 }
 
 // --- thermocouple types the app converts: DC mV + the app's junction → °C; REL blank, out of range OL;
@@ -233,7 +226,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await link.close();
   useDev.setState({ tc: null, tcCj: 25 });
   await freshDmm();
-  check(11);
 }
 
 // --- a meter whose CONF settles in 1 s (answered through ctl's SYST:ERR?): a type picked meanwhile is
@@ -284,7 +276,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await link.close();
   useDev.setState({ tc: null, tcCj: 25, fahrenheit: false });
   await freshDmm();
-  check(8);
 }
 
 // --- picking a type: K is the meter's TEMP, any other switches to DC mV; any function click drops it -----
@@ -297,7 +288,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   setThermocouple('K');
   assert.deepEqual([useDev.getState().dmm.func, useDev.getState().tc], ['TEMP', null], 'K is the meter\'s own');
   useDev.setState({ dmm: { ...useDev.getState().dmm, func: 'VDC' } });
-  check(3);
 }
 
 // --- 0.22 level: the meter converts every type (SYST:DMM:TEMP:TYPE) with its own junction; the panel
@@ -354,7 +344,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   useDev.setState({ tc: null, link: 'disconnected' });
   assert.deepEqual(bare, [], 'no DMM profile command without DMM: on the 0.22 level');
   assert.ok(['DMM:FUNC?', 'DMM:FUNC2 FREQ', 'DMM:AUTO?'].every((c) => dev.written.includes(c)) && dev.written.includes('SYST:DMM:RES?'), 'config and reading reads prefixed, SYST:DMM: as it is');
-  check(8);
   await freshDmm();
 }
 
@@ -375,7 +364,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   assert.ok(performance.now() - t0 > 5500 && useDev.getState().error === null, 'a 6 s range change is waited for, not a timeout');
   assert.equal(await link.q('FUNC?'), '"RES"', 'the next query still pairs with its reply');
   assert.deepEqual([bare, dev.written.filter((c) => /^DMM:(AUTO|RANG)/.test(c))], [['FUNC?'], ['DMM:AUTO OFF', 'DMM:RANGe 3']], 'the panel\'s range change goes out as DMM:AUTO, DMM:RANGe (the bare FUNC? is this check\'s own)');
-  check(3);
   await link.close();
 }
 
@@ -394,7 +382,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await flushDmm({ ...v, auto: true }, { ...v, auto: false, range: 0 });
   await link.close();
   assert.deepEqual(distinct(dev.written), DMM_0_21_19, 'DMM commands on 0.21.19 unchanged');
-  check();
   await freshDmm();
 }
 
@@ -423,7 +410,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await until(() => s().voltWarn === null, 'an unreadable setting: the fixed thresholds', 4000);
   await stopLoop();
   await link.close();
-  check(3);
   await freshDmm();
 }
 
@@ -457,7 +443,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   setTestRef('RES', { ref: '22k', tol: '1', mode: 'percent' });
   await readings(3);
   assert.deepEqual([t().rows[0].ref, t().rows[0].verdict, t().captured], [10000, 'PASS', 1], 'a later edit leaves the row');
-  check(3);
 
   setTestRef('RES', { ref: '10k', tol: '1', mode: 'percent' });
   lift();
@@ -465,7 +450,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   part('10400');
   await until(() => t().captured === 2, 'the next part');
   assert.deepEqual([t().rows[1].verdict, t().rows[1].dev], ['FAIL', 400]);
-  check();
 
   // REL: the shown (relative) value is judged; a REL zero is no part.
   setTestRef('RES', { ref: '10', tol: '1', mode: 'percent' });
@@ -477,7 +461,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await until(() => t().captured === 3, 'REL: the relative value is a part');
   assert.deepEqual([t().rows[2].v, t().rows[2].verdict], [10.02, 'PASS'], 'the shown relative value is judged');
   Object.assign(m, { rel: 0 });
-  check(2);
 
   // Live: nothing captured; back on Test the run starts again (3 readings) and the part counts once.
   setTestRef('RES', { ref: '10k', tol: '1', mode: 'percent' });
@@ -491,20 +474,17 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await until(() => t().captured === 4, 'back on Test: captured'); // the run restart itself: check-dmm-test
   // (before the link drop and the function change below: both end a log, by the logging rules)
   assert.ok(useDev.getState().logging && dmmRec.length > 40, `the log kept recording through all of it (${dmmRec.length})`);
-  check(2);
 
   // A link drop resets the run: the held part counts again after it.
   useDev.setState({ link: 'disconnected' });
   useDev.setState({ link: 'connected' });
   await until(() => t().captured === 5, 'after a link drop the run starts again');
-  check();
 
   // Another function: no row.
   Object.assign(m, { id: 0, func: '"VOLT"' });
   part('1.5');
   await readings(6);
   assert.equal(t().captured, 5, 'voltage: no row');
-  check();
 
   // No command of its own: the same distinct commands on Test as on Live, and the log recorded throughout.
   Object.assign(m, { id: 2, func: '"RES"' });
@@ -517,7 +497,6 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
     return distinct(dev.written.slice(at));
   };
   assert.deepEqual(await sentOn('test'), await sentOn('live'), 'Test sends what Live sends');
-  check();
 
   await stopLoop();
   await link.close();

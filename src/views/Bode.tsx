@@ -1,6 +1,6 @@
 import { Download, Loader2, Play, Square } from 'lucide-react';
 import { clsx } from 'clsx';
-import { useEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import uPlot from 'uplot';
 import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeEta, bodeMaxHz, bodeRangeError, bodeSlow, bodeSweepPlan } from '../device';
 import { fmtHz, parseHz } from '../format';
@@ -9,21 +9,41 @@ import * as io from '../io';
 import { axis, Plot, legendIn, legendValue } from '../Plot';
 import { useDev, type Theme } from '../store';
 import { colors } from '../theme';
-import { Btn, Panel, Row, Seg, Select, SiField, Stat, SIDE, SPLIT } from '../ui';
+import { Btn, Panel, Refusal, Row, Seg, Select, SIDE, SiField, SPLIT, Stat, useNow } from '../ui';
+
+// What the chart shows: y scales, axes and series (built when the theme or cursors change), the data (x first), the
+// dotted marks (f0/f1/f2, a resonance) and a cursor's readout text. Sweep's is here, Impedance's in BodeImpedance.tsx.
+export type ChartSpec = {
+  id: string; title: string; scales: uPlot.Scales; axes: () => uPlot.Axis[]; series: () => uPlot.Series[];
+  data: uPlot.AlignedData; marks: { f: number | null | undefined; label: string }[];
+  point: (i: number) => string; delta?: (a: number, b: number) => string;
+};
 
 export function Bode() {
+  const points = useDev((s) => s.bode.points);
+  const pts = useMemo(() => continuous(points), [points]);
+  const res = useMemo(() => bodeResults(pts), [pts]);
+  const spec = useMemo(() => sweepSpec(pts, res), [pts, res]);
+  return (
+    <BodeView spec={spec} onExport={() => exportCsv(pts)} wiring={<SweepWiring />}
+      results={(planned) => <Results pts={pts} res={res} planned={planned} />} limits={SWEEP_LIMITS} />
+  );
+}
+
+// The layout both Bode workspaces share: chart, results, the sweep settings (shared too), limits and wiring.
+// `field`: a workspace's own setting under the sweep's (Impedance's R). `limits`: its notes after the sine ceiling.
+export function BodeView({ spec, results, limits, wiring, field, onExport }: {
+  spec: ChartSpec; results: (planned: number) => ReactNode; limits: string[]; wiring: ReactNode; field?: ReactNode; onExport: () => void;
+}) {
   const b = useDev((s) => s.bode);
   const patch = useDev((s) => s.patch);
   const model = useDev((s) => s.model);
   const via = useDev((s) => s.via);
   const amp = useDev((s) => s.gen.amp);
-  const pts = useMemo(() => continuous(b.points), [b.points]);
   const fw = useDev((s) => s.idn?.fw);
   const sineMax = bodeMaxHz(model, amp, fw); // same ceiling as io.bodeSweep
   const { start, stop, custom, ppd, count } = b;
   const plan = useMemo(() => bodeSweepPlan({ start, stop, custom, ppd, count }, sineMax), [start, stop, custom, ppd, count, sineMax]);
-
-  const res = useMemo(() => bodeResults(pts), [pts]);
 
   const set = (p: Partial<typeof b>) => patch('bode', p);
   const startOpts = BODE_STARTS.map((f) => ({ id: f, label: fmtHz(f, true) }));
@@ -50,13 +70,12 @@ export function Bode() {
     const start = startOpts.findLast((o) => o.id <= b.start)?.id ?? startOpts[0].id;
     set({ custom, start, stop: stopOpts.find((o) => o.id >= b.stop)?.id ?? sineMax });
   };
-  const field = 'w-28 rounded-md border border-border bg-canvas px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-accent';
 
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
       <div className="min-w-0 space-y-4">
-        <ResponseChart pts={pts} res={res} progress={b.running ? b.progress : null} slow={b.at !== null && bodeSlow(b.at) ? b.at : null} />
-        <Results pts={pts} res={res} planned={plan.length} />
+        <ResponseChart spec={spec} progress={b.running ? b.progress : null} slow={b.at !== null && bodeSlow(b.at) ? b.at : null} />
+        {results(plan.length)}
       </div>
 
       <aside className={`space-y-4 ${SIDE}`}>
@@ -67,8 +86,8 @@ export function Bode() {
               <Row label="Range"><Seg size="xs" value={b.custom ? 'CUSTOM' : 'PRESET'} options={[{ id: 'PRESET', label: 'Presets' }, { id: 'CUSTOM', label: 'Custom' }]} onChange={(v) => pickRange(v === 'CUSTOM')} /></Row>
               {b.custom ? (
                 <>
-                  <Row label="Start"><SiField label="Start frequency" value={b.start} fmt={fmtHz} onCommit={(t) => commitEnd('start', t)} className={field} /></Row>
-                  <Row label="Stop"><SiField label="Stop frequency" value={b.stop} fmt={fmtHz} onCommit={(t) => commitEnd('stop', t)} className={field} /></Row>
+                  <Row label="Start"><SiField label="Start frequency" value={b.start} fmt={fmtHz} onCommit={(t) => commitEnd('start', t)} className={FIELD} /></Row>
+                  <Row label="Stop"><SiField label="Stop frequency" value={b.stop} fmt={fmtHz} onCommit={(t) => commitEnd('stop', t)} className={FIELD} /></Row>
                 </>
               ) : (
                 <>
@@ -76,38 +95,49 @@ export function Bode() {
                   <Row label="Stop"><Select label="Stop frequency" value={b.stop} options={stopOpts} onChange={(stop) => set({ stop })} /></Row>
                 </>
               )}
-              {(note ?? rangeError) && <p role="alert" className="text-xs text-danger">{note ?? rangeError}</p>}
+              <Refusal text={note ?? rangeError} />
               {b.custom
                 ? <Row label="Points"><Select label="Points in the range" value={b.count} options={BODE_COUNTS.map((n) => ({ id: n, label: String(n) }))} onChange={(count) => set({ count })} /></Row>
                 : <Row label="Points / decade"><Select label="Points per decade" value={b.ppd} options={BODE_PPD.map((n) => ({ id: n, label: String(n) }))} onChange={(ppd) => set({ ppd })} /></Row>}
+              {field}
             </fieldset>
             <Row label="Est. time"><span className="font-mono">~{etaText(bodeEta(plan, model, via))}</span></Row>
             <RunButton running={b.running} stopping={b.stopping} blocked={rangeError !== null} />
-            <Btn className="w-full" disabled={!pts.length || b.running} onClick={() => exportCsv(pts)}><Download size={13} /> Export CSV</Btn>
+            <Btn className="w-full" disabled={!spec.data[0].length || b.running} onClick={onExport}><Download size={13} /> Export CSV</Btn>
           </div>
         </Panel>
 
-        <LimitsNote top={`${fmtHz(sineMax, true)}${model === 'ZT706S' ? ` at ${amp.toFixed(1)} V` : ''}`} />
-
-        <Panel title="Wiring">
-          <svg viewBox="0 0 280 120" className="w-full text-muted" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <rect x="8" y="42" width="56" height="36" rx="4" />
-            <text x="36" y="64" textAnchor="middle" fill="currentColor" stroke="none" fontSize="11">GEN</text>
-            <rect x="130" y="42" width="56" height="36" rx="4" className="stroke-accent" />
-            <text x="158" y="64" textAnchor="middle" className="fill-accent" stroke="none" fontSize="11">DUT</text>
-            <path d="M64 60 H130" />
-            <path d="M96 60 V20 H244" className="stroke-ch1" />
-            <path d="M186 60 H244" className="stroke-ch2" />
-            <circle cx="96" cy="60" r="3" fill="currentColor" />
-            <text x="250" y="24" className="fill-ch1" stroke="none" fontSize="11">CH1</text>
-            <text x="250" y="64" className="fill-ch2" stroke="none" fontSize="11">CH2</text>
-            <text x="8" y="108" fill="currentColor" stroke="none" fontSize="10">CH1 = DUT input · CH2 = DUT output</text>
-          </svg>
+        <Panel title="Accuracy and limits">
+          <ul className="list-disc space-y-1 pl-4 text-[11px] text-muted">
+            {[`Sine, up to ${fmtHz(sineMax, true)}${model === 'ZT706S' ? ` at ${amp.toFixed(1)} V` : ''}.`, ...limits].map((t) => <li key={t}>{t}</li>)}
+          </ul>
         </Panel>
+
+        <Panel title="Wiring">{wiring}</Panel>
 
         <p className="px-1 text-[11px] text-muted">The device's own Bode analyzer can't run in Remote; this sweep drives the generator and scope from the browser.</p>
       </aside>
     </div>
+  );
+}
+
+export const FIELD = 'w-28 rounded-md border border-border bg-canvas px-2 py-1 text-right font-mono text-xs tabular-nums outline-none focus:border-accent';
+
+function SweepWiring() {
+  return (
+    <svg viewBox="0 0 280 120" className="w-full text-muted" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <rect x="8" y="42" width="56" height="36" rx="4" />
+      <text x="36" y="64" textAnchor="middle" fill="currentColor" stroke="none" fontSize="11">GEN</text>
+      <rect x="130" y="42" width="56" height="36" rx="4" className="stroke-accent" />
+      <text x="158" y="64" textAnchor="middle" className="fill-accent" stroke="none" fontSize="11">DUT</text>
+      <path d="M64 60 H130" />
+      <path d="M96 60 V20 H244" className="stroke-ch1" />
+      <path d="M186 60 H244" className="stroke-ch2" />
+      <circle cx="96" cy="60" r="3" fill="currentColor" />
+      <text x="250" y="24" className="fill-ch1" stroke="none" fontSize="11">CH1</text>
+      <text x="250" y="64" className="fill-ch2" stroke="none" fontSize="11">CH2</text>
+      <text x="8" y="108" fill="currentColor" stroke="none" fontSize="10">CH1 = DUT input · CH2 = DUT output</text>
+    </svg>
   );
 }
 
@@ -135,19 +165,20 @@ function restoreZoom(u: uPlot, z: Zoom | null, theme: Theme) {
 
 // The gain/phase chart. uPlot's live legend sits in the panel header: the hovered point's values.
 // f0/f1/f2 tags and the A/B lines are painted by uPlot's draw hook; A/B are dragged on uPlot's overlay.
-function ResponseChart({ pts, res, progress, slow }: { pts: Point[]; res: BodeResults; progress: number | null; slow: number | null }) {
+function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: number | null; slow: number | null }) {
   const legend = useRef<HTMLDivElement>(null);
   const cursors = useDev((s) => s.bodeCursors);
   const theme = useDev((s) => s.theme);
   const setView = useDev((s) => s.set);
   const plot = useRef<uPlot | null>(null);
   const zoom = useRef<Zoom | null>(null);
-  const marks = useRef(res); // read by the draw hook, so new results need no plot rebuild
-  const cur = useRef<Cur>({ a: 0, b: Math.max(0, pts.length - 1), drag: null }); // A first, B last
+  const n = spec.data[0].length;
+  const marks = useRef(spec.marks); // read by the draw hook, so new results need no plot rebuild
+  const cur = useRef<Cur>({ a: 0, b: Math.max(0, n - 1), drag: null }); // A first, B last
   const onMove = useRef(() => {}); // the readout re-renders on a drag (set by CursorReadout)
-  useEffect(() => { marks.current = res; plot.current?.redraw(false); }, [res]);
+  useEffect(() => { marks.current = spec.marks; plot.current?.redraw(false); }, [spec.marks]);
   const toggle = (on: boolean) => {
-    cur.current = { a: 0, b: Math.max(0, pts.length - 1), drag: null };
+    cur.current = { a: 0, b: Math.max(0, n - 1), drag: null };
     setView({ bodeCursors: on });
   };
   const opts = useMemo<Omit<uPlot.Options, 'width' | 'height'>>(() => ({
@@ -158,15 +189,10 @@ function ResponseChart({ pts, res, progress, slow }: { pts: Point[]; res: BodeRe
       draw: [(u) => drawMarks(u, marks.current, cursors ? cur.current : null)],
       destroy: [(u) => { zoom.current = { theme, min: u.scales.x.min, max: u.scales.x.max }; plot.current = null; }],
     },
-    scales: { x: { time: false, distr: 3, log: 10 }, db: { range: (_u, mn, mx) => spanAtLeast(mn, mx, 6) }, ph: { range: (_u, mn, mx) => spanAtLeast(mn, mx, 90) } },
-    axes: [
-      { ...axis(), values: (_u, t) => t.map((v) => (v == null ? '' : fmtHz(v, true))) },
-      { ...axis(), scale: 'db', size: 64, values: (_u, t) => t.map((v) => (v == null ? '' : `${v} dB`)) },
-      { ...axis(), scale: 'ph', side: 1, size: 48, grid: { show: false }, values: (_u, t) => t.map((v) => (v == null ? '' : `${v}°`)) },
-    ],
-    series: series(),
-  }), [cursors, theme]);
-  const data = useMemo<uPlot.AlignedData>(() => [pts.map((p) => p.f), pts.map((p) => p.db), pts.map((p) => p.ph)], [pts]);
+    scales: { x: { time: false, distr: 3, log: 10 }, ...spec.scales },
+    axes: [{ ...axis(), values: (_u, t) => t.map((v) => (v == null ? '' : fmtHz(v, true))) }, ...spec.axes()],
+    series: [{ label: 'f', value: legendValue(fmtHz) }, ...spec.series()],
+  }), [cursors, theme, spec.id]); // a spec's axes and series depend on the theme only
   const right = (
     <div className="flex items-center gap-3">
       <div ref={legend} className="head-legend font-mono text-xs" />
@@ -174,9 +200,9 @@ function ResponseChart({ pts, res, progress, slow }: { pts: Point[]; res: BodeRe
     </div>
   );
   return (
-    <Panel title="Frequency response" right={right}>
-      <Plot opts={opts} data={data} className={clsx('h-[clamp(300px,52vh,620px)]', cursors && 'cursor-ew-resize')} />
-      {cursors && <CursorReadout pts={pts} cur={cur} onMove={onMove} />}
+    <Panel title={spec.title} right={right}>
+      <Plot opts={opts} data={spec.data} className={clsx('h-[clamp(300px,52vh,620px)]', cursors && 'cursor-ew-resize')} />
+      {cursors && <CursorReadout spec={spec} cur={cur} onMove={onMove} />}
       {progress !== null && (
         <div className="mt-3 h-1 overflow-hidden rounded-full bg-surface">
           <div className="h-full bg-accent transition-all" style={{ width: `${progress * 100}%` }} />
@@ -192,16 +218,11 @@ function ResponseChart({ pts, res, progress, slow }: { pts: Point[]; res: BodeRe
 function SlowPoint({ f }: { f: number }) {
   const model = useDev((s) => s.model);
   const via = useDev((s) => s.via);
-  const [t0] = useState(() => performance.now());
-  const [, tick] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => {
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, []);
+  const now = useNow(1000), [t0] = useState(now);
   return (
     <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
       <Loader2 size={12} className="animate-spin" />
-      Measuring {fmtHz(f, true)} · slow signal: {Math.floor((performance.now() - t0) / 1000)} s of ~{etaText(bodeEta([f], model, via))}
+      Measuring {fmtHz(f, true)} · slow signal: {Math.floor(now - t0)} s of ~{etaText(bodeEta([f], model, via))}
     </p>
   );
 }
@@ -227,9 +248,9 @@ function Results({ pts, res, planned }: { pts: Point[]; res: BodeResults; planne
 
 // Vertical marks on the plot area: the analysis' f0/f1/f2 (dotted, top row) and the A/B lines (solid,
 // second row). Canvas pixels throughout (valToPos with `true`, bbox, pxRatio).
-function drawMarks(u: uPlot, res: BodeResults, cur: Cur | null) {
+function drawMarks(u: uPlot, dotted: ChartSpec['marks'], cur: Cur | null) {
   const f = u.data[0], n = f.length;
-  const marks = [{ f: res.centre?.f, label: 'f0', solid: false }, { f: res.f1, label: 'f1', solid: false }, { f: res.f2, label: 'f2', solid: false }];
+  const marks = dotted.map((m) => ({ ...m, solid: false }));
   if (cur && n) marks.push({ f: f[at(cur.a, n)], label: 'A', solid: true }, { f: f[at(cur.b, n)], label: 'B', solid: true });
   const { ctx, bbox } = u, px = uPlot.pxRatio, right = bbox.left + bbox.width;
   ctx.save();
@@ -274,19 +295,18 @@ function bindCursors(u: uPlot, cur: Cur, moved: () => void) {
   el.addEventListener('pointercancel', end);
 }
 
-// A, B and B − A (the meter's BodeDelta: phase difference wrapped). Re-renders on a drag tick only.
-function CursorReadout({ pts, cur, onMove }: { pts: Point[]; cur: RefObject<Cur>; onMove: RefObject<() => void> }) {
+// A, B and, where the spec has one, B − A. Re-renders on a drag tick only.
+function CursorReadout({ spec, cur, onMove }: { spec: ChartSpec; cur: RefObject<Cur>; onMove: RefObject<() => void> }) {
   const [, tick] = useReducer((n: number) => n + 1, 0);
   useEffect(() => { onMove.current = tick; }, [onMove]);
-  if (!pts.length) return null;
-  const a = pts[at(cur.current.a, pts.length)], b = pts[at(cur.current.b, pts.length)];
-  const point = (p: Point) => `${fmtHz(p.f, true)} · ${p.db.toFixed(2)} dB · ${p.ph.toFixed(1)}°`;
-  const df = b.f - a.f;
+  const n = spec.data[0].length;
+  if (!n) return null;
+  const a = at(cur.current.a, n), b = at(cur.current.b, n);
   return (
     <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 font-mono text-xs tabular-nums">
-      <span><b className="text-accent">A</b> {point(a)}</span>
-      <span><b className="text-accent">B</b> {point(b)}</span>
-      <span><b className="text-muted">Δ B−A</b> {sign(df)}{fmtHz(Math.abs(df), true)} · {sign(b.db - a.db)}{Math.abs(b.db - a.db).toFixed(2)} dB · {signed(wrap180(b.ph - a.ph))}°</span>
+      <span><b className="text-accent">A</b> {spec.point(a)}</span>
+      <span><b className="text-accent">B</b> {spec.point(b)}</span>
+      {spec.delta && <span><b className="text-muted">Δ B−A</b> {spec.delta(a, b)}</span>}
     </div>
   );
 }
@@ -295,12 +315,30 @@ const sign = (v: number) => (v < 0 ? '-' : '+');
 const signed = (v: number) => `${sign(v)}${Math.abs(v).toFixed(1)}`;
 const hzOrDash = (f: number | null) => (f === null ? '—' : fmtHz(f, true));
 
-// Series with their live-legend labels and values.
-const series = (): uPlot.Series[] => [
-  { label: 'f', value: legendValue(fmtHz) },
-  { label: 'Gain CH2/CH1', scale: 'db', stroke: colors().ch[0], width: 2, points: { size: 4 }, value: legendValue((v) => `${v.toFixed(2)} dB`) },
-  { label: 'Phase', scale: 'ph', stroke: colors().ch[1], width: 1.5, dash: [6, 4], points: { size: 3 }, value: legendValue((v) => `${v.toFixed(1)}°`) },
-];
+// The phase half of both Bode charts (scale 'ph', right axis, dashed CH2 colour); spread into a spec.
+export const PHASE = {
+  scales: { ph: { range: (_u, mn, mx) => spanAtLeast(mn, mx, 90) } } satisfies uPlot.Scales,
+  axis: (): uPlot.Axis => ({ ...axis(), scale: 'ph', side: 1, size: 48, grid: { show: false }, values: (_u, t) => t.map((v) => (v == null ? '' : `${v}°`)) }),
+  series: (): uPlot.Series => ({ label: 'Phase', scale: 'ph', stroke: colors().ch[1], width: 1.5, dash: [6, 4], points: { size: 3 }, value: legendValue((v) => `${v.toFixed(1)}°`) }),
+};
+
+// Gain and phase; f0/f1/f2 marked; the B − A difference is the meter's BodeDelta (phase difference wrapped).
+const sweepSpec = (pts: Point[], res: BodeResults): ChartSpec => ({
+  id: 'sweep', title: 'Frequency response',
+  scales: { db: { range: (_u, mn, mx) => spanAtLeast(mn, mx, 6) }, ...PHASE.scales },
+  axes: () => [{ ...axis(), scale: 'db', size: 64, values: (_u, t) => t.map((v) => (v == null ? '' : `${v} dB`)) }, PHASE.axis()],
+  series: () => [
+    { label: 'Gain CH2/CH1', scale: 'db', stroke: colors().ch[0], width: 2, points: { size: 4 }, value: legendValue((v) => `${v.toFixed(2)} dB`) },
+    PHASE.series(),
+  ],
+  data: [pts.map((p) => p.f), pts.map((p) => p.db), pts.map((p) => p.ph)],
+  marks: [{ f: res.centre?.f, label: 'f0' }, { f: res.f1, label: 'f1' }, { f: res.f2, label: 'f2' }],
+  point: (i) => `${fmtHz(pts[i].f, true)} · ${pts[i].db.toFixed(2)} dB · ${pts[i].ph.toFixed(1)}°`,
+  delta: (i, j) => {
+    const a = pts[i], b = pts[j], df = b.f - a.f;
+    return `${sign(df)}${fmtHz(Math.abs(df), true)} · ${sign(b.db - a.db)}${Math.abs(b.db - a.db).toFixed(2)} dB · ${signed(wrap180(b.ph - a.ph))}°`;
+  },
+});
 
 // Round stops below the sine ceiling, then the ceiling itself, so the highest frequency is selectable.
 const stopList = (max: number) =>
@@ -311,26 +349,19 @@ const etaText = (s: number) => (s < 90 ? `${Math.ceil(s)} s` : `${Math.ceil(s / 
 // Phase continuous across points everywhere it's shown or exported (stored wrapped, as measured).
 // Sorted by measured frequency first: the generator rounds each request to its timer (~0.02 % steps at
 // 40 kHz on a ZT703S), so on a narrow custom span neighbours can swap or coincide, and uPlot needs x in order.
-function continuous(points: Point[]): Point[] {
+export function continuous(points: Point[]): Point[] {
   const sorted = points.toSorted((a, b) => a.f - b.f);
   const ph = unwrapPhase(sorted.map((p) => p.ph));
   return sorted.map((p, i) => ({ ...p, ph: ph[i] }));
 }
 
 // Measured on a ZT703S (0.21.14) with both probes on the generator and on an RC low-pass.
-function LimitsNote({ top }: { top: string }) {
-  return (
-    <Panel title="Accuracy and limits">
-      <ul className="list-disc space-y-1 pl-4 text-[11px] text-muted">
-        <li>Sine, up to {top}.</li>
-        <li>About ±0.5 dB and ±1° down to −40 dB; the device's Scope calibration → Gain → Match to other channel improves it.</li>
-        <li>AC coupled: no DC gain. 1 Hz takes about 20 s per point.</li>
-        <li>Margins assume CH2/CH1 is an open-loop gain: meaningless for a filter.</li>
-        <li>A narrow peak can fall between points: raise points / decade.</li>
-      </ul>
-    </Panel>
-  );
-}
+const SWEEP_LIMITS = [
+  'About ±0.5 dB and ±1° down to −40 dB; the device\'s Scope calibration → Gain → Match to other channel improves it.',
+  'AC coupled: no DC gain. 1 Hz takes about 20 s per point.',
+  'Margins assume CH2/CH1 is an open-loop gain: meaningless for a filter.',
+  'A narrow peak can fall between points: raise points / decade.',
+];
 
 function exportCsv(pts: Point[]) {
   const rows = pts.map((p) => `${p.f},${p.db.toFixed(3)},${p.ph.toFixed(2)}`).join('\n');

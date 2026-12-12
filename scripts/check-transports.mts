@@ -1,13 +1,13 @@
 // Self-check for src/transports.ts (the Wireless Module's Wi-Fi and Bluetooth pipes) against a fake WebSocket
 // and a fake GATT device. Run: `npm run check`.
-import assert from 'node:assert/strict';
+import { assert, passed } from './assert.mts';
 import { Link, sleep } from '../src/link.ts';
 import { SIGNAL_NONE } from '../src/device.ts';
 import { blePipe, choicesAt, linksAt, type Place, wsPipe } from '../src/transports.ts';
 import { link } from '../src/io/core.ts';
 import { connect, disconnect, setMode } from '../src/io/index.ts';
 import { useDev } from '../src/store.ts';
-import { check, enc, IDN, passed, until } from './fake-device.mts';
+import { enc, IDN, until } from './fake-device.mts';
 
 const dec = new TextDecoder();
 
@@ -69,21 +69,18 @@ Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Fake
   const sizes = ws.frames.map((f) => f.length);
   assert.ok(sizes.length >= 4 && sizes.every((n) => n <= 1024), `frames of at most 1024 B: ${sizes.join(',')}`);
   assert.equal(dec.decode(Uint8Array.from(ws.frames.flatMap((f) => [...f]))), long.map((c) => c + '\n').join(''), 'the frames carry every byte in order');
-  check(2);
 
   // A text line and a binary block, cut at arbitrary points by the module's 512 B frames.
   const replies = l.run(['A?', 'B?']);
   await sleep(5);
   ws.reply('al', 'pha\n#', '205', [1, 10, 35], [10, 2, 10]);
   assert.deepEqual((await replies).map((r) => r.text ?? [...r.bin!]), ['alpha', [1, 10, 35, 10, 2]]);
-  check();
 
   let closed = 0;
   l.onClose = () => closed++;
   ws.close();
   await sleep(5);
   assert.deepEqual([l.closed, closed], [true, 1], 'the socket closing ends the link');
-  check();
 
   FakeWS.accept = false;
   const t0 = performance.now();
@@ -93,7 +90,6 @@ Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Fake
   FakeWS.asleep = true;
   await assert.rejects(wsPipe('ws://openosc.local:5026/scpi'), /no answer .* Wake it/, 'a silent module is not called busy');
   FakeWS.asleep = false;
-  check(3);
 }
 
 // --- a fake GATT device with the Nordic UART Service ---------------------------------------------------
@@ -127,7 +123,6 @@ function fakeBle() {
   l.openTransport(await blePipe(ble.device));
   await l.run(['SYST:BEEP ' + 'x'.repeat(50)]);
   assert.deepEqual(ble.rx.writes.map((w) => w.length), [20, 20, 20, 1], 'writes start at the default MTU payload (61 B line)');
-  check();
 
   const q = l.q('*IDN?');
   await sleep(5);
@@ -137,14 +132,12 @@ function fakeBle() {
   ble.rx.writes.length = 0;
   await l.run(['SYST:BEEP ' + 'z'.repeat(500)]);
   assert.ok(Math.max(...ble.rx.writes.map((w) => w.length)) === 244, 'a 244 B notification lets writes grow to 244 B');
-  check();
 
   let closed = 0;
   l.onClose = () => closed++;
   ble.drop();
   await sleep(5);
   assert.deepEqual([l.closed, closed], [true, 1], 'a GATT disconnect ends the link');
-  check();
 
   // Reconnect to the same device (no chooser): the new pipe gets the replies.
   const again = new Link();
@@ -155,7 +148,6 @@ function fakeBle() {
   assert.equal(await r, 'a');
   ble.tx.notify(enc.encode('b\n'));
   assert.equal(await again.q('B?'), 'b', 'and the next one');
-  check(2);
   await again.close();
 }
 
@@ -172,7 +164,6 @@ function fakeBle() {
   assert.deepEqual(choices({ secure: true, serial: true, bluetooth: true }), ['usb', 'ble', 'wifi'], 'GitHub Pages in Chrome: Wi-Fi opens the module page');
   assert.deepEqual(choices({ secure: true }), ['wifi'], 'GitHub Pages in Safari: Wi-Fi only');
   assert.deepEqual(choices({ http: true }), ['wifi'], 'the module page: Wi-Fi once');
-  check(9);
 }
 
 // --- a meter behind the module: profile switches keep the socket, a key-press switch is followed ---------
@@ -209,27 +200,23 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   await connect('wifi');
   assert.deepEqual([st().link, st().profile, st().via, link.kind], ['connected', 'XDM1041', 'wifi', 'wifi'], 'connected over Wi-Fi to the page\'s host');
   assert.equal(FakeWS.last.url, 'ws://openosc.local:5026/scpi');
-  check(2);
   await until(() => st().stats.startsWith('Wi-Fi · XDM1041 profile'), 'the status bar names the link');
 
   const sockets = FakeWS.opened;
   links.length = 0;
   await setMode('scope');
   assert.deepEqual([links, st().profile, FakeWS.opened], [['switching', 'connected'], 'DS1052', sockets], 'DMM → Scope on the same socket');
-  check();
 
   // The meter's keys pick the DMM: the scope loop's queries answer NAN, only the watch's *IDN? shows it.
   meter.profile = 'XDM1041';
   await until(() => st().link === 'connected' && st().profile === 'XDM1041', 'a key-press profile change is followed', 10_000);
   assert.equal(FakeWS.opened, sockets, 'on the same socket');
-  check();
 
   // And back to the scope on its keys.
   assert.equal(st().mode, 'dmm');
   meter.profile = 'DS1052';
   await until(() => st().link === 'connected' && st().profile === 'DS1052', 'DMM → Scope on the keys is followed', 5000);
   assert.equal(FakeWS.opened, sockets, 'on the same socket');
-  check();
 
   // The module drops the socket: reopened by itself, 409 for a while first.
   links.length = 0;
@@ -238,14 +225,12 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   FakeWS.last.close();
   await until(() => st().link === 'connected' && links.includes('reconnecting'), 'a dropped Wi-Fi link is reopened after a 409 spell', 6000);
   assert.ok(FakeWS.opened > sockets, 'on a new socket');
-  check();
 
   // Disconnect: no reconnect, no toast.
   const opened = FakeWS.opened;
   await disconnect();
   await sleep(700);
   assert.deepEqual([st().link, st().error, FakeWS.opened], ['disconnected', null, opened], 'Disconnect is final and quiet');
-  check();
 }
 
 // --- a meter that never switches; another meter answering after a drop -------------------------------
@@ -255,7 +240,6 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   meter.never = true; // connected in the DMM profile; Scope needs the other one
   await setMode('scope');
   assert.deepEqual([st().link, /Mode switch failed/.test(st().error ?? '')], ['disconnected', true], 'a meter that never switches: disconnected, toast');
-  check();
   meter.never = false;
 
   useDev.setState({ error: null });
@@ -276,16 +260,13 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   await until(() => meter.rssiAt.length > 0, 'the level is read on a 0.23 meter over Wi-Fi', 4000);
   await until(() => st().signal.dbm === -84, 'the reply reaches the store');
   assert.equal(st().signal.warn, true, '-84 dBm warns');
-  check(2);
   await sleep(3500);
   assert.equal(meter.rssiAt.length, 1, 'not again within 5 s (the profile watch runs every 1.5 s)');
   await until(() => meter.rssiAt.length > 1, 'read again after about 5 s', 4000);
   assert.ok(meter.rssiAt[1] - meter.rssiAt[0] >= 5000, 'at least 5 s apart');
-  check(2);
   await disconnect();
   await connect('wifi');
   assert.deepEqual(st().signal, SIGNAL_NONE, 'a new link starts fresh');
-  check();
   await disconnect();
 
   meter.fw = '0.22.18';
@@ -293,7 +274,6 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   await connect('wifi');
   await sleep(3500);
   assert.deepEqual([meter.rssiAt.length, st().signal.dbm], [0, null], 'below the 0.23 level: never read');
-  check();
   await disconnect();
 }
 

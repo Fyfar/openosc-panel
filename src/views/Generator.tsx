@@ -2,7 +2,7 @@ import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { ampLimit, angleWidth, genHalvesScope, genLabel, genMaxHz, HALVED_NOTE, MODELS, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, SQUARE_ONLY, widthAngle, type Model, type ServoSpan, type Shape } from '../device';
-import { fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
+import { clamp, fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { useDev, type State } from '../store';
 import { Btn, Panel, Row, Seg, SiField, Slider, Toggle, typingIn, SIDE, SPLIT } from '../ui';
 
@@ -134,7 +134,7 @@ function FrequencyControls({ g, label, max, minHz, note, setNote, set }: {
   const freqField = useRef<HTMLInputElement>(null);
   useTypeToFocus(freqField);
   const over = g.freq > max;
-  const clampFreq = (f: number) => Math.min(max, Math.max(minHz, f));
+  const clampFreq = (f: number) => clamp(f, minHz, max);
   const commitFreq = (text: string) => {
     const f = parseHz(text);
     if (f === null) setNote(`"${text.trim()}" is not a frequency: try 1k, 2.5 MHz or 500 mHz.`);

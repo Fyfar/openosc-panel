@@ -1,6 +1,6 @@
 // The fake device the check-link/-dmm/-dmm-log/-scope scripts drive, and their shared helpers.
 // Each script is its own process (scripts/run-checks.mjs runs them in parallel): own store, own link.
-import assert from 'node:assert/strict';
+import { assert } from './assert.mts';
 import { sleep } from '../src/link.ts';
 import { dmmCsvParts, dmmRec, stopDmmLog } from '../src/dmmlog.ts';
 import { clearDmmData } from '../src/io/dmm.ts';
@@ -153,15 +153,9 @@ export const ACQ_SETT_FIELDS = [
 // One grouped reply from the device's own answers to the single queries.
 export const grouped = (fields: string[], ask: (q: string) => string | undefined) => fields.map((f) => ask(`${f}?`) ?? 'NAN').join('|');
 
-// Each check file counts its own asserts and prints them at the end.
-let checks = 0;
-export const check = (n = 1) => void (checks += n);
-export const passed = (name: string) => console.log(`${name}: ${checks} checks passed`);
-
 export async function until(cond: () => boolean, what: string, ms = 2000) {
   for (const end = performance.now() + ms; !cond() && performance.now() < end;) await sleep(10);
   assert.ok(cond(), what);
-  check();
 }
 
 // Recorded data outlives a loop and a link: each DMM section starts from none.

@@ -5,8 +5,9 @@ import { eachColumn, eachJoinedPoint, joins, rolls, timeWindow, trigShift, type 
 import { colourize, PERSIST_COLS, PERSIST_ROWS, type Persistence } from '../persist';
 import type { Channel, CursorMode, State, XyStyle } from '../store';
 import { colors } from '../theme';
-import { strokeGrid } from '../ui';
+import { fitCanvas, strokeGrid } from '../ui';
 import { drawXy } from './ScopeXy';
+import { clamp } from '../format';
 
 
 // Cursor lines: time a/b and level ya/yb, normalized to the plot (0 = left / top).
@@ -20,13 +21,10 @@ type MathTrace = { frame: Frame | null } & State['math'];
 type Zoom = State['zoom']; // a stopped record's (io heldZoom), else null
 
 // xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors, no references, no MATH).
-// persist: the persistence image to draw under the references, null when off.
-export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null) {
-  const dpr = devicePixelRatio || 1;
-  const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
-  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-  const g = c.getContext('2d')!;
-  g.clearRect(0, 0, W, H);
+// persist: the persistence image to draw under the references, null when off. hist: a history frame drawn in place
+// of the live one, trigger-relative like a reference (math then is its MATH); the live frame still sets the axis.
+export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null, hist: Frame[] | null) {
+  const { g, W, H, dpr } = fitCanvas(c);
   drawGrid(g, W, H, dpr);
   if (xyStyle) {
     if (!drawXy(g, W, H, s, frames, xyStyle, dpr)) waiting(g, W, H, dpr);
@@ -34,7 +32,7 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], r
   }
 
   if (persist) drawPersistence(g, W, H, s, persist);
-  drawTraces(g, W, H, s, frames, refs, math, zoom, interp, samples, dpr);
+  drawTraces(g, W, H, s, frames, refs, math, zoom, interp, samples, dpr, hist);
   drawMarkers(g, W, H, s, trigX(s, frames[0], zoom), dpr);
   if (math) marker(g, 0, clampY(yAt(H, math.scale, math.offsetDiv)(0), H), colors().math, 'M', 'right', dpr);
   if (!frames.length) waiting(g, W, H, dpr);
@@ -76,14 +74,19 @@ function drawPersistence(g: CanvasRenderingContext2D, W: number, H: number, s: S
 // References keep trigger-relative time: on an untriggered trace they are placed by its pretrigger point (`samples`:
 // the record's length, 0 unknown: unshifted).
 // io.fetchChannel returns the 10-div screen window (or the whole record when it's shorter), or the zoom's.
-function drawTraces(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, zoom: Zoom, interp: Interp, samples: number, dpr: number) {
+function drawTraces(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, zoom: Zoom, interp: Interp, samples: number, dpr: number, hist: Frame[] | null) {
   const f0 = frames[0], { t0, span } = timeWindow(s, f0, zoom);
   const refT0 = t0 - (f0 && samples && !rolls(s, f0) ? trigShift(f0, samples, s.trig.pos) : 0);
-  const gaps = zoom && f0?.win ? { ...f0.win, first: 0, end: zoom.samples, start: zoom.start, len: zoom.len } : f0?.win;
-  if (gaps && !rolls(s, f0)) recordGaps(g, W, H, gaps, dpr);
+  if (f0 && !rolls(s, f0)) heldGaps(g, W, H, f0, zoom, dpr);
   for (const r of refs) if (r) drawTrace(g, W, H, r, yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', refT0, span, interp, dpr);
-  for (const f of frames) drawTrace(g, W, H, f, yOf(H, s.ch[f.ch]), colors().ch[f.ch], 'live', t0, span, interp, dpr);
-  if (math?.frame) drawTrace(g, W, H, math.frame, yAt(H, math.scale, math.offsetDiv), colors().math, 'live', t0, span, interp, dpr);
+  const [shown, style, at] = hist ? [hist, 'old' as const, refT0] : [frames, 'live' as const, t0];
+  for (const f of shown) drawTrace(g, W, H, f, yOf(H, s.ch[f.ch]), colors().ch[f.ch], style, at, span, interp, dpr);
+  if (math?.frame) drawTrace(g, W, H, math.frame, yAt(H, math.scale, math.offsetDiv), colors().math, 'live', at, span, interp, dpr);
+}
+
+function heldGaps(g: CanvasRenderingContext2D, W: number, H: number, f0: Frame, zoom: Zoom, dpr: number) {
+  const gaps = zoom && f0.win ? { ...f0.win, first: 0, end: zoom.samples, start: zoom.start, len: zoom.len } : f0.win;
+  if (gaps) recordGaps(g, W, H, gaps, dpr);
 }
 
 function waiting(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {
@@ -157,13 +160,14 @@ const yOf = (H: number, ch: Channel) => yAt(H, vdiv(ch), ch.offsetDiv);
 // Joined in the chosen interpolation (the meter's default Sinc; its own choice has no SCPI to read) or min/max per
 // pixel column (dsp joins). 'ref': a reference waveform, dimmed and dashed so it reads apart from the live trace of
 // the same colour.
-function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, Y: (v: number) => number, color: string, style: 'live' | 'ref', t0: number, span: number, interp: Interp, dpr: number) {
+// 'old': a history frame, the live look but joined like a reference (it keeps its points, as a ref does).
+function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, Y: (v: number) => number, color: string, style: 'live' | 'ref' | 'old', t0: number, span: number, interp: Interp, dpr: number) {
   const ref = style === 'ref';
   g.strokeStyle = ref ? color + '73' : color; // 45 %: dimmer than the live trace (owner bench 0.38.0)
   g.lineWidth = (ref ? 1 : 1.3) * dpr;
   g.setLineDash(ref ? [4 * dpr, 3 * dpr] : []);
   g.beginPath(); // the first lineTo on an empty path is a moveTo (canvas spec)
-  if (joins(f, span, W, ref)) eachJoinedPoint(f, W, t0, span, interp, (x, v) => g.lineTo(x, Y(v)));
+  if (joins(f, span, W, style !== 'live')) eachJoinedPoint(f, W, t0, span, interp, (x, v) => g.lineTo(x, Y(v)));
   else eachColumn(f, W, t0, span, (x, mn, mx) => { g.lineTo(x, clampY(Y(mn), H)); g.lineTo(x, clampY(Y(mx), H)); });
   g.stroke();
   g.setLineDash([]);
@@ -215,7 +219,7 @@ function drawCursors(g: CanvasRenderingContext2D, W: number, H: number, cur: Cur
   if (hasV(mode)) { g.fillText('a', 22 * dpr, cur.ya * H - 4 * dpr); g.fillText('b', 22 * dpr, cur.yb * H - 4 * dpr); }
 }
 
-const clampY = (y: number, H: number) => Math.min(H + 2, Math.max(-2, y));
+const clampY = (y: number, H: number) => clamp(y, -2, H + 2);
 
 function marker(g: CanvasRenderingContext2D, x: number, y: number, color: string, text: string, dir: 'left' | 'right', dpr: number) {
   const w = 16 * dpr, h = 14 * dpr;

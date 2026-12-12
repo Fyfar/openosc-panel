@@ -3,7 +3,7 @@ import { FileUp, Info, Power, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { CODE_MAX, fromTrace, parseArbCsv, pointsError, PRESETS, presetTable, rateError, type ArbLimits } from '../arb';
 import { genHalvesScope, genLabel, HALVED_NOTE, MODELS } from '../device';
-import { fmtHz, parseHz } from '../format';
+import { clamp, fmtHz, parseHz } from '../format';
 import * as io from '../io';
 import { useDev, type State } from '../store';
 import { Btn, Panel, Row, Seg, SiField, Slider, SIDE, SPLIT } from '../ui';
@@ -57,7 +57,7 @@ function NewTable({ arb, lim }: { arb: Arb; lim: ArbLimits }) {
   const { from, preset, trace } = arb;
   const [note, setNote] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
-  const count = Math.min(lim.maxPts, Math.max(lim.minPts, arb.count));
+  const count = clamp(arb.count, lim.minPts, lim.maxPts);
   const traces = TRACES.filter((t) => t.frame());
   const build = (p: Partial<Build>) => setNote(built({ from, preset, trace, count, low: arb.low, high: arb.high, ...p }));
   // On a meter with no table, the highlighted preset is what Upload sends. A table already there (uploaded, or a
