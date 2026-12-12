@@ -88,6 +88,8 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
   Modbus RTU, WS2812, IR and MDIO). Every decoded event lands in a table you can filter (WS2812 LEDs
   show their number and colour), and you can save the meter's own CSV. Needs OpenOSC 0.22.12 or newer; on older firmware you set the decoder up
   on the meter and the panel shows its results.
+- **Step back through the last 100 frames** while stopped, with readouts and MATH for each, or keep old
+  traces fading on screen with persistence, as on the meter.
 - **Two reference traces:** freeze the trace on screen, or load a CSV you exported earlier, and
   compare it with the live signal.
 - **Export the full capture record**, not just what's on screen: as CSV, or as a PulseView (.sr)
@@ -109,6 +111,9 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
   bandwidth, gain and phase margin, and the roll-off in dB per decade.
 - **A and B cursors** that snap to measured points and read frequency, gain and phase at each, plus
   the difference between them. Hover for any point, drag to zoom, export every point as CSV.
+- **Impedance analyzer:** with a known resistor in series, the same sweep measures a capacitor, inductor or
+  resistor: |Z| and phase, ESR, C with D or L with Q, and the series resonance. It suggests a better resistor
+  when yours is far off, and shows low losses as limits rather than made-up values.
 - Sets the scope up for the sweep itself, whatever you left it at, and puts your scope and
   generator settings back when it's done, trigger included.
 
