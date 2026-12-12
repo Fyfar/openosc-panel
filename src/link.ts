@@ -9,6 +9,7 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const BUF_BYTES = 1 << 20; // a 512K-sample WAV:DATA? fits
 const IN_FLIGHT = 4; // the firmware parser's queue (scpi/parser.cpp)
 // Wireless: this many failed resyncs in a row (≥ ~17 s without an answer; module stalls last ≤ 6 s) close the
 // link, so the panel reconnects (onClose). A half-open WebSocket otherwise stays "connected" until TCP gives up.
@@ -87,7 +88,7 @@ export class Link {
   closed = true;
   opens = 0; // one per open: a long operation tells its own connection from a later one
   swapped = false; // the meter shows its input 2 as CH1 (swapChan): set per link, by the handshake
-  private buf = new Uint8Array(1 << 20);
+  private buf = new Uint8Array(BUF_BYTES);
   private received = 0; // bytes ever pushed: a reply still arriving restarts its timeout
   private head = 0;
   private tail = 0;
@@ -167,7 +168,16 @@ export class Link {
     const i = b.subarray(h, this.tail).indexOf(0x0a);
     if (i < 0) return null;
     this.head = h + i + 1;
-    return { text: dec.decode(b.subarray(h, h + i)).replace(/\r$/, '') };
+    const text = dec.decode(b.subarray(h, h + i)).replace(/\r$/, '');
+    this.drained();
+    return { text };
+  }
+
+  // Back to the start, and to the usual size after a large file (MMEM:DATA?) grew it: replies are copies.
+  private drained() {
+    if (this.head !== this.tail) return;
+    this.head = this.tail = 0;
+    if (this.buf.length > BUF_BYTES) this.buf = new Uint8Array(BUF_BYTES);
   }
 
   // The `#<1-9><length digits><bytes>` block at `h`: null while it is still arriving, undefined when no valid
@@ -183,7 +193,9 @@ export class Link {
     const end = h + 2 + d + +digits;
     if (this.tail < end + 1) return null;
     this.head = end + 1;
-    return { bin: b.slice(h + 2 + d, end) };
+    const bin = b.slice(h + 2 + d, end);
+    this.drained();
+    return { bin };
   }
 
   // `timeout` counts from the last byte received, not from the call: a large reply over a slow link (a

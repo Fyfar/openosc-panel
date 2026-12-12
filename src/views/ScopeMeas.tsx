@@ -65,14 +65,14 @@ function cell(s: Spec, v: number, exp?: number, sd = false): { text: string; exp
 }
 
 function current(ch: Src, k: Kind, fcnt: number[]): number {
-  if (k === 'fc') return fcnt[ch] > 0 ? fcnt[ch] : NaN;
-  return io.scopeData.meas[ch]?.[k] ?? NaN;
+  if (k === 'fc') return fcnt[ch] > 0 && !io.scopeData.hist ? fcnt[ch] : NaN; // the meter's counter of the held record
+  return io.shownMeas()[ch]?.[k] ?? NaN;
 }
 
 // A width under 10 points of its frame is only point-precise (pt): the hint names that point's time.
 const COARSE_PTS = 10;
 function coarseWidth(ch: Src, k: Kind, v: number): string | null {
-  const pt = io.scopeData.meas[ch]?.pt ?? NaN;
+  const pt = io.shownMeas()[ch]?.pt ?? NaN;
   if ((k !== 'pwid' && k !== 'nwid') || !(v < COARSE_PTS * pt)) return null;
   return `±1 point = ${fmtStable(pt, 's', 3).text}: use a faster timebase for a precise width`;
 }
@@ -95,15 +95,17 @@ export function MeasTable() {
   const { on, op } = useSources();
   const { fcnt, qual } = useDev((st) => st.scopeStatus);
   const trigSrc = useDev((st) => st.scope.trig.src);
-  const zoomed = useDev((st) => io.heldZoom(st) !== null);
+  const zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per row
   const rows = picks.map(split).filter(([ch]) => on[ch]);
-  if (!io.scopeData.meas.some(Boolean)) return <span className="text-muted">No frame yet</span>;
+  const meas = io.shownMeas(), hist = io.scopeData.hist;
+  if (!meas.some(Boolean)) return <span className="text-muted">No frame yet</span>;
   if (!rows.length) return <span className="text-muted">No readout chosen for a channel that is on: pick some with Measure.</span>;
-  const clipped = ([0, 1] as const).filter((ch) => chans[ch].on && io.scopeData.meas[ch]?.clipped);
+  const clipped = ([0, 1] as const).filter((ch) => chans[ch].on && meas[ch]?.clipped);
   return (
     <div className="overflow-x-auto">
-      {zoomed && <p className="text-accent" title="Readouts, statistics and the FFT are of the zoomed part of the record">Zoomed: readouts of the part on screen</p>}
+      {hist ? <p className="text-accent" title="Statistics, the counter and the FFT stay the held record's">History −{back}: current values from that frame ({hist.frames[0].volts.length} points, the browser's)</p>
+        : zoomed && <p className="text-accent" title="Readouts, statistics and the FFT are of the zoomed part of the record">Zoomed: readouts of the part on screen</p>}
       {clipped.map((ch) => (
         <p key={ch} className="text-danger"><b>CH{ch + 1} CLIP</b>: the ADC clipped. Levels, rise time, pulse widths and CH2's phase and delay read wrong and stay out of the statistics.</p>
       ))}
@@ -116,7 +118,7 @@ export function MeasTable() {
             const id = `${ch}:${k}`, spec = specOf(ch, k, op), v = current(ch, k, fcnt), now = cell(spec, v, exps.current.get(id));
             exps.current.set(id, now.exp);
             const st = k === 'fc' ? undefined : io.scopeData.stats.get(id);
-            const src = io.scopeData.meas[ch]?.src ?? '';
+            const src = meas[ch]?.src ?? '';
             const coarse = coarseWidth(ch, k, v);
             const approx = ((k === 'freq' || k === 'period') && approxFreq(src) && now.text !== '—') || coarse !== null;
             const hint = k === 'freq' ? SRC_HINT[src] ?? src : k === 'fc' && trigSrc === ch + 1 && qual ? `${spec.hint} · ${qual}` : coarse ? `${spec.hint} · ${coarse}` : spec.hint;

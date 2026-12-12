@@ -1,11 +1,12 @@
 // The whole stopped record under the plot (io.scopeData.overview, WAV:ENV?): each channel's min/max envelope and a
 // box for the part on screen. Drag the box to pan, its edges to resize; a press outside it centres the view there.
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { fwHas, vdiv } from '../device';
 import * as io from '../io';
 import type { Frame } from '../dsp';
 import { useDev, type Channel } from '../store';
 import { colors } from '../theme';
+import { fitCanvas, useChangedDraw } from '../ui';
 import { useFrameTick } from './ScopeMeas';
 
 type Box = { start: number; len: number };
@@ -54,30 +55,17 @@ export function ScopeOverview() {
 
 // Drawn when the overview, the record, the box, the settings, the theme or the size change.
 function useOverviewDraw(ref: React.RefObject<HTMLCanvasElement | null>, show: boolean) {
-  useEffect(() => {
-    if (!show) return;
-    let raf = 0, last: unknown[] = [];
-    const loop = () => {
-      raf = requestAnimationFrame(loop);
-      const c = ref.current, st = useDev.getState();
-      if (!c) return;
-      io.setOverviewWidth(c.clientWidth);
-      const box = shownBox();
-      const now = [io.scopeData.overview, io.scopeData.record, box?.start, box?.len, st.scope, st.theme, c.clientWidth, c.clientHeight, devicePixelRatio];
-      if (now.every((v, i) => v === last[i])) return;
-      last = now;
-      drawOverview(c, st.scope, box);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [ref, show]);
+  useChangedDraw(() => {
+    const c = ref.current, st = useDev.getState();
+    if (!c) return null;
+    io.setOverviewWidth(c.clientWidth);
+    const box = shownBox();
+    return { key: [io.scopeData.overview, io.scopeData.record, box?.start, box?.len, st.scope, st.theme, c.clientWidth, c.clientHeight, devicePixelRatio], draw: () => drawOverview(c, st.scope, box) };
+  }, [ref], show);
 }
 
 function drawOverview(c: HTMLCanvasElement, s: ReturnType<typeof useDev.getState>['scope'], box: Box | null) {
-  const dpr = devicePixelRatio || 1, W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
-  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-  const g = c.getContext('2d')!, col = colors(), o = io.scopeData.overview, rec = io.scopeData.record;
-  g.clearRect(0, 0, W, H);
+  const { g, W, H, dpr } = fitCanvas(c), col = colors(), o = io.scopeData.overview, rec = io.scopeData.record;
   const mine = !!o && !!rec && o.seq === rec.seq;
   if (!mine || !o.frames.length) {
     g.fillStyle = col.muted;

@@ -1,6 +1,6 @@
 // Self-check for the Multimeter's Test workspace logic (src/dmmtest.ts) and the SI entry it reads
 // (format.ts parseSI). No hardware, no store. Run: `npm run check`.
-import assert from 'node:assert/strict';
+import { assert, passed } from './assert.mts';
 import { parseSI } from '../src/format.ts';
 import {
   addRow, clearBatch, fmtEntry, judge, refMax, setTestRef, testReading, NO_TRACK, noPart, parseEntry, ROW_MAX, stepRun, summarize, TEST_CSV_HEADER, testCsvLine, tolText, track,
@@ -8,7 +8,7 @@ import {
 } from '../src/dmmtest.ts';
 import { useDev } from '../src/store.ts';
 import { tone, unlockTone } from '../src/views/tone.ts';
-import { check, passed } from './fake-device.mts';
+
 
 // --- parseSI: infix, case, micro signs, junk, overflow
 assert.equal(parseSI('4k7', ''), 4700, '4k7 is 4.7k');
@@ -19,7 +19,6 @@ assert.deepEqual([parseSI('10µ', ''), parseSI('10μ', ''), parseSI('10u', '')],
 assert.equal(parseSI('4.5x', ''), null, 'junk');
 assert.equal(parseSI('1e300G', ''), null, 'an overflow is not a number');
 assert.equal(parseSI('4k7k', ''), null, 'two prefixes');
-check(8);
 
 // --- entry: reference, tolerance, band; each field refused alone outside its limits (no verdict then)
 const entry = (ref: string, tol: string, mode: 'percent' | 'absolute' = 'percent', max = Infinity, unit = '') => parseEntry({ ref, tol, mode }, unit, max);
@@ -43,7 +42,6 @@ assert.deepEqual([entry('4.7kΩ', '1', 'percent', Infinity, 'Ω').ref, entry('10
 assert.deepEqual([entry('0.6', '0.05', 'absolute', 3.3, 'V').band, entry('0.6V', '0.05V', 'absolute', 3.3, 'V').band], [0.05, 0.05], 'a diode at face value');
 assert.equal(entry('4700', '50', 'absolute').band, 50, 'a reference without a prefix: the tolerance as typed');
 assert.equal(entry('4.7kΩ', '0.5', 'absolute', Infinity, 'Ω').band, 500, 'a prefix with the unit still counts');
-check(18);
 
 // --- judge: edge inclusive (float edges too), signed deviation by the caller
 assert.equal(judge(10020, 10000, 100), 'PASS');
@@ -53,14 +51,12 @@ const ref = 0.1 + 0.2, band = entry('0.3', '10').band!; // 0.30000000000000004 a
 assert.equal(judge(0.33, ref, band), 'PASS', 'a float edge is still inside');
 assert.equal(judge(10101, 10000, 100), 'FAIL', 'just outside');
 assert.equal(judge(10400, 10000, 100), 'FAIL');
-check(6);
 
 // --- no part: OL/blank, exact zero, capacitance under 1 pF
 assert.deepEqual(
   [noPart('RES', null), noPart('RES', 0), noPart('DIOD', 0), noPart('CAP', 0.4e-12), noPart('CAP', 1e-12), noPart('RES', 0.02), noPart('CAP', -0.5e-12)],
   [true, true, true, true, false, false, true],
 );
-check();
 
 // --- stable run: 3 readings within 20 lsd of the run's first
 const runOf = (vs: number[], lsd = 1) => vs.reduce((r, v) => stepRun(r, v, lsd), { anchor: null as number | null, n: 0 });
@@ -68,7 +64,6 @@ assert.deepEqual(runOf([4100, 4690, 4700, 4700]), { anchor: 4690, n: 3 }, 'settl
 assert.deepEqual(runOf([4690, 4710]), { anchor: 4690, n: 2 }, '20 lsd is inside');
 assert.deepEqual(runOf([4690, 4711]), { anchor: 4711, n: 1 }, 'past 20 lsd a new run starts');
 assert.deepEqual(runOf([4690, 4695, 4709, 4712]), { anchor: 4712, n: 1 }, 'measured from the anchor, not the last reading');
-check(4);
 
 // --- the capture latch over a reading stream: which readings capture a row
 const captures = (vs: (number | null)[], judgeable = true, func: 'RES' | 'CAP' = 'RES', lsd = 1) => {
@@ -92,7 +87,6 @@ assert.deepEqual(captures([4700, 4700, 4700, 7050, 7050, 7050]), [2, 5], 'a step
 assert.deepEqual(captures([4700, 99999, 4700, 4700, 4700]), [4], 'a lone wrong reading never joins a run');
 assert.deepEqual(captures(same, false), [], 'no reference or band: nothing captured');
 assert.deepEqual(captures([1e-7, 1e-7, 1e-7, 0.4e-12, 1e-7, 1e-7, 1e-7], true, 'CAP', 1e-10), [2, 6], 'lead capacitance is no part');
-check(10);
 
 // --- batch: capped rows, `captured` grows, `dropped` counts what the cap lost
 const row = (v: number, verdict: 'PASS' | 'FAIL' = 'PASS', func: TestRow['func'] = 'RES'): TestRow =>
@@ -101,7 +95,6 @@ let b: Batch = { rows: [], captured: 0, dropped: 0 };
 for (let i = 0; i < 5; i++) b = addRow(b, row(i), 3);
 assert.deepEqual([b.rows.map((r) => r.v), b.captured, b.dropped], [[2, 3, 4], 5, 2], 'the oldest go at the cap');
 assert.equal(ROW_MAX, 10_000);
-check(2);
 
 // --- summary: yield over all rows, spread over the trailing rows of this function only
 const rows = [row(1, 'PASS', 'CAP'), row(9990), row(10010), row(10020), row(10030), row(10400, 'FAIL')];
@@ -111,20 +104,17 @@ assert.ok(Math.abs(s.mean - 10090) < 1e-9, `mean ${s.mean}`);
 assert.ok(Math.abs(s.sd - Math.sqrt((100 ** 2 + 80 ** 2 + 70 ** 2 + 60 ** 2 + 310 ** 2) / 4)) < 1e-6, `sample σ ${s.sd}`);
 assert.equal(summarize(rows, 'DIOD')!.n, 0, 'another function: no spread, the counts stay');
 assert.equal(summarize([], 'RES'), null);
-check(5);
 
 // --- CSV: header, base units, deviation without float noise, tolerance as typed
 assert.equal(TEST_CSV_HEADER, 'time,function,measured,unit,reference,tolerance,deviation,verdict');
 assert.equal(testCsvLine({ ...row(10000.001), dev: 999 /* ignored: recomputed from the written decimals */ }), '2026-12-06T12:00:00.000Z,Resistance,10000.001,Ω,10000,1%,0.001,PASS');
 const cap: TestRow = { t: Date.UTC(2026, 11, 6, 12), func: 'CAP', v: 1.0010000000000001e-7, ref: 1e-7, tol: '30 pF', verdict: 'PASS', dev: 999 };
 assert.equal(testCsvLine(cap), '2026-12-06T12:00:00.000Z,Capacitance,1.001e-7,F,1e-7,30 pF,1e-10,PASS', '12 significant digits');
-check(3);
 
 // --- echo and tolerance text
 assert.deepEqual([fmtEntry(4700, 'Ω'), fmtEntry(100e-9, 'F'), fmtEntry(100, 'F'), fmtEntry(0.65, 'V'), fmtEntry(4703, 'Ω')], ['4.7 kΩ', '100 nF', '100 F', '650 mV', '4.703 kΩ']);
 assert.deepEqual([fmtEntry(99999, 'Ω'), tolText({ ref: '1k', tol: '0.12345k', mode: 'absolute' }, 'RES')], ['99.999 kΩ', '123.45 Ω'], 'not rounded: as typed');
 assert.deepEqual([tolText({ ref: '300p', tol: '30', mode: 'absolute' }, 'CAP'), tolText({ ref: '10k', tol: '1', mode: 'percent' }, 'RES')], ['30 pF', '1%']);
-check(3);
 
 // --- the store path, reading by reading (io/dmm.ts calls testReading): phase, the run restarted on return, the
 // latch kept across a look at Live (no second row for a part left in the probes), reset by a link drop or a
@@ -162,7 +152,6 @@ check(3);
   clearBatch();
   assert.deepEqual([t().rows, t().dropped, t().captured], [[], 0, 4], 'Clear batch empties the table; the sound counter goes on');
   useDev.setState({ workspace: {}, link: 'disconnected' });
-  check(10);
 }
 
 // --- sound: no AudioContext (Node has none) or one that throws (blocked) is silence, never an error that would
@@ -195,7 +184,6 @@ check(3);
   await Promise.resolve();
   assert.deepEqual([resumed, started], [2, 4], 'it plays once resumed');
   delete g.AudioContext;
-  check(6);
 }
 
 passed('check-dmm-test');

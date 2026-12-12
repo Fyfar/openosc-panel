@@ -1,6 +1,6 @@
 import { clsx } from 'clsx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Children, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Children, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { colors } from './theme';
 
 // For DOM styles; canvas code takes colors().ch.
@@ -33,6 +33,49 @@ export function SiField({ value, fmt, onCommit, label, inputRef, disabled, class
       className={className}
     />
   );
+}
+
+// A canvas drawn by a rAF loop, never through React state: `tick` gives the values drawn (compared with ===) and the
+// draw; it runs only when one changed. Off: no loop.
+export function useChangedDraw(tick: () => { key: unknown[]; draw: () => void } | null, deps: unknown[], on = true) {
+  useEffect(() => {
+    if (!on) return;
+    let raf = 0, last: unknown[] = [];
+    const loop = () => {
+      raf = requestAnimationFrame(loop);
+      const t = tick();
+      if (!t || t.key.every((v, i) => v === last[i])) return;
+      last = t.key;
+      t.draw();
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [on, ...deps]); // deps: what tick closes over (refs); it reads the store itself
+}
+
+// Wall-clock seconds, re-rendering every `ms`.
+export function useNow(ms: number) {
+  const [t, setT] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const id = setInterval(() => setT(Date.now() / 1000), ms);
+    return () => clearInterval(id);
+  }, [ms]);
+  return t;
+}
+
+// A typed value refused, and why.
+export const Refusal = ({ text, className = 'text-xs' }: { text: string | null; className?: string }) =>
+  text && <p role="alert" className={`${className} text-danger`}>{text}</p>;
+
+// The scope trace's and the FFT's canvas at its CSS size × dpr, cleared. Resizing reallocates the bitmap and resets
+// the context's state, so it happens only on a size change: callers set the state they use.
+export function fitCanvas(c: HTMLCanvasElement) {
+  const dpr = devicePixelRatio || 1;
+  const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const g = c.getContext('2d')!;
+  g.clearRect(0, 0, W, H);
+  return { g, W, H, dpr };
 }
 
 // The division grid of the scope trace and the FFT: strokes the current path dotted.

@@ -157,6 +157,35 @@ export function unwrapPhase(ph: number[]): number[] {
 // highest of many noisy points). Here a flat end of the sweep is the passband, as in the textbook.
 // Points are all valid here (io/bode.ts drops the rest).
 export type BodePt = { f: number; db: number; ph: number };
+
+// Impedance of the part after a known series R (Bode Impedance): CH1 before R, CH2 at the part, so H = V2/V1 and
+// Z = r·H/(1 − H). Series model: rs (ESR) + j·x; c for x < 0, l for x > 0 (else NaN); q = |x|/rs. `ok`: the range a
+// ratio measures well (|Z| ≤ 10 r: 1 − H not tiny; gain ≥ −40 dB: above the ±0.5 dB / ±1° floor).
+export const IMP_R = { min: 1, max: 1e6, initial: 100 }; // the known resistor, Ω (app limits, not the meter's)
+export type ZPt = { f: number; z: number; th: number; rs: number; x: number; c: number; l: number; q: number; ok: boolean };
+export function impedance(p: BodePt, r: number): ZPt {
+  const m = 10 ** (p.db / 20), a = (p.ph * Math.PI) / 180, hr = m * Math.cos(a), hi = m * Math.sin(a);
+  const dr = 1 - hr, d2 = dr * dr + hi * hi; // H / (1 − H) = H·conj(1 − H) / |1 − H|²
+  const rs = (r * (hr * dr - hi * hi)) / d2, x = (r * (hi * dr + hr * hi)) / d2, w = 2 * Math.PI * p.f, z = Math.hypot(rs, x);
+  return {
+    f: p.f, z, th: (Math.atan2(x, rs) * 180) / Math.PI,
+    rs, x, c: x < 0 ? -1 / (w * x) : NaN, l: x > 0 ? x / w : NaN, q: Math.abs(x) / rs,
+    ok: z <= 10 * r && p.db >= -40,
+  };
+}
+
+// The series resonance: the lowest f where Z's phase changes sign, found on the reactance x (same sign, but smooth
+// through 0 where a high-Q phase jumps within one step), linear in log f between the two points; |Z| there is rs
+// (x = 0), interpolated alike. Points in frequency order.
+export function zResonance(zs: ZPt[]): { f: number; z: number } | null {
+  for (let i = 1; i < zs.length; i++) {
+    const a = zs[i - 1], b = zs[i];
+    if (a.x * b.x > 0) continue;
+    const t = a.x === b.x ? 0 : a.x / (a.x - b.x); // both 0: a
+    return { f: a.f * (b.f / a.f) ** t, z: a.rs + t * (b.rs - a.rs) };
+  }
+  return null;
+}
 type At = { f: number; v: number } | null; // a crossing: its frequency and the value it reports
 export type BodeResults = {
   centre: { f: number; db: number; notch: boolean } | null;

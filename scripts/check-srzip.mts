@@ -1,7 +1,7 @@
 // Self-check for the sigrok session writer (src/srzip.ts). The CRC is checked against node:zlib, and each
 // file is read back by readers that are not ours: Info-ZIP `unzip` and Python's zipfile (which also checks
 // local against central headers, as libzip does). No hardware. Run: `npm run check`.
-import assert from 'node:assert/strict';
+import { assert, passed } from './assert.mts';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { crc32 as zlibCrc } from 'node:zlib';
 import type { Frame } from '../src/dsp.ts';
 import { crc32, sigrokSession } from '../src/srzip.ts';
-import { check, passed } from './fake-device.mts';
+
 
 const enc = new TextEncoder();
 
@@ -18,7 +18,6 @@ assert.equal(crc32(enc.encode('123456789')), 0xcbf43926, 'CRC-32 check value');
 const noise = Uint8Array.from({ length: 1001 }, (_, i) => (i * 7919 + (i >> 3)) & 0xff);
 assert.equal(crc32(noise), zlibCrc(noise), 'same CRC as zlib');
 assert.equal(crc32(new Uint8Array(0)), 0, 'empty input');
-check(3);
 
 // 1/326 797 s apart (a real ZT703S rate), CH1 longer than CH2: the session keeps the shortest
 const frame = (ch: 0 | 1, n: number, f: (i: number) => number): Frame =>
@@ -58,18 +57,15 @@ try {
   assert.ok(!meta.some((l) => /^(capturefile|total probes|unitsize)=/.test(l)), 'no logic keys');
   assert.deepEqual(floats(two('analog-1-1-1')), ch1.volts.subarray(0, 998), 'CH1 samples, cut to 998');
   assert.deepEqual(floats(two('analog-1-2-1')), ch2.volts, 'CH2 samples');
-  check(6);
 
   // --- CH2 alone is the session's first analog channel
   const one = readBack('ch2.sr', [ch2]);
   assert.deepEqual(one('metadata').toString().split('\n').slice(4), ['samplerate=326797', 'total analog=1', 'analog1=CH2', '']);
   assert.deepEqual(floats(one('analog-1-1-1')), ch2.volts, 'CH2 samples as analog 1');
-  check(2);
 
   // --- a record slower than 1 Sa/s still states 1 Hz: the reader refuses 0
   const slow = readBack('slow.sr', [{ ...ch2, xinc: 3 }]);
   assert.ok(slow('metadata').toString().includes('\nsamplerate=1\n'), 'rate floor 1 Hz');
-  check();
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
