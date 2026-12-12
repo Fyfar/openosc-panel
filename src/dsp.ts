@@ -161,17 +161,34 @@ export type BodePt = { f: number; db: number; ph: number };
 // Impedance of the part after a known series R (Bode Impedance): CH1 before R, CH2 at the part, so H = V2/V1 and
 // Z = r·H/(1 − H). Series model: rs (ESR) + j·x; c for x < 0, l for x > 0 (else NaN); q = |x|/rs. `ok`: the range a
 // ratio measures well (|Z| ≤ 10 r: 1 − H not tiny; gain ≥ −40 dB: above the ±0.5 dB / ±1° floor).
+// `floor`: what the uncorrected CH2/CH1 gain (ε) and phase (δ) errors can move rs by. dZ = (ε + jδ)·Z·(r + Z)/r, so
+// for Z ≈ jx: |x|·(δ + ε·|x|/r); the gain term reads rs high and grows with |x|/r. First order: errs high at large |x|/r.
+// Within `ok` it holds to ~10 % (both errors at their worst, at 10 r); past 10 r it fails (5× at 37 r). `lossOk`: an `ok`
+// point with rs above the floor, so rs, q and D mean something.
 export const IMP_R = { min: 1, max: 1e6, initial: 100 }; // the known resistor, Ω (app limits, not the meter's)
-export type ZPt = { f: number; z: number; th: number; rs: number; x: number; c: number; l: number; q: number; ok: boolean };
+const IMP_ERR = { tanPh: Math.tan(Math.PI / 180), gain: 0.02 }; // uncalibrated same-range bounds (hardware.md)
+export type ZPt = { f: number; z: number; th: number; rs: number; x: number; c: number; l: number; q: number; ok: boolean; floor: number; lossOk: boolean };
 export function impedance(p: BodePt, r: number): ZPt {
   const m = 10 ** (p.db / 20), a = (p.ph * Math.PI) / 180, hr = m * Math.cos(a), hi = m * Math.sin(a);
   const dr = 1 - hr, d2 = dr * dr + hi * hi; // H / (1 − H) = H·conj(1 − H) / |1 − H|²
   const rs = (r * (hr * dr - hi * hi)) / d2, x = (r * (hi * dr + hr * hi)) / d2, w = 2 * Math.PI * p.f, z = Math.hypot(rs, x);
+  const floor = Math.abs(x) * (IMP_ERR.tanPh + (IMP_ERR.gain * Math.abs(x)) / r), ok = z <= 10 * r && p.db >= -40;
   return {
     f: p.f, z, th: (Math.atan2(x, rs) * 180) / Math.PI,
     rs, x, c: x < 0 ? -1 / (w * x) : NaN, l: x > 0 ? x / w : NaN, q: Math.abs(x) / rs,
-    ok: z <= 10 * r && p.db >= -40,
+    ok, floor, lossOk: ok && rs > floor,
   };
+}
+
+// The resistor to try instead of r: split when |Z| spans more than the `ok` window (10 r down to −40 dB ≈ r/100);
+// else the median |Z| moved into [max/10, 100·min] (every point ok, R near |Z| for the loss floor), offered when r is
+// outside that range or over 3× from it, to 2 digits. null: r is fine, or nothing swept.
+export function rHint(zs: ZPt[], r: number): { split: true } | { r: number } | null {
+  if (!zs.length) return null;
+  const s = zs.map((p) => p.z).sort((a, b) => a - b), lo = s[0], hi = s[s.length - 1];
+  if (hi > 1000 * lo) return { split: true };
+  const min = hi / 10, max = 100 * lo, best = Math.min(max, Math.max(min, s[s.length >> 1]));
+  return r < min || r > max || r > 3 * best || r < best / 3 ? { r: +best.toPrecision(2) } : null;
 }
 
 // The series resonance: the lowest f where Z's phase changes sign, found on the reactance x (same sign, but smooth

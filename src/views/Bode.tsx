@@ -17,6 +17,7 @@ export type ChartSpec = {
   id: string; title: string; scales: uPlot.Scales; axes: () => uPlot.Axis[]; series: () => uPlot.Series[];
   data: uPlot.AlignedData; marks: { f: number | null | undefined; label: string }[];
   point: (i: number) => string; delta?: (a: number, b: number) => string;
+  hover?: string; // set: with cursors off, a line under the chart reads `point` of the hovered point, else this
 };
 
 export function Bode() {
@@ -176,6 +177,8 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
   const marks = useRef(spec.marks); // read by the draw hook, so new results need no plot rebuild
   const cur = useRef<Cur>({ a: 0, b: Math.max(0, n - 1), drag: null }); // A first, B last
   const onMove = useRef(() => {}); // the readout re-renders on a drag (set by CursorReadout)
+  const hover = useRef<HTMLDivElement>(null), latest = useRef(spec); // hover text: written by uPlot, no React render
+  latest.current = spec;
   useEffect(() => { marks.current = spec.marks; plot.current?.redraw(false); }, [spec.marks]);
   const toggle = (on: boolean) => {
     cur.current = { a: 0, b: Math.max(0, n - 1), drag: null };
@@ -187,6 +190,10 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
     hooks: {
       ready: [(u) => { plot.current = u; restoreZoom(u, zoom.current, theme); if (cursors) bindCursors(u, cur.current, () => onMove.current()); }],
       draw: [(u) => drawMarks(u, marks.current, cursors ? cur.current : null)],
+      setCursor: [(u) => {
+        const s = latest.current, i = u.cursor.idx;
+        if (hover.current) hover.current.textContent = i == null || !s.data[0].length ? (s.hover ?? '') : s.point(i);
+      }],
       destroy: [(u) => { zoom.current = { theme, min: u.scales.x.min, max: u.scales.x.max }; plot.current = null; }],
     },
     scales: { x: { time: false, distr: 3, log: 10 }, ...spec.scales },
@@ -203,6 +210,7 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
     <Panel title={spec.title} right={right}>
       <Plot opts={opts} data={spec.data} className={clsx('h-[clamp(300px,52vh,620px)]', cursors && 'cursor-ew-resize')} />
       {cursors && <CursorReadout spec={spec} cur={cur} onMove={onMove} />}
+      {!cursors && spec.hover && <div ref={hover} className="mt-2 font-mono text-xs tabular-nums text-muted">{spec.hover}</div>}
       {progress !== null && (
         <div className="mt-3 h-1 overflow-hidden rounded-full bg-surface">
           <div className="h-full bg-accent transition-all" style={{ width: `${progress * 100}%` }} />

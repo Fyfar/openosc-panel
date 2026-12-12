@@ -2,7 +2,7 @@
 // part's impedance (dsp impedance). The shared layout, chart and sweep settings are Bode.tsx's.
 import { useMemo, useState } from 'react';
 import { fmtHz, fmtStable, parseSI } from '../format';
-import { IMP_R, impedance, zResonance, type ZPt } from '../dsp';
+import { IMP_R, impedance, rHint, zResonance, type ZPt } from '../dsp';
 import * as io from '../io';
 import { axis, legendValue } from '../Plot';
 import { useDev } from '../store';
@@ -19,7 +19,7 @@ export function Impedance() {
   const spec = useMemo(() => impedanceSpec(zs, res), [zs, res]);
   return (
     <BodeView spec={spec} onExport={() => exportZ(zs, r)} wiring={<Wiring />} field={<RField r={r} />}
-      results={(planned) => <Results zs={zs} res={res} planned={planned} />} limits={LIMITS} />
+      results={(planned) => <Results zs={zs} res={res} r={r} planned={planned} />} limits={LIMITS} />
   );
 }
 
@@ -59,30 +59,44 @@ function impedanceSpec(zs: ZPt[], res: { f: number; z: number } | null): ChartSp
     data: [zs.map((p) => p.f), zWhere((i) => !bad(i)), zWhere((i) => bad(i - 1) || bad(i) || bad(i + 1)), zs.map((p) => p.th)],
     marks: [{ f: res?.f, label: 'fr' }],
     point: (i) => `${fmtHz(zs[i].f, true)} · ${pointText(zs[i])}`,
+    hover: 'Hover a point (or turn on Cursors A B) for Rs, X, C or L, and D or Q.',
   };
 }
 
-// The series model: C and D for a capacitive point, L and Q for an inductive one.
+// The series model: C and D for a capacitive point, L and Q for an inductive one. Loss under the floor (dsp
+// `lossOk`) reads as bounds: the value there is the channels' error, not the part's.
 function pointText(p: ZPt) {
-  const model = p.x < 0 ? `C ${fmtStable(p.c, 'F', 4).text} · D ${(1 / p.q).toFixed(4)}` : `L ${fmtStable(p.l, 'H', 4).text} · Q ${p.q.toFixed(1)}`;
-  return `|Z| ${ohm(p.z)} · ${p.th.toFixed(1)}° · Rs ${ohm(p.rs)} · X ${ohm(p.x)} · ${model}${p.ok ? '' : ' · unreliable'}`;
+  const ax = Math.abs(p.x), two = (v: number) => +v.toPrecision(2);
+  const rs = p.lossOk ? ohm(p.rs) : `< ${ohm(p.floor, 3)}`;
+  const d = p.lossOk ? (1 / p.q).toFixed(4) : `< ${two(p.floor / ax)}`, q = p.lossOk ? p.q.toFixed(1) : `> ${two(ax / p.floor)}`;
+  const model = p.x < 0 ? `C ${fmtStable(p.c, 'F', 4).text} · D ${d}` : `L ${fmtStable(p.l, 'H', 4).text} · Q ${q}`;
+  return `|Z| ${ohm(p.z)} · ${p.th.toFixed(1)}° · Rs ${rs} · X ${ohm(p.x)} · ${model}${p.ok ? '' : ' · unreliable'}`;
 }
 
-function Results({ zs, res, planned }: { zs: ZPt[]; res: { f: number; z: number } | null; planned: number }) {
+function Results({ zs, res, r, planned }: { zs: ZPt[]; res: { f: number; z: number } | null; r: number; planned: number }) {
+  const hint = useMemo(() => rHint(zs, r), [zs, r]);
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-      <Stat label="Series resonance" value={res ? fmtHz(res.f, true) : '—'} tone="text-ch1" />
-      <Stat label="|Z| there (≈ ESR)" value={res ? ohm(res.z) : '—'} />
-      <Stat label="Reliable points" value={`${zs.filter((p) => p.ok).length} / ${zs.length}`} />
-      <Stat label="Points" value={`${zs.length} / ${planned}`} />
-    </div>
+    <>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label="Series resonance" value={res ? fmtHz(res.f, true) : '—'} tone="text-ch1" />
+        <Stat label="|Z| there (≈ ESR)" value={res ? ohm(res.z) : '—'} />
+        <Stat label="Reliable points" value={`${zs.filter((p) => p.ok).length} / ${zs.length}`} />
+        <Stat label="Points" value={`${zs.length} / ${planned}`} />
+      </div>
+      {hint && (
+        <p className="text-[11px] text-muted">
+          {'split' in hint ? '|Z| spans more than one R covers (R/100 to 10 R): split the sweep.' : `Try R ≈ ${ohm(hint.r, 2)}: R near |Z| reads |Z| and ESR best.`}
+        </p>
+      )}
+    </>
   );
 }
 
 const LIMITS = [
   'Best with R near |Z|: points over 10 R, or more than 40 dB under CH1, are drawn dimmed.',
   'The scope\'s input sits across the part: above ~100 kΩ you partly read the probe (×10 lightens it).',
-  'ESR is rough: CH2 reads ~2 % low and the channels\' phase differs slightly, uncorrected.',
+  'ESR, Q and D under the channels\' error floor (~4 % of |X| at R ≈ |X|, growing with |X|/R) read as bounds.',
+  'The meter\'s Scope calibration, DC Gain of the ranges used, raises the ~59 R ceiling and lowers that floor.',
   'AC coupled: no DC resistance point.',
 ];
 
@@ -110,7 +124,7 @@ function Wiring() {
 
 function exportZ(zs: ZPt[], r: number) {
   const cell = (v: number) => (Number.isFinite(v) ? String(+v.toPrecision(6)) : '');
-  const rows = zs.map((p) => [p.f, cell(p.z), p.th.toFixed(2), cell(p.rs), cell(p.x), cell(p.c), cell(p.l), p.ok ? 1 : 0].join(',')).join('\n');
-  const csv = `freq_hz,z_ohm,phase_deg,rs_ohm,x_ohm,c_f,l_h,reliable\n${rows}\n`;
+  const rows = zs.map((p) => [p.f, cell(p.z), p.th.toFixed(2), cell(p.rs), cell(p.x), cell(p.c), cell(p.l), p.ok ? 1 : 0, p.lossOk ? 1 : 0].join(',')).join('\n');
+  const csv = `freq_hz,z_ohm,phase_deg,rs_ohm,x_ohm,c_f,l_h,reliable,loss_ok\n${rows}\n`;
   io.download(`impedance-R${+r.toPrecision(4)}-${Date.now()}.csv`, new Blob([csv], { type: 'text/csv' }));
 }

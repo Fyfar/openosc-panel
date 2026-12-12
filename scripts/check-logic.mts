@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { angleWidth, servoDuty, servoWidth, widthAngle, arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decOptions, decProtocols, decReadFields, decRefusal, decValue, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, decMatch, parseDecCsv, parseDecRes, sbusChannels, ws2812Led } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, addStat, harmonics, pointTime, triggered, approxFreq, bodeResults, impedance, zResonance, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, interpAt, trigShift, INTERPS, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat, type Thd, type ZPt } from '../src/dsp.ts';
+import { addMeas, addStat, harmonics, pointTime, triggered, approxFreq, bodeResults, impedance, rHint, zResonance, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, interpAt, trigShift, INTERPS, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat, type Thd, type ZPt } from '../src/dsp.ts';
 import { loadRefCsv, parseFrame, parseMeas, scopeCsv, scopeData, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { genRestore, pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
@@ -320,6 +320,33 @@ const frame = (ch: 0 | 1, n: number, xinc: number, fn: (t: number) => number): F
   assert.equal(zResonance(fs.map((f) => impedance(pt(f, 0.1, -1 / (w(f) * 1e-6), 100), 100))), null, 'a capacitor alone: no crossing');
   const at = (f: number, x: number) => ({ f, x, rs: 2 }) as ZPt;
   assert.deepEqual(zResonance([at(1e3, -1), at(2e3, 0)]), { f: 2e3, z: 2 }, 'X = 0 on the last point is the resonance');
+
+  // Loss floor |x|·(tan 1° + 2 %·|x|/r): good L, unresolvable ESR, a point still `ok`.
+  const coil = impedance(pt(10_000, -1, 371, 371), 371);
+  assert.ok(coil.ok && !coil.lossOk, 'coil behind 371 Ω: reliable |Z|, loss under the floor');
+  near(coil.floor, 13.9, 0.05, 'coil behind 371 Ω: floor');
+  const far = impedance(pt(10_000, 40, 371, 10), 10);
+  assert.ok(!far.lossOk, '40 Ω ESR read behind 10 Ω: under the floor');
+  near(far.floor, 282, 0.5, 'coil behind 10 Ω: floor');
+  const cap = impedance(pt(1592, 5, -100, 100), 100);
+  assert.ok(cap.lossOk, '5 − j100 behind 100 Ω: loss resolved');
+  near(cap.floor, 3.75, 0.01, '5 − j100 behind 100 Ω: floor');
+  // The bound holds inside the window: at 5 R, CH2 0.16 dB low and 1° late move a 2 Ω ESR by less than the floor
+  // (at the 10 R edge, both errors at their worst, it is ~at the floor: an "about", not a guarantee).
+  const p0 = pt(10_000, 2, 500, 100), skewed = impedance({ ...p0, db: p0.db - 0.16, ph: p0.ph - 1 }, 100);
+  assert.ok(skewed.ok && Math.abs(skewed.rs - 2) > 10 && Math.abs(skewed.rs - 2) < skewed.floor, `10 R, 0.16 dB + 1°: rs ${skewed.rs} within floor ${skewed.floor}`);
+  // Past the window the floor fails (2 % low at 37 R: ESR 2 → ~174 Ω, floor ~113 Ω), so the point claims no loss.
+  const p1 = pt(10_000, 2, 371, 10), past = impedance({ ...p1, db: p1.db + 20 * Math.log10(0.98) }, 10);
+  assert.ok(past.rs > past.floor && !past.lossOk, `37 R: rs ${past.rs} over floor ${past.floor}, yet no loss claimed`);
+
+  // rHint: split past the 1000× window, else the median moved so every point is ok, only when r is off.
+  const zl = (...z: number[]) => z.map((v) => ({ z: v }) as ZPt);
+  assert.deepEqual(rHint([impedance(pt(1000, 10_000, 0, 10), 10)], 10), { r: 10_000 }, '10 kΩ behind 10 Ω: try 10 kΩ');
+  assert.deepEqual(rHint(zl(10, 1e3, 1e5), 100), { split: true }, '10 Ω…100 kΩ: split');
+  assert.deepEqual(rHint(zl(10, 180, 3200), 10), { r: 320 }, 'median 180 moved up to 3.2k/10');
+  assert.deepEqual(rHint(zl(240, 240, 240), 30), { r: 240 }, 'all ok at 8 R: try 240 Ω');
+  assert.equal(rHint(zl(50, 120, 300), 100), null, 'R near |Z|: no hint');
+  assert.equal(rHint([], 100), null, 'nothing swept: no hint');
 }
 
 // --- bodeTone: −6 dB / −45° with DC, non-whole periods, generator 0.1 % off the request ----
