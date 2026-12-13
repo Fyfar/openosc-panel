@@ -798,6 +798,29 @@ export function heldIdx(t: ArrayLike<number>, near: number, x: number): number |
 export const xyAxis = (vdiv: number, offsetDiv: number, px: number, divs: number) =>
   ({ at: px / 2 + (offsetDiv * px) / divs, perV: px / divs / vdiv });
 
+// The X-Y value at the pointer: the sample nearest (px, py) in canvas pixels (within maxPx, else null) picks the place
+// on the curve, and it and its time neighbours (±k samples) are averaged. One sample flickers by ±1 ADC step (±2
+// for a difference such as CH1 − CH2, owner bench 2026-12-13): neighbours in time share the place with independent
+// noise, so the mean doesn't lean toward the side of the band the pointer is on (a pixel radius would). y counts
+// down from the top. ponytail: a fixed ±k, ~1/128 of a sweep at 8192 points; fewer points (wireless) see more of it.
+const MEAN_K = 8;
+export function meanNear(vx: ArrayLike<number>, vy: ArrayLike<number>, ax: { at: number; perV: number }, ay: { at: number; perV: number }, H: number, px: number, py: number, maxPx: number, k = MEAN_K) {
+  let best = -1, d2 = maxPx * maxPx;
+  for (let i = 0; i < vx.length; i++) {
+    const dx = ax.at + vx[i] * ax.perV - px, dy = H - (ay.at + vy[i] * ay.perV) - py, d = dx * dx + dy * dy;
+    if (d <= d2) { d2 = d; best = i; }
+  }
+  if (best < 0) return null;
+  const lo = Math.max(0, best - k), hi = Math.min(vx.length - 1, best + k), n = hi - lo + 1;
+  let sx = 0, sy = 0;
+  for (let i = lo; i <= hi; i++) { sx += vx[i]; sy += vy[i]; }
+  return { x: sx / n, y: sy / n, n };
+}
+// V ÷ A at an X-Y point; NaN while |A| is under `floor` (one ADC step of current: a ratio there is noise).
+export const xyRatio = (volts: number, amps: number, floor: number) => (Math.abs(amps) < floor ? NaN : volts / amps);
+// ADC counts a division (WAV:PRE? yinc 37.5 mV at 1 V/div, ZT703S), for the current floor of MATH ÷ R.
+export const ADC_PER_DIV = 26.7;
+
 // CH1 and CH2 of one acquisition, sample for sample. Frames of two records never pair, nor PEAK frames (a
 // bucket's midpoint is no sample: the frame read before X-Y was switched on).
 export function xyPair(frames: Frame[]): [Frame, Frame] | null {
@@ -805,18 +828,30 @@ export function xyPair(frames: Frame[]): [Frame, Frame] | null {
   return x && y && !x.lo && !y.lo && x.seq === y.seq && x.volts.length === y.volts.length ? [x, y] : null;
 }
 
+// An X-Y axis: the values it plots, its scale a division and its offset (divisions). MATH comes from the same
+// pair as the channels, so a pass that doesn't pair keeps every axis on one acquisition. null: MATH not available.
+export type XySrc = 'CH1' | 'CH2' | 'MATH';
+type XyAxisData = { v: Float32Array; scale: number; offsetDiv: number };
+export function xySource(pair: [Frame, Frame], src: XySrc, ch: readonly { scale: number; offsetDiv: number }[],
+  math: { op: MathOp; scale: number; offsetDiv: number; r: number } | null): XyAxisData | null {
+  if (src !== 'MATH') { const i = src === 'CH1' ? 0 : 1; return { v: pair[i].volts, ...ch[i] }; }
+  return math && { v: mathFrame(pair[0], pair[1], math.op, math.r).volts, scale: math.scale, offsetDiv: math.offsetDiv };
+}
+
 // MATH (the meter's ui/scope/source.cpp combines per sample too): CH1 op CH2 on the pair's own time axis.
 // Samples only (xyPair): the min of a sum is not the sum of the mins. `ch` stays CH1's: unused by draw and measure.
 export type MathOp = 'ADD' | 'SUB' | 'MUL';
 const COMBINE: Record<MathOp, (x: number, y: number) => number> = { ADD: (x, y) => x + y, SUB: (x, y) => x - y, MUL: (x, y) => x * y };
-export function mathFrame(a: Frame, b: Frame, op: MathOp): Frame {
+// r: ÷ R (Ω), so CH1−CH2 over a series resistor reads its current (A), CH1×CH2 ÷ R power (W).
+export function mathFrame(a: Frame, b: Frame, op: MathOp, r = 1): Frame {
   const f = COMBINE[op], volts = new Float32Array(a.volts.length);
-  for (let i = 0; i < volts.length; i++) volts[i] = f(a.volts[i], b.volts[i]);
+  for (let i = 0; i < volts.length; i++) volts[i] = f(a.volts[i], b.volts[i]) / r;
   return { ch: a.ch, seq: a.seq, xinc: a.xinc, xorig: a.xorig, win: a.win, volts };
 }
 
-// MATH V/div (V²/div for ×): 1-2-5 over 1 mV…1 kV. Never sent, so not the firmware's VDIV_MV list.
-export const MATH_SCALES = [...[-3, -2, -1, 0, 1, 2].flatMap((e) => [1, 2, 5].map((m) => +(m * 10 ** e).toPrecision(1))), 1000];
+// MATH scale a division: 1-2-5 over 1 µ…1 k (µ for ÷ R: 1 V ÷ 1 MΩ = 1 µA). Never sent, so not the firmware's VDIV_MV list.
+export const MATH_SCALES = [...[-6, -5, -4, -3, -2, -1, 0, 1, 2].flatMap((e) => [1, 2, 5].map((m) => +(m * 10 ** e).toPrecision(1))), 1000];
+export const mathUnit = (op: MathOp | 'OFF', perR: boolean) => (op === 'MUL' ? (perR ? 'W' : 'V²') : perR ? 'A' : 'V');
 export const mathScaleNear = (x: number) =>
   MATH_SCALES.reduce((best, s) => (Math.abs(Math.log(s / x)) < Math.abs(Math.log(best / x)) ? s : best));
 

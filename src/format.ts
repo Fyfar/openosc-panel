@@ -81,6 +81,13 @@ export const dmmValueText: DmmFormat = (v, sc, extra = 0) => {
 // Powers of ten per SI prefix; both micro signs (U+00B5 micro, U+03BC Greek mu) and u.
 const PREFIX_EXP = new Map(Object.entries({ p: -12, n: -9, u: -6, 'µ': -6, 'μ': -6, m: -3, k: 3, K: 3, M: 6, G: 9 }));
 
+// A typed resistance in [lo, hi] Ω (Bode's series R, MATH ÷ R): the value, or the note refusing it.
+export function parseR(text: string, lo: number, hi: number): number | string {
+  const v = parseSI(text, 'Ω'), ohm = (x: number) => fmtStable(x, 'Ω', 1).text;
+  if (v === null) return `"${text.trim()}" is not a resistance: try 100, 4.7k or 1 kΩ.`;
+  return v < lo || v > hi ? `R must be ${ohm(lo)} to ${ohm(hi)}.` : v;
+}
+
 // Typed number: "50us", "50 µs", "1.2ms", "2e-6", "10 kHz", "-1.5 V". The unit is optional and
 // matched in any case; m is milli and M is mega (case matters only there). Null when it isn't one.
 // "4k7" is 4.7k (the prefix stands for the decimal point). Null for an overflow ("1e300G").

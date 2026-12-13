@@ -21,7 +21,7 @@ export { decDetails, decMatch, exportDecCsv, sbusChannels, ws2812Led } from './d
 export { discardSaved, restoreSaved } from './saved';
 export { clearHistory, clearPersist, clearRef, exportScope, FFT_MAX, freezeRef, heldZoom, historyOn, onHistory, loadRefCsv, resetMeasStats, resetZoom, WIRELESS_FFT_MAX, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop, screenWindow, setOverviewWidth, showHistory, shownMeas, stepHistory, zoomScope } from './scope';
 export { bodeStop, bodeSweep } from './bode';
-export { readArb, uploadArb } from './gen';
+export { curveTrace, readArb, uploadArb } from './gen';
 export { downloadFile, FOLDERS, listFolder, type DeviceFile, type Folder } from './files';
 export { choicesAt, here, linksAt, onModule } from '../transports';
 
