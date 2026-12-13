@@ -99,7 +99,12 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
   on the meter, or Spline or Linear if you prefer (Acquisition → Interpolation).
 - **XY mode:** plot CH2 against CH1 for Lissajous figures, component curves or vector art. Anything with
   two analog outputs can draw on it, like a clock face from an ESP32 driving its two DACs into CH1 and CH2.
-  Dots or lines; needs both channels on and OpenOSC 0.21.9 or newer.
+  Dots or lines; needs both channels on and OpenOSC 0.21.9 or newer. Each axis can show CH1, CH2 or MATH,
+  and hovering (or tapping) the curve reads its values there.
+- **Curve tracer:** one click turns XY into a component tester. With a resistor between CH1 and CH2, the
+  generator sweeps a diode, LED or resistor and the panel plots its current against its voltage, with
+  V ÷ I at any point. The bare generator is enough (about 0–2.6 V on the ZT703S); an external amplifier is
+  optional for larger sweeps. MATH ÷ R also turns CH1−CH2 into a current in Y-T.
 - **Keyboard shortcuts**, so your hands can stay on the probes: Space Run/Stop, S Single, ←/→ time/div,
   ↑/↓ volts/div, 1/2 pick the channel the arrows change. The keyboard icon on the scope lists them.
 
