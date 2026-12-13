@@ -2,11 +2,11 @@ import { clsx } from 'clsx';
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ONE_INPUT, oneInput } from '../device';
-import { approxFreq, stdDev, type MeasKey, type MeasStat } from '../dsp';
+import { approxFreq, mathUnit, stdDev, type MeasKey, type MeasStat } from '../dsp';
 import { fmtStable } from '../format';
 import * as io from '../io';
 import { MEAS_MAX, MEAS_PICKS, mathShown, useDev, type MeasPick, type State } from '../store';
-import { MATH_COLOR, mathUnit } from './ScopeMath';
+import { MATH_COLOR } from './ScopeMath';
 import { CH_COLOR } from '../ui';
 
 type Kind = MeasKey | 'fc';
@@ -49,11 +49,11 @@ type Src = 0 | 1 | 2;
 const split = (p: MeasPick) => [+p[0] as Src, p.slice(2) as Kind] as const;
 const srcName = (i: Src) => (i === 2 ? 'M' : `CH${i + 1}`);
 const srcColor = (i: Src) => (i === 2 ? MATH_COLOR : CH_COLOR[i]);
-const specOf = (i: Src, k: Kind, op: State['math']['op']): Spec => (i === 2 ? { ...SPECS[k], unit: mathUnit(op) } : SPECS[k]);
+const specOf = (i: Src, k: Kind, m: Pick<State['math'], 'op' | 'perR'>): Spec => (i === 2 ? { ...SPECS[k], unit: mathUnit(m.op, m.perR) } : SPECS[k]);
 // Which sources show: the channels that are on, MATH while its trace is shown.
 function useSources() {
-  const ch = useDev((st) => st.scope.ch), math = useDev(mathShown), op = useDev((st) => st.math.op);
-  return { on: [ch[0].on, ch[1].on, math], op };
+  const ch = useDev((st) => st.scope.ch), math = useDev(mathShown), m = useDev((st) => st.math);
+  return { on: [ch[0].on, ch[1].on, math], m };
 }
 
 // `exp` keeps an SI prefix (fmtStable); σ passes none and gets its own, with fewer digits.
@@ -92,7 +92,7 @@ export function MeasTable() {
   useFrameTick();
   const picks = useDev((st) => st.scopeMeas);
   const chans = useDev((st) => st.scope.ch);
-  const { on, op } = useSources();
+  const { on, m } = useSources();
   const { fcnt, qual } = useDev((st) => st.scopeStatus);
   const trigSrc = useDev((st) => st.scope.trig.src);
   const zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);
@@ -115,7 +115,7 @@ export function MeasTable() {
         </thead>
         <tbody>
           {rows.map(([ch, k]) => {
-            const id = `${ch}:${k}`, spec = specOf(ch, k, op), v = current(ch, k, fcnt), now = cell(spec, v, exps.current.get(id));
+            const id = `${ch}:${k}`, spec = specOf(ch, k, m), v = current(ch, k, fcnt), now = cell(spec, v, exps.current.get(id));
             exps.current.set(id, now.exp);
             const st = k === 'fc' ? undefined : io.scopeData.stats.get(id);
             const src = meas[ch]?.src ?? '';
@@ -158,7 +158,7 @@ const KINDS = [...new Set(MEAS_PICKS.map((p) => split(p)[1]))];
 export function MeasPicker({ onClose }: { onClose: () => void }) {
   useFrameTick();
   const picks = useDev((st) => st.scopeMeas);
-  const { on, op } = useSources();
+  const { on, m } = useSources();
   const one = oneInput(useDev((st) => st.model)); // ZT702S: no CH2 and MATH columns
   const srcs: Src[] = one ? [0] : [0, 1, 2];
   // ZT702S: CH2/MATH picks saved with a two-channel meter can't be unticked here: they don't count, and the next tick drops them.
@@ -202,7 +202,7 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
                     <td key={i} className="px-2">
                       <label className={clsx('flex items-center gap-2', !picked && full && 'opacity-40')}>
                         <input type="checkbox" checked={picked} disabled={!picked && full} onChange={() => toggle(p)} />
-                        <span className="w-[11ch] tabular-nums text-fg">{on[i] ? cell(specOf(i, k, op), current(i, k, fcnt)).text : '—'}</span>
+                        <span className="w-[11ch] tabular-nums text-fg">{on[i] ? cell(specOf(i, k, m), current(i, k, fcnt)).text : '—'}</span>
                       </label>
                     </td>
                   );

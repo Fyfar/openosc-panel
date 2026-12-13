@@ -5,11 +5,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { angleWidth, servoDuty, servoWidth, widthAngle, arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decOptions, decProtocols, decReadFields, decRefusal, decValue, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, decMatch, parseDecCsv, parseDecRes, sbusChannels, ws2812Led } from '../src/io/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, addStat, harmonics, pointTime, triggered, approxFreq, bodeResults, impedance, rHint, zResonance, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, interpAt, trigShift, INTERPS, refsFromCsv, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat, type Thd, type ZPt } from '../src/dsp.ts';
+import { addMeas, addStat, harmonics, pointTime, triggered, approxFreq, bodeResults, impedance, rHint, zResonance, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, interpAt, trigShift, INTERPS, refsFromCsv, xyAxis, xyPair, xySource, meanNear, xyRatio, type FftWindow, type Frame, type MeasStat, type Thd, type ZPt } from '../src/dsp.ts';
 import { loadRefCsv, parseFrame, parseMeas, scopeCsv, scopeData, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { genRestore, pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
-import { genDiff, parseGen } from '../src/io/gen.ts';
+import { curveTracePlan, genDiff, parseGen } from '../src/io/gen.ts';
 import { arbBlock, codesOf, fromTrace, parseArbCsv, PRESETS, presetTable, rateError } from '../src/arb.ts';
 import { initialTheme, mathBlocker, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
 import { loadPrefs, parsePrefs } from '../src/prefs.ts';
@@ -495,8 +495,43 @@ assert.deepEqual(unwrapPhase([42]), [42]);
   // The same square wave on both probes: CH1−CH2 is flat, not a band as wide as the edges.
   const sq = frame(0, 4096, 1e-6, (t) => (((t * 1000) % 1 + 1) % 1 < 0.5 ? 3.3 : 0));
   near(measure(mathFrame(sq, { ...sq, ch: 1 }, 'SUB')).vpp, 0, 0, 'common-mode square: CH1−CH2 flat');
-  assert.deepEqual([mathScaleNear(1 * 0.5), mathScaleNear(0.7), mathScaleNear(3.3), mathScaleNear(1e6), mathScaleNear(1e-9)], [0.5, 0.5, 5, 1000, 0.001], '1-2-5 steps, nearest on a log scale, clamped');
-  assert.equal(MATH_SCALES.length, 19, '1 mV/div … 1 kV/div');
+  assert.deepEqual([mathScaleNear(1 * 0.5), mathScaleNear(0.7), mathScaleNear(3.3), mathScaleNear(1e6), mathScaleNear(1e-9)], [0.5, 0.5, 5, 1000, 1e-6], '1-2-5 steps, nearest on a log scale, clamped');
+  assert.deepEqual([MATH_SCALES[0], MATH_SCALES.length, mathScaleNear(1 / 1e6), mathScaleNear(1 / 100)], [1e-6, 28, 1e-6, 0.01], '1 µ … 1 k a division: 1 V ÷ 1 MΩ and ÷ 100 Ω fit');
+  // ÷ R: CH1−CH2 over a series resistor is its current; CH1×CH2 ÷ R a power.
+  const v = (x: number) => frame(0, 4, 1e-6, () => x), cur = mathFrame(v(1.3), { ...v(1), ch: 1 }, 'SUB', 100).volts[2];
+  near(cur, 3e-3, 1e-9, 'SUB 0.3 V ÷ 100 Ω = 3 mA');
+  near(mathFrame(v(2), { ...v(3), ch: 1 }, 'MUL', 10).volts[0], 0.6, 1e-6, 'MUL 2 V × 3 V ÷ 10 Ω = 0.6 W');
+  // X-Y sources: channels with their own scale/offset; MATH from the same pair, on its scale; MATH off → null.
+  const pair: [Frame, Frame] = [v(1.3), { ...v(1), ch: 1 }], chs = [{ scale: 0.5, offsetDiv: 1 }, { scale: 0.2, offsetDiv: -2 }];
+  const mx = { op: 'SUB' as const, scale: 0.01, offsetDiv: 0.5, r: 100 };
+  const y = xySource(pair, 'MATH', chs, mx)!, x = xySource(pair, 'CH2', chs, mx)!;
+  near(y.v[1], 3e-3, 1e-9, 'MATH axis: (CH1 − CH2) ÷ R of the same pair');
+  assert.deepEqual([y.scale, y.offsetDiv, x.v[0], x.scale, x.offsetDiv], [0.01, 0.5, 1, 0.2, -2], 'each axis keeps its own scale and offset');
+  assert.equal(xySource(pair, 'MATH', chs, null), null, 'MATH not shown: no axis');
+  // The samples near the pointer, averaged, in pixels on a 100 × 80 canvas (1 V a division, 0 V at the centre).
+  const ax = xyAxis(1, 0, 100, 10), ay = xyAxis(1, 0, 80, 8), px = [0, 2, 2.2, -3], py = [0, 1, 0.8, -2];
+  assert.deepEqual([meanNear(px, py, ax, ay, 80, 50, 40, 5, 0), meanNear(px, py, ax, ay, 80, 21, 61, 5, 0), meanNear(px, py, ax, ay, 80, 95, 5, 5)],
+    [{ x: 0, y: 0, n: 1 }, { x: -3, y: -2, n: 1 }, null], 'k = 0: the nearest sample itself; none within 5 px → null');
+  const two = meanNear(px, py, ax, ay, 80, 71, 30, 5, 1)!;
+  assert.deepEqual([two.n, +two.x.toFixed(2), +two.y.toFixed(2)], [3, 1.4, 0.6], 'k = 1: the nearest (index 1) and its neighbours 0 and 2');
+  // A flat curve with ±2-code flicker (owner bench: diode off, ±0.38 mA): the pointer on the band's top edge must
+  // still read about 0, not the top samples' +2 codes.
+  // At 10 px a volt one code is 0.2 V = 2 px: the band is ±4 px, the radius 5 px, as on the bench (±5 px, 12 px).
+  const n = 400, code = 0.2, bx = Array.from({ length: n }, (_, i) => -4 + (i / n) * 8), by = Array.from({ length: n }, (_, i) => [2, -2, 0, 1, -1][i % 5] * code);
+  const edge = meanNear(bx, by, ax, ay, 80, 50, 40 - 2 * code * 10, 5)!;
+  assert.ok(Math.abs(edge.y) < code / 4, `pointer on the band's top edge: mean ${edge.y.toFixed(3)} V, a code is ${code}`);
+  assert.deepEqual([xyRatio(0.62, 4.8e-3, 1e-4).toFixed(1), Number.isNaN(xyRatio(0.2, 5e-5, 1e-4))], ['129.2', true], 'V ÷ A; under one ADC step of current: NaN');
+  assert.deepEqual([mathUnit('SUB', false), mathUnit('MUL', false), mathUnit('SUB', true), mathUnit('MUL', true), mathUnit('ADD', true)], ['V', 'V²', 'A', 'W', 'A'], 'units with and without ÷ R');
+}
+
+// --- Curve trace plan: both channels DC on one V/div and probe sized for the sweep, a triangle at 20 Hz, ~4 periods
+{
+  const st = useDev.getState(), ch = [{ ...st.scope.ch[0], coup: 'AC' as const, vdivMv: 1000, probe: 1 }, { ...st.scope.ch[1], coup: 'DC' as const, vdivMv: 200, probe: 10 }] as typeof st.scope.ch;
+  const p3 = curveTracePlan({ model: 'ZT703S', scope: { ...st.scope, ch }, gen: st.gen, mathR: 100 });
+  assert.deepEqual(p3.scope.ch.map((c) => [c.coup, c.vdivMv, c.probe, c.offsetDiv]), [['DC', 500, 1, -3], ['DC', 500, 1, -3]], 'ZT703S: 3.3 V in 7 div at ×1 → 500 mV/div, both alike');
+  assert.deepEqual([p3.gen, TIMEBASES[p3.scope.tb], p3.math.scale, p3.xyAxes], [{ shape: 'TRI', freq: 20, prof: 'CUST', low: 0, high: 4095 }, 20e-3, 5e-3, { x: 'CH2', y: 'MATH' }], 'full DAC range, 20 ms/div, 0.5 V ÷ 100 Ω = 5 mA/div');
+  const p6 = curveTracePlan({ model: 'ZT706S', scope: { ...st.scope, ch }, gen: { ...st.gen, amp: 5 }, mathR: 10 });
+  assert.deepEqual([p6.scope.ch[0].vdivMv, p6.gen, p6.math.scale], [1000, { shape: 'TRI', freq: 20 }, 0.1], 'ZT706S: 5 V amplitude → 1 V/div, amplitude left alone');
 }
 
 // --- addMeas: Welford per channel and readout; a clipped level and a missing value are left out and
@@ -729,7 +764,7 @@ assert.deepEqual(SHAPES.filter((s) => MODELS.ZT702S.maxHz[s.id] > 0).map((s) => 
 {
   // MATH: one input is the reason on a ZT702S (its CH2 reads off), ahead of "needs CH1 and CH2 on".
   const st = useDev.getState(), idn = { ...st.idn!, fw: '0.23.19-702s' }, ch = [st.scope.ch[0], { ...st.scope.ch[1], on: false }] as typeof st.scope.ch;
-  const why = (model: 'ZT702S' | 'ZT703S') => mathBlocker({ model, idn, xy: false, scope: { ...st.scope, ch } });
+  const why = (model: 'ZT702S' | 'ZT703S') => mathBlocker({ model, idn, scope: { ...st.scope, ch } });
   assert.deepEqual([why('ZT702S'), why('ZT703S')], [ONE_INPUT, 'MATH needs CH1 and CH2 on']);
 }
 // Wireless signal: the meter's own grading (signal_levels.hpp) and the panel's warning (≤ -81 dBm or a stall).
@@ -1302,7 +1337,7 @@ for (const [args, want] of [
   const good = {
     cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], scopeInterp: 'spline', persist: 65535, trendWin: 600,
     trendY: { key: 'VDC V', lo: -1, hi: 2.5 }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
-    workspace: { dmm: 'live', scope: 'trace', bode: 'impedance' }, servo: { angle: true, span: 'wide' }, bodeR: 99.2,
+    workspace: { dmm: 'live', scope: 'trace', bode: 'impedance' }, servo: { angle: true, span: 'wide' }, bodeR: 99.2, mathR: 47,
   };
   assert.deepEqual(parsePrefs(JSON.stringify(good)), { ...good, scopeFolds: ['ch1', 'acq'] }, 'prefs round trip');
   for (const raw of [null, '', 'not json', '42', 'null', '[]']) {
@@ -1310,7 +1345,7 @@ for (const [args, want] of [
   }
   const bad = {
     cursors: 'X', fftWin: 'KAISER', fftScale: 'dB', fftSpan: 'HALF', scopeFolds: ['persistence'], scopeInterp: 'cubic', persist: 2000, trendWin: 30,
-    trendY: { key: 'VDC V', lo: 2, hi: 1 }, servo: { angle: true, span: 'huge' }, bodeR: 0,
+    trendY: { key: 'VDC V', lo: 2, hi: 1 }, servo: { angle: true, span: 'huge' }, bodeR: 0, mathR: 0,
   };
   assert.deepEqual(parsePrefs(JSON.stringify(bad)), { scopeFolds: [] }, 'values this build does not offer are dropped');
   assert.deepEqual(parsePrefs('{"trendY":null}'), { trendY: null }, 'a cleared manual Y stays cleared');

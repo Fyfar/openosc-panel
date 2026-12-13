@@ -1,13 +1,13 @@
 // Bode's Impedance workspace: the same sweep through a known series R, each point's H = CH2/CH1 turned into the
 // part's impedance (dsp impedance). The shared layout, chart and sweep settings are Bode.tsx's.
-import { useMemo, useState } from 'react';
-import { fmtHz, fmtStable, parseSI } from '../format';
-import { IMP_R, impedance, rHint, zResonance, type ZPt } from '../dsp';
+import { useMemo } from 'react';
+import { fmtHz, fmtStable } from '../format';
+import { impedance, rHint, zResonance, type ZPt } from '../dsp';
 import * as io from '../io';
 import { axis, legendValue } from '../Plot';
 import { useDev } from '../store';
 import { colors } from '../theme';
-import { Refusal, Row, SiField, Stat } from '../ui';
+import { Refusal, Row, SiField, Stat, useOhms } from '../ui';
 import { BodeView, continuous, FIELD, PHASE, type ChartSpec } from './Bode';
 
 const ohm = (v: number, digits = 4) => fmtStable(v, 'Ω', digits).text;
@@ -25,14 +25,7 @@ export function Impedance() {
 
 // The known resistor: junk or a value outside IMP_R is refused with a note, the value kept.
 function RField({ r }: { r: number }) {
-  const [note, setNote] = useState<string | null>(null);
-  const commit = (text: string) => {
-    const v = parseSI(text, 'Ω');
-    if (v === null) return setNote(`"${text.trim()}" is not a resistance: try 100, 4.7k or 1 kΩ.`);
-    if (v < IMP_R.min || v > IMP_R.max) return setNote(`R must be ${ohm(IMP_R.min, 1)} to ${ohm(IMP_R.max, 1)}.`);
-    setNote(null);
-    useDev.getState().set({ bodeR: v });
-  };
+  const { note, commit } = useOhms((bodeR) => useDev.getState().set({ bodeR }));
   return (
     <>
       <Row label="Series R"><SiField label="Series resistor" value={r} fmt={(v) => ohm(v)} onCommit={commit} className={FIELD} /></Row>

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { DEC_DEFAULTS, fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
-import { emptyStats, IMP_R, MEAS_KEYS, type BodePt, type DmmStats, type FftSpan, type FftWindow, type Interp, type MathOp } from './dsp';
+import { emptyStats, IMP_R, MEAS_KEYS, type BodePt, type DmmStats, type FftSpan, type FftWindow, type Interp, type MathOp, type XySrc } from './dsp';
 import type { TcType } from './thermocouple';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
 
@@ -117,11 +117,14 @@ export type State = {
   decoder: Decoder | null; // null: not read yet on the Decoder workspace
   xy: boolean; // the scope plots CH2 against CH1 (the meter itself stays Y-T); off on every load
   xyStyle: XyStyle;
+  xyAxes: { x: XySrc; y: XySrc }; // what each X-Y axis plots (view-only, CH1/CH2 on every load)
   scopeInterp: Interp; // how the Y-T trace is drawn between samples more than a pixel apart (never sent)
   persist: Persist; // scope persistence in ms, 0 Off (app-only: the meter's own is neither read nor set)
   servo: { angle: boolean; span: ServoSpan }; // the Generator's servo tester: Width or Angle mode, angle span (view-only)
-  // MATH trace (view-only, off on every load): CH1 op CH2 on its own scale (V/div, V²/div for MUL) and position.
-  math: { op: 'OFF' | MathOp; scale: number; offsetDiv: number };
+  // MATH trace (view-only, off on every load): CH1 op CH2 on its own scale (V/div, V²/div for MUL) and position;
+  // perR: divided by mathR (A, W).
+  math: { op: 'OFF' | MathOp; scale: number; offsetDiv: number; perR: boolean };
+  mathR: number; // MATH ÷ R, Ω (view-only, prefs)
   // Record zoom (view-only, honoured only while stopped: io/scope.ts heldZoom): `len` samples from `start`
   // (fractional) of the held record `seq`, `samples` long. null: the normal screen window.
   zoom: { start: number; len: number; seq: number; samples: number } | null;
@@ -185,12 +188,11 @@ export const unsavedData = (s: State) => s.dstats.n > 0 || s.bode.running || s.b
 
 // Why MATH can't be shown now, null when it can. MATH pairs both channels of one WAV:FRAM? acquisition (as X-Y):
 // slower records come per channel, two acquisitions while running.
-export function mathBlocker(st: Pick<State, 'model' | 'scope' | 'idn' | 'xy'>): string | null {
+export function mathBlocker(st: Pick<State, 'model' | 'scope' | 'idn'>): string | null {
   if (oneInput(st.model)) return ONE_INPUT;
   if (!fwHas(st.idn?.fw, 'desktop')) return 'MATH needs firmware 0.21.9 or newer (both channels from one acquisition)';
   if (!(st.scope.ch[0].on && st.scope.ch[1].on)) return 'MATH needs CH1 and CH2 on';
-  if (st.scope.tb > XY_TB_MAX) return 'MATH needs 100 ms/div or faster';
-  return st.xy ? 'MATH is a Y-T trace' : null;
+  return st.scope.tb > XY_TB_MAX ? 'MATH needs 100 ms/div or faster' : null;
 }
 export const mathShown = (st: State) => st.math.op !== 'OFF' && !mathBlocker(st);
 
@@ -238,10 +240,11 @@ export const useDev = create<State>((set) => ({
   decoder: null,
   xy: false,
   xyStyle: 'dots',
+  xyAxes: { x: 'CH1', y: 'CH2' },
   scopeInterp: 'sinc', // the meter's default
   persist: 0,
   servo: { angle: false, span: 'std' },
-  math: { op: 'OFF', scale: 1, offsetDiv: 0 },
+  math: { op: 'OFF', scale: 1, offsetDiv: 0, perR: false },
   zoom: null,
   scopeHistory: 0,
   bodeCursors: false,
@@ -281,6 +284,7 @@ export const useDev = create<State>((set) => ({
   gen: { shape: 'SIN', freq: 1000, arbRate: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, out: false, startup: false },
   bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [], zPoints: [] },
   bodeR: IMP_R.initial,
+  mathR: IMP_R.initial,
 
   set: (p) => set(p),
   patch: (k, p) => set((s) => ({ [k]: { ...s[k], ...p } }) as Partial<State>),

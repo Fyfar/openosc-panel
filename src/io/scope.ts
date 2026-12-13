@@ -73,7 +73,8 @@ function keepRecord(got: Frame[], fresh: boolean) {
 // MATH of one pass's frames, when shown; two records, or PEAK frames: none.
 function mathOf(frames: Frame[]) {
   const pair = mathShown(get()) ? xyPair(frames) : null;
-  return pair && mathFrame(pair[0], pair[1], get().math.op as MathOp);
+  const { math, mathR } = get();
+  return pair && mathFrame(pair[0], pair[1], math.op as MathOp, math.perR ? mathR : 1);
 }
 
 // A history record with its MATH and the browser's readouts, measured once, never in the statistics.

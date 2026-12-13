@@ -1,6 +1,8 @@
 import { clsx } from 'clsx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Children, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { IMP_R } from './dsp';
+import { parseR } from './format';
 import { colors } from './theme';
 
 // For DOM styles; canvas code takes colors().ch.
@@ -33,6 +35,17 @@ export function SiField({ value, fmt, onCommit, label, inputRef, disabled, class
       className={className}
     />
   );
+}
+
+// A typed resistance (IMP_R range: Bode's series R, MATH ÷ R): apply(v) on a good one, else a note to show (Refusal).
+export function useOhms(apply: (v: number) => void) {
+  const [note, setNote] = useState<string | null>(null);
+  const commit = (text: string) => {
+    const v = parseR(text, IMP_R.min, IMP_R.max);
+    setNote(typeof v === 'string' ? v : null);
+    if (typeof v === 'number') apply(v);
+  };
+  return { note, commit };
 }
 
 // A canvas drawn by a rAF loop, never through React state: `tick` gives the values drawn (compared with ===) and the

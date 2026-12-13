@@ -17,7 +17,7 @@ import { MATH_COLOR, MathControls, MathFold, mathLabel } from './ScopeMath';
 import { ScopeHandles } from './ScopeHandles';
 import { ScopeOverview } from './ScopeOverview';
 import { PersistChip, persistPngText, PersistSection } from './ScopePersist';
-import { useShown, useXyGuard, XyControls } from './ScopeXy';
+import { useShown, useXyGuard, useXyPointer, XyBelow, XyControls, xyLabels, xyReadout, type XyPointer } from './ScopeXy';
 import { draw, hasT, hasV, type Cur, type CurLine } from './scopeCanvas';
 
 const CURSOR_OPTS: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: 'Off' }, { id: 'T', label: 'Time' }, { id: 'V', label: 'Level' }, { id: 'TV', label: 'Both' }];
@@ -48,6 +48,7 @@ export function Scope() {
   const fftCanvas = useRef<HTMLCanvasElement>(null);
   const onDrag = useRef(() => {}); // the cursor readouts follow a drag (set by Measurements)
   const panX = useRef<number | null>(null); // a pan drag's last pointer x
+  const xyp = useXyPointer(xy);
   const pans = stat === 'STOP' && !xy && shownCursors === 'OFF';
 
   const set = (p: Partial<typeof s>) => patch('scope', p);
@@ -66,7 +67,7 @@ export function Scope() {
     setToast(null);
   };
 
-  useDrawLoop(canvas, cur);
+  useDrawLoop(canvas, cur, xyp.at, xyp.line);
   useWheelZoom(canvas);
   useXyGuard();
   useScopeKeys(say, true);
@@ -75,6 +76,7 @@ export function Scope() {
   const endDrag = () => { cur.current.drag = null; panX.current = null; };
 
   const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (xyp.handle(e)) return;
     if (shownCursors === 'OFF') return pans && panDrag(e, panX);
     const r = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
@@ -112,12 +114,14 @@ export function Scope() {
             onPointerMove={onPointer}
             onPointerUp={onPointer}
             onPointerCancel={endDrag}
+            onPointerLeave={xyp.leave}
             className={clsx(canvasClass(showFft, shownCursors, xy), pans && `cursor-grab active:cursor-grabbing ${SIDEWAYS}`)}
           />
           <ChannelLabels s={s} xy={xy} refs={refs} />
           <PlotOverlay toast={toast} xy={xy} />
           {picking && <MeasPicker onClose={closePicker} />}
         </div>
+        <XyBelow line={xyp.line} />
         <ScopeOverview />
 
         {showFft && <SpectrumPanel canvas={fftCanvas} />}
@@ -160,13 +164,16 @@ const canvasClass = (short: boolean, cursors: CursorMode, xy: boolean) => clsx(
 );
 
 function ChannelLabels({ s, xy, refs }: { s: State['scope']; xy: boolean; refs: Refs }) {
-  const math = useDev((st) => (mathShown(st) ? st.math : null));
+  const m = useDev((st) => st.math), shown = useDev(mathShown), math = shown ? m : null;
+  const r = useDev((st) => st.mathR), axes = useDev((st) => st.xyAxes);
+  const labels = xy ? xyLabels({ scope: s, xyAxes: axes, math: m, mathR: r }, shown) : null;
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
-      {s.ch.map((c, i) => c.on && (
-        <span key={i} style={{ color: CH_COLOR[i] }}>{xy && (i ? 'Y ' : 'X ')}CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}</span>
+      {labels?.map((l) => <span key={l.ch} style={{ color: l.ch === 'math' ? MATH_COLOR : CH_COLOR[l.ch] }}>{l.text}</span>)}
+      {!xy && s.ch.map((c, i) => c.on && (
+        <span key={i} style={{ color: CH_COLOR[i] }}>CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}</span>
       ))}
-      {math && <span style={{ color: MATH_COLOR }}>{mathLabel(math)}</span>}
+      {!xy && math && <span style={{ color: MATH_COLOR }}>{mathLabel(math, r)}</span>}
       {!xy && refs.map((r, i) => r && <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={`Reference on CH${i + 1}'s scale`}>R{i + 1}</span>)}
       {!xy && <PersistChip />}
     </div>
@@ -182,10 +189,10 @@ function PlotTools({ onExport, refs, onRefs, say }: { onExport: (fmt: ExportFmt)
   return (
     <div className="ml-auto flex flex-wrap items-center gap-2 @max-[46rem]/bar:gap-1">
       <XyControls />
+      <MathControls />
       {!xy && <>
         <span className="flex items-center gap-1.5 text-xs text-muted" title="Cursors"><Crosshair size={13} /><SegOrSelect label="Cursors" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
-        <MathControls />
         <HistoryMenu refs={refs} onChange={onRefs} say={say} />
       </>}
       <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted pointer-coarse:hidden"><Keyboard size={15} /></span>
@@ -506,17 +513,20 @@ function useWheelZoom(ref: React.RefObject<HTMLCanvasElement | null>) {
 // it): nothing added, so nothing shown.
 const persistShown = (st: State) => st.persist !== 0 && !io.heldZoom(st) && !isRolling(st.scope);
 
-function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.RefObject<Cur>) {
+function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.RefObject<Cur>, xyAt: React.RefObject<XyPointer>, xyLine: React.RefObject<HTMLParagraphElement | null>) {
   useChangedDraw(() => {
     const st = useDev.getState(), c = ref.current!, k = cur.current;
     const math = mathShown(st), zoom = io.heldZoom(st);
     const persist = persistShown(st) ? io.scopeData.persist : null;
     const hist = io.scopeData.hist;
     return {
-      key: [io.scopeData.frames, hist, io.scopeData.refs, io.scopeData.math, math, st.math, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.scopeInterp, st.theme, persist, io.scopeData.persist.version, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio],
-      draw: () => draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: hist ? hist.math : io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? st.xyStyle : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0, persist, hist?.frames ?? null),
+      key: [io.scopeData.frames, hist, io.scopeData.refs, io.scopeData.math, math, st.math, st.mathR, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.xyAxes, xyAt.current, st.scopeInterp, st.theme, persist, io.scopeData.persist.version, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio],
+      draw: () => {
+        draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: hist ? hist.math : io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? { style: st.xyStyle, axes: st.xyAxes, math: math ? st.math : null, r: st.mathR, pointer: xyAt.current } : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0, persist, hist?.frames ?? null);
+        if (xyLine.current) xyLine.current.textContent = xyReadout();
+      },
     };
-  }, [ref, cur]);
+  }, [ref, cur, xyAt, xyLine]);
 }
 
 function fmtSps(r: number) {
@@ -551,18 +561,19 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, 
     tdivText(useDev.getState()), fmtSps(scopeStatus.srate), `${(s.mdepth / 1024).toFixed(0)}K pts`,
     `trigger ${trigText(s.trig)}`,
   ], ' · ', colors().muted);
+  const st = useDev.getState(), xyText = xy ? xyLabels(st, mathShown(st)) : [];
   s.ch.forEach((c, i) => {
     if (!c.on) return;
     const m = io.shownMeas()[i];
-    const parts = [`${xy ? (i ? 'Y ' : 'X ') : ''}CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`];
+    const parts = [xyText.find((l) => l.ch === i)?.text ?? `CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`];
     if (m) {
       parts.push(`Freq ${approxFreq(m.src) ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}`, `Vpp ${fmtStable(m.vpp, 'V', 4).text}`);
       if (m.clipped) notes.push(`CH${i + 1} clipped: Vpp reads low. Raise volts/div or move the trace.`);
     }
     add(parts, '   ', colors().ch[i]);
   });
-  const st = useDev.getState();
-  if (mathShown(st)) add([mathLabel(st.math)], ' ', colors().math);
+  const mathText = xy ? xyText.find((l) => l.ch === 'math')?.text : mathShown(st) && mathLabel(st.math, st.mathR);
+  if (mathText) add([mathText], ' ', colors().math);
   if (!xy) io.scopeData.refs.forEach((r, i) => r && add([`R${i + 1} (dashed): reference on CH${i + 1}'s scale`], ' ', colors().ch[i]));
   if (st.scopeHistory) add([`history −${st.scopeHistory} / ${io.scopeData.history.length}: an earlier frame the panel fetched, readouts from its points`], ' ', colors().accent);
   const persist = !xy && persistShown(st) ? persistPngText() : null;

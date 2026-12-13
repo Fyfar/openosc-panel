@@ -1,5 +1,6 @@
 // Signal generator: settings diff (order matters, see genDiff) and readback.
-import { arbBlocker, MODELS, SHAPES, widestShape, type GenFunc, type Model, type Shape } from '../device';
+import { arbBlocker, bodeTimebase, MODELS, SHAPES, TIMEBASES, VDIV_MV, vdiv, widestShape, type GenFunc, type Model, type Shape } from '../device';
+import { mathScaleNear } from '../dsp';
 import type { State } from '../store';
 import { arbBlock, codesOf } from '../arb';
 import { ctl, fail, finite, get, link, on, onOff, remote, set } from './core';
@@ -109,4 +110,30 @@ export async function uploadArb(codes: Uint16Array): Promise<string | null> {
   await readGen(true);
   await readArb();
   return err;
+}
+
+// X-Y curve tracer (generator → CH1 → R → CH2 → part → ground): X = CH2, Y = MATH (CH1 − CH2) ÷ R. Both channels DC on
+// one V/div, probe and offset, so their offset and gain errors cancel in CH1 − CH2 (AC would drop the sweep's DC).
+// A 20 Hz triangle over the generator's full range: slow enough that a part's capacitance doesn't open the curve
+// into a loop; 0 V three divisions below the centre, since the bare generator sweeps one direction only.
+const TRACE = { hz: 20, zeroDiv: -3, divs: 7, dacTopV: 3.3 }; // ponytail: dacTopV nominal (codes 0–4095), bench sets it
+export function curveTracePlan(st: Pick<State, 'model' | 'scope' | 'gen' | 'mathR'>) {
+  const levels = MODELS[st.model].levels, peak = levels ? TRACE.dacTopV : st.gen.amp;
+  const probe = st.scope.ch[0].probe, vdivMv = VDIV_MV.find((mv) => (mv * probe / 1000) * TRACE.divs >= peak) ?? VDIV_MV.at(-1)!;
+  const ch = st.scope.ch.map((c) => ({ ...c, coup: 'DC' as const, probe, vdivMv, offsetDiv: TRACE.zeroDiv })) as State['scope']['ch'];
+  return {
+    xyAxes: { x: 'CH2', y: 'MATH' } as const,
+    math: { op: 'SUB' as const, perR: true, scale: mathScaleNear(vdiv(ch[0]) / st.mathR), offsetDiv: TRACE.zeroDiv },
+    gen: { shape: 'TRI' as const, freq: TRACE.hz, ...(levels && { prof: 'CUST' as const, low: 0, high: 4095 }) },
+    scope: { ch, tb: TIMEBASES.indexOf(bodeTimebase(TRACE.hz)) },
+  };
+}
+// The generator isn't polled in Scope and genDiff sends only a change: read it first, so a shape changed on the
+// meter's keys still ends on the triangle. Output on/off is left as it is.
+export async function curveTrace() {
+  await readGen(true);
+  const p = curveTracePlan(get());
+  set({ xyAxes: p.xyAxes, math: p.math });
+  get().patch('gen', p.gen);
+  get().patch('scope', p.scope);
 }

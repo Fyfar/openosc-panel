@@ -4,6 +4,7 @@ import { assert, passed } from './assert.mts';
 import { sleep } from '../src/link.ts';
 import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
+import { curveTrace } from '../src/io/gen.ts';
 import { clearHistory, clearRef, exportScope, freezeRef, heldZoom, nextZoom, scopeData, scopeDiff, scopeLoop, scopeRun, scopeSingle, screenWindow, showHistory, shownMeas, stepHistory, swapGrouped, zoomScope } from '../src/io/scope.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
 import { PERSIST_INFINITE, TIMEBASES, XY_TB_MAX } from '../src/device.ts';
@@ -1229,6 +1230,28 @@ await withScope({ fft: false }, async (s) => {
   };
   const shown = await rate(false), hidden = await rate(true);
   assert.ok(hidden > 0 && hidden <= 20 && shown > 2 * hidden, `previews in 1.5 s: ${shown} shown, ${hidden} hidden`);
+}
+
+// --- Curve trace: the generator is read first, so a shape changed on the meter's keys (store still TRI from an
+// earlier read) still ends on the triangle; output on/off is never sent
+{
+  const dev = fakePort((c) => ({ 'SOUR:FUNC?': 'SINusoid', 'SOUR:FREQ?': '1000', 'SOUR:PULS:DCYC?': '50', 'OUTP?': '0', 'OUTP:STAR?': 'OFF',
+    'SOUR:LEV:PROF?': 'Dedicated', 'SOUR:LEV:LOW?': '0', 'SOUR:LEV:HIGH?': '4095', 'SOUR:SQU:DRIV?': 'FACT', 'SYST:ERR?': '0,"No error"' })[c] ?? (c.includes('?') ? 'NAN' : null));
+  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, model: 'ZT703S' });
+  await link.open(dev.port);
+  const g0 = useDev.getState().gen;
+  remote('gen', { ...g0, shape: 'TRI', freq: 20, prof: 'CUST', low: 0, high: 4095 }, true); // a stale read: the meter moved since
+  useDev.setState({ link: 'connected' });
+  const from = dev.written.length;
+  await curveTrace();
+  await until(() => dev.written.slice(from).includes('SOUR:FUNC TRIangle'), 'the triangle is sent although the store said TRI');
+  const sent = dev.written.slice(from);
+  assert.ok(sent.indexOf('SOUR:FUNC?') < sent.indexOf('SOUR:FUNC TRIangle'), `read before set: ${sent.join(' | ')}`);
+  assert.ok(sent.includes('SOUR:LEV:PROF CUSTom') && sent.includes('SOUR:FREQ 20'), `custom levels at 20 Hz: ${sent.join(' | ')}`);
+  assert.ok(!sent.some((c) => c.startsWith('OUTP ')), 'output on/off untouched');
+  assert.deepEqual([useDev.getState().xyAxes, useDev.getState().math.perR], [{ x: 'CH2', y: 'MATH' }, true], 'X CH2, Y MATH ÷ R');
+  useDev.setState({ link: 'disconnected' });
+  await link.close();
 }
 
 passed('check-scope');

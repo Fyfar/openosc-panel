@@ -3,10 +3,10 @@
 import { decidesHigh, isBand, vdiv } from '../device';
 import { eachColumn, eachJoinedPoint, joins, rolls, timeWindow, trigShift, type Frame, type Interp, type RecordWindow, type Refs } from '../dsp';
 import { colourize, PERSIST_COLS, PERSIST_ROWS, type Persistence } from '../persist';
-import type { Channel, CursorMode, State, XyStyle } from '../store';
+import type { Channel, CursorMode, State } from '../store';
 import { colors } from '../theme';
 import { fitCanvas, strokeGrid } from '../ui';
-import { drawXy } from './ScopeXy';
+import { drawXy, type XyView } from './ScopeXy';
 import { clamp } from '../format';
 
 
@@ -20,14 +20,14 @@ export const hasV = (m: CursorMode) => m === 'V' || m === 'TV';
 type MathTrace = { frame: Frame | null } & State['math'];
 type Zoom = State['zoom']; // a stopped record's (io heldZoom), else null
 
-// xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors, no references, no MATH).
+// xy: null draws Y-T, else X-Y (no markers, no cursors, no references, MATH only as an axis).
 // persist: the persistence image to draw under the references, null when off. hist: a history frame drawn in place
 // of the live one, trigger-relative like a reference (math then is its MATH); the live frame still sets the axis.
-export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null, hist: Frame[] | null) {
+export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xy: XyView | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null, hist: Frame[] | null) {
   const { g, W, H, dpr } = fitCanvas(c);
   drawGrid(g, W, H, dpr);
-  if (xyStyle) {
-    if (!drawXy(g, W, H, s, frames, xyStyle, dpr)) waiting(g, W, H, dpr);
+  if (xy) {
+    if (!drawXy(g, W, H, s, frames, xy, dpr)) waiting(g, W, H, dpr);
     return;
   }
 
