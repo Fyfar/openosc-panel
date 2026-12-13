@@ -148,18 +148,18 @@ const SCOPE_0_21_19 = [
   'WAV:SNAP', 'WAV:SOUR', 'WAV:STAR', 'WAV:STOP',
 ];
 
-async function runScope(fw: string, fft: boolean, samples?: number) {
+async function runScope(fw: string, fft: boolean, samples?: number, enough = (_sent: string[]) => true) {
   const { dev } = fakeScope(samples);
   useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft });
   await link.open(dev.port);
   runLoop('scope', scopeLoop);
-  for (const end = performance.now() + 4000; scopeData.version < 4 && performance.now() < end;) await sleep(50);
+  await until(() => scopeData.version >= 4 && enough(dev.written), `fw ${fw}: scope frames`, 15000); // loud: CI once ran out of a silent 4 s
   await stopLoop();
   await link.close();
   return dev.written;
 }
 {
-  const sent = await runScope('0.21.9', false);
+  const sent = await runScope('0.21.9', false, undefined, (w) => w.filter((c) => c === 'WAV:FRAM?').length >= 3);
   const f = scopeData.frames;
   assert.equal(f.length, 2, 'both channels from WAV:FRAM?');
   assert.ok(sent.lastIndexOf('WAV:DATA?') < sent.indexOf('WAV:FRAM?'), 'one per-channel pass for the geometry, then WAV:FRAM? only');
