@@ -93,7 +93,7 @@ function CurveTraceNote() {
         </p>
       )}
       <p>Wiring: generator → CH1 → R → CH2 → part → ground. X = CH2 (the part's voltage), Y = (CH1 − CH2) ÷ R (its current).</p>
-      <p>The bare generator sweeps one direction only (ZT703S about 0–3 V, ZT706S 0 to its amplitude); current up to its peak ÷ R. A buffer or amplifier before R is optional: larger or bipolar sweeps, no setting needed.</p>
+      <p>The bare generator sweeps one direction only (ZT703S about 0–2.6 V, ZT706S 0 to its amplitude); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.</p>
       <p>CH1, CH2 and the generator share one ground. Keep CH1 and CH2 on the same V/div; check the scope input rating and set the probe ratio for large voltages. CH1/CH2 gain mismatch reads as a small current near 0 V: the meter's DC Gain calibration lowers it.</p>
     </div>
   );

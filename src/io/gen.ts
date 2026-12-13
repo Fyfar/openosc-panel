@@ -116,7 +116,7 @@ export async function uploadArb(codes: Uint16Array): Promise<string | null> {
 // one V/div, probe and offset, so their offset and gain errors cancel in CH1 − CH2 (AC would drop the sweep's DC).
 // A 20 Hz triangle over the generator's full range: slow enough that a part's capacitance doesn't open the curve
 // into a loop; 0 V three divisions below the centre, since the bare generator sweeps one direction only.
-const TRACE = { hz: 20, zeroDiv: -3, divs: 7, dacTopV: 3.3 }; // ponytail: dacTopV nominal (codes 0–4095), bench sets it
+const TRACE = { hz: 20, zeroDiv: -3, divs: 7, dacTopV: 2.6 }; // dacTopV: ZT703S codes 0–4095 unloaded, owner bench 2026-12-13
 export function curveTracePlan(st: Pick<State, 'model' | 'scope' | 'gen' | 'mathR'>) {
   const levels = MODELS[st.model].levels, peak = levels ? TRACE.dacTopV : st.gen.amp;
   const probe = st.scope.ch[0].probe, vdivMv = VDIV_MV.find((mv) => (mv * probe / 1000) * TRACE.divs >= peak) ?? VDIV_MV.at(-1)!;
