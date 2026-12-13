@@ -1,5 +1,6 @@
 // The device's data files over MMEM (firmware docs/SCPI_DESKTOP.md, scpi/system.cpp), read-only: the
 // panel offers no delete and no upload (owner rule). MMEM reaches only these folders (else -257).
+import { t } from '../i18n';
 import { download, link } from './core';
 
 export const FOLDERS = ['SCREENSHOTS', 'LOGS', 'CAPTURES', 'DECODE', 'FRA'] as const;
@@ -18,8 +19,8 @@ export const filesIdle = () => pending;
 // a later SYST:ERR? (a toast) to find.
 async function refusal(reply: string) {
   const err = await link.q('SYST:ERR?').catch(() => '');
-  if (err.startsWith('-221')) return 'in use on the device (its Waveforms menu, or Clear waveforms running)';
-  return err || reply || 'no reply';
+  if (err.startsWith('-221')) return t('in use on the device (its Waveforms menu, or Clear waveforms running)');
+  return err || reply || t('no reply');
 }
 
 // MMEM:CAT? "F",start → total,count,"name",bytes… (FAT names hold no '"'). A name too long for one

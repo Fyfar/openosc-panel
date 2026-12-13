@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { DEC_DEFAULTS, fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
 import { emptyStats, IMP_R, MEAS_KEYS, type BodePt, type DmmStats, type FftSpan, type FftWindow, type Interp, type MathOp, type XySrc } from './dsp';
+import { t } from './i18n';
 import type { TcType } from './thermocouple';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
 
@@ -14,7 +15,7 @@ export const THEMES = [
 export type Theme = (typeof THEMES)[number]['id'];
 // 'system' (the default) follows the OS dark/light setting with Dark or Datasheet.
 export type ThemeChoice = Theme | 'system';
-export const initialTheme = (saved: string | null): ThemeChoice => THEMES.find((t) => t.id === saved)?.id ?? 'system';
+export const initialTheme = (saved: string | null): ThemeChoice => THEMES.find((theme) => theme.id === saved)?.id ?? 'system';
 export const resolveTheme = (choice: ThemeChoice, osDark: boolean): Theme =>
   choice !== 'system' ? choice : osDark ? 'dark' : 'datasheet';
 
@@ -189,10 +190,10 @@ export const unsavedData = (s: State) => s.dstats.n > 0 || s.bode.running || s.b
 // Why MATH can't be shown now, null when it can. MATH pairs both channels of one WAV:FRAM? acquisition (as X-Y):
 // slower records come per channel, two acquisitions while running.
 export function mathBlocker(st: Pick<State, 'model' | 'scope' | 'idn'>): string | null {
-  if (oneInput(st.model)) return ONE_INPUT;
-  if (!fwHas(st.idn?.fw, 'desktop')) return 'MATH needs firmware 0.21.9 or newer (both channels from one acquisition)';
-  if (!(st.scope.ch[0].on && st.scope.ch[1].on)) return 'MATH needs CH1 and CH2 on';
-  return st.scope.tb > XY_TB_MAX ? 'MATH needs 100 ms/div or faster' : null;
+  if (oneInput(st.model)) return t(ONE_INPUT);
+  if (!fwHas(st.idn?.fw, 'desktop')) return t('MATH needs firmware 0.21.9 or newer (both channels from one acquisition)');
+  if (!(st.scope.ch[0].on && st.scope.ch[1].on)) return t('MATH needs CH1 and CH2 on');
+  return st.scope.tb > XY_TB_MAX ? t('MATH needs 100 ms/div or faster') : null;
 }
 export const mathShown = (st: State) => st.math.op !== 'OFF' && !mathBlocker(st);
 

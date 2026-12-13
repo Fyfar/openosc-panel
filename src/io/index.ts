@@ -4,6 +4,7 @@
 // are cited inline.
 import { capsModel, fwHas, LINK_LABEL, nextSignal, oneInput, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
 import { stopDmmLog } from '../dmmlog';
+import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
 import { blePipe, pickBle, wifiUrl, wsPipe } from '../transports';
 import { useDev, type State } from '../store';
@@ -119,7 +120,7 @@ async function openWireless(open: () => Promise<Transport>, probe = true) {
 
 async function handshake(probe: boolean) {
   const idn = await link.identify();
-  if (!idn) { await link.close(); throw new Error('No OpenOSC reply to *IDN?'); }
+  if (!idn) { await link.close(); throw new Error(t('No OpenOSC reply to *IDN?')); }
   link.onClose = onLinkClosed;
   // par: read again before a switch that needs it (SYST:PAR?), never at connect.
   link.swapped = false;
@@ -181,7 +182,7 @@ function onLinkClosed() {
   if (!expectClose && get().link === 'connected') return void reconnect();
   void stopLoop();
   set({ link: 'disconnected' });
-  if (!expectClose) fail('Device disconnected (cable, hub or reboot).');
+  if (!expectClose) fail(t('Device disconnected (cable, hub or reboot).'));
   expectClose = false;
 }
 
@@ -193,7 +194,7 @@ async function pickPort() {
     try { await openPort(granted); return; } catch (e) {
       if (navigator.userActivation && !navigator.userActivation.isActive) {
         skipGranted = true;
-        throw new Error(`the remembered port did not answer (${errText(e)}). Click Connect again to pick a port`, { cause: e });
+        throw new Error(t('the remembered port did not answer ({error}). Click Connect again to pick a port', { error: errText(e) }), { cause: e });
       }
     }
   }
@@ -201,7 +202,7 @@ async function pickPort() {
 }
 
 export async function connect(kind: LinkKind = 'usb') {
-  if (kind === 'usb' && !navigator.serial) return fail('Web Serial is not available in this browser. Use Chrome, Edge or Firefox 151+.');
+  if (kind === 'usb' && !navigator.serial) return fail(t('Web Serial is not available in this browser. Use Chrome, Edge or Firefox 151+.'));
   set({ link: 'connecting', error: null });
   wireless = null;
   try {
@@ -217,8 +218,8 @@ export async function connect(kind: LinkKind = 'usb') {
     set({ link: 'disconnected' });
     const m = errText(e);
     if (/No port selected|cancelled the requestDevice/i.test(m)) return; // the user closed the browser's chooser
-    if (kind !== 'usb' || skipGranted) return fail(`Connect failed: ${m}.`);
-    fail(`Connect failed: ${m}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.`);
+    if (kind !== 'usb' || skipGranted) return fail(t('Connect failed: {error}.', { error: m }));
+    fail(t('Connect failed: {error}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.', { error: m }));
   }
 }
 
@@ -272,7 +273,7 @@ async function reconnect() {
   } catch {
     if (gone()) return;
     set({ link: 'disconnected' });
-    fail('Device disconnected (cable, hub or reboot).');
+    fail(t('Device disconnected (cable, hub or reboot).'));
   } finally {
     switching = false;
   }
@@ -294,7 +295,7 @@ async function reopen(old: SerialPort | null, ms: number, probe: boolean, gone: 
     skip.add(p);
     await link.close();
   }
-  throw new Error(gone() ? 'disconnected' : 'device did not come back');
+  throw new Error(gone() ? 'disconnected' : t('device did not come back'));
 }
 
 // Wi-Fi / Bluetooth: the same module again, no chooser. A refused or failed open (Wi-Fi: 409 until the module
@@ -311,7 +312,7 @@ async function reopenWireless(ms: number, probe: boolean, gone: () => boolean, f
     await link.close();
     break;
   }
-  throw new Error(gone() ? 'disconnected' : 'device did not come back');
+  throw new Error(gone() ? 'disconnected' : t('device did not come back'));
 }
 
 // A port that has just appeared can refuse to open for a moment: retry it until `ms` has passed.
@@ -371,7 +372,7 @@ async function switchProfile(want: Profile) {
     if (gone()) return;
     if (!link.closed) await link.close(); // a wireless link is still open
     set({ link: 'disconnected' });
-    fail(`Mode switch failed: ${errText(e)}. Reconnect.`);
+    fail(t('Mode switch failed: {error}. Reconnect.', { error: errText(e) }));
   } finally {
     switching = false;
   }
@@ -391,7 +392,7 @@ async function waitProfile(want: Profile, gone: () => boolean) {
     const idn = await link.identify(1);
     if (idn && identity(idn).profile === want) return void set(identity(idn));
   }
-  if (!gone()) throw new Error('the meter did not switch profile');
+  if (!gone()) throw new Error(t('the meter did not switch profile'));
 }
 
 // Over Wi-Fi / Bluetooth a profile change on the meter's keys (or SYST:PAR OFF from the console) closes nothing,
@@ -469,7 +470,7 @@ function startLoop() {
   if (lease) return; // Files (until closeFiles) or a Bode sweep holds the link
   if ((mode === 'dmm' || (mode === 'gen' && (logging || armed))) && serves('XDM1041')) runLoop('dmm', dmmLoop);
   else if (mode === 'scope' && serves('DS1052')) runLoop('scope', scopeLoop);
-  else set({ stats: `${LINK_LABEL[link.kind]} · ${profile} profile · idle` });
+  else set({ stats: t('{link} · {profile} profile · idle', { link: LINK_LABEL[link.kind], profile }) });
 }
 
 // ---------------------------------------------------------------- system
@@ -504,10 +505,10 @@ export async function setRemote(v: boolean) {
 export async function screenshot(): Promise<Blob | null> {
   try {
     const [r] = await link.run(['DISP:DATA?'], 10000);
-    if (!r.bin) { fail(`Screenshot: ${r.text}`); return null; }
+    if (!r.bin) { fail(t('Screenshot: {text}', { text: r.text ?? '' })); return null; }
     return new Blob([r.bin as BlobPart], { type: 'image/bmp' });
   } catch (e) {
-    fail(`Screenshot failed: ${errText(e)}`);
+    fail(t('Screenshot failed: {error}', { error: errText(e) }));
     return null;
   }
 }
@@ -523,7 +524,7 @@ export async function consoleSend(cmd: string) {
   try {
     if (cmd.includes('?')) {
       const [r] = await run([cmd], 10000);
-      clog(r.text ?? `<${r.bin!.length}-byte block>`);
+      clog(r.text ?? t('<{n}-byte block>', { n: r.bin!.length }));
     } else {
       const [e] = await run([cmd, 'SYST:ERR?']);
       if (!e.text?.startsWith('0,')) clog(e.text ?? '');

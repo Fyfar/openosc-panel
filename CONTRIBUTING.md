@@ -27,6 +27,8 @@ CI runs all of them on every pull request. Before you open one:
 - `npx fallow` must exit 0. Its complexity warnings don't fail CI, but a PR must not add new
   ones: `npx fallow audit --base origin/main` should report no introduced findings. Split the
   function instead of adding a `fallow-ignore` comment, or ask in the PR if a finding looks wrong.
+- User-visible text goes through `t('English text')` (see *Adding a language* in the README); `npm run check` warns about
+  texts a language lacks and never blocks a PR on them.
 - Keep it to one topic, and open an issue first for anything large.
 - Say what you tested on a real device and with which firmware, or that you had none.
 - Leave `VERSION` alone; it is bumped at release.

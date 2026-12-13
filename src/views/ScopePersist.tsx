@@ -6,12 +6,13 @@ import { isRolling, PERSIST_INFINITE, PERSISTENCES, type Persist } from '../devi
 import * as io from '../io';
 import { useDev } from '../store';
 import { Btn, Seg } from '../ui';
+import { t } from '../i18n';
 
-const short = (v: Persist) => (v === 0 ? 'Off' : v === PERSIST_INFINITE ? '∞' : `${v / 1000}`);
+const short = (v: Persist) => (v === 0 ? t('Off') : v === PERSIST_INFINITE ? '∞' : `${v / 1000}`);
 const persistText = (v: Persist) => (v === PERSIST_INFINITE ? '∞' : v < 1000 ? `${v} ms` : `${v / 1000} s`);
-const ROLL = 'Roll draws one growing record: no persistence';
-const HINT = 'Rare glitch: trigger on it (Pulse or Runt, Normal) with ∞, so every record that comes holds it.';
-const records = (n: number) => `${n} record${n === 1 ? '' : 's'}`;
+const ROLL = () => t('Roll draws one growing record: no persistence');
+const HINT = () => t('Rare glitch: trigger on it (Pulse or Runt, Normal) with ∞, so every record that comes holds it.');
+const records = (n: number) => (n === 1 ? t('1 record') : t('{n} records', { n }));
 
 // The count, polled only while shown, itself: a Clear with no record coming (Normal, no trigger) moves no frame version.
 function RecordCount() {
@@ -29,16 +30,16 @@ export function PersistSection() {
   return (
     <div className="space-y-1.5 px-2 py-1.5">
       <div className="flex items-baseline justify-between">
-        <span className="font-semibold">Persistence, s</span>
+        <span className="font-semibold">{t('Persistence, s')}</span>
         {v !== 0 && <span className="text-[11px] text-muted tabular-nums"><RecordCount /></span>}
       </div>
       <Seg size="xs" className="w-full" value={v} onChange={(persist) => useDev.getState().set({ persist })} options={PERSISTENCES.map((p) => ({
-        id: p, label: short(p), title: roll && p ? ROLL : p ? `${persistText(p)}, graded as the meter's Density Mono (its default is a flat trail): a trace seen once fades out over this time` : 'No persistence',
+        id: p, label: short(p), title: roll && p ? ROLL() : p ? t("{time}, graded as the meter's Density Mono (its default is a flat trail): a trace seen once fades out over this time", { time: persistText(p) }) : t('No persistence'),
         disabled: roll && p !== 0,
       }))} />
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-muted">{roll ? ROLL : HINT}</span>
-        <Btn onClick={io.clearPersist} disabled={v === 0} title="Empty the persistence image"><Eraser size={13} /> Clear</Btn>
+        <span className="text-[11px] text-muted">{roll ? ROLL() : HINT()}</span>
+        <Btn onClick={io.clearPersist} disabled={v === 0} title={t('Empty the persistence image')}><Eraser size={13} /> {t('Clear')}</Btn>
       </div>
     </div>
   );
@@ -50,8 +51,8 @@ export function PersistChip() {
   if (v === 0) return null;
   return (
     <span className="pointer-events-auto ml-auto flex items-center gap-1.5 text-muted">
-      <span className="tabular-nums">PERSIST {persistText(v)} · {zoomed ? 'hidden while zoomed' : <RecordCount />}</span>
-      <button onClick={io.clearPersist} title="Clear the persistence image" aria-label="Clear the persistence image" className="rounded px-1 hover:bg-surface hover:text-fg pointer-coarse:min-w-11">
+      <span className="tabular-nums">{t('PERSIST')} {persistText(v)} · {zoomed ? t('hidden while zoomed') : <RecordCount />}</span>
+      <button onClick={io.clearPersist} title={t('Clear the persistence image')} aria-label={t('Clear the persistence image')} className="rounded px-1 hover:bg-surface hover:text-fg pointer-coarse:min-w-11">
         <Eraser size={12} />
       </button>
     </span>
@@ -60,5 +61,5 @@ export function PersistChip() {
 
 export const persistPngText = () => {
   const v = useDev.getState().persist;
-  return v ? `persistence ${persistText(v)} · ${records(io.scopeData.persist.records)}` : null;
+  return v ? t('persistence {time} · {records}', { time: persistText(v), records: records(io.scopeData.persist.records) }) : null;
 };

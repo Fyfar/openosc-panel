@@ -8,10 +8,10 @@ import { mathBlocker, useDev, type State } from '../store';
 import { Refusal, SegOrSelect, SiField, Slider, Stepper, Toggle, useOhms } from '../ui';
 import { FIELD } from './Bode';
 import { Fold, useFold } from './ScopeCapture';
+import { t } from '../i18n';
 
 export const MATH_COLOR = 'var(--color-math)';
 const OP_LABEL: Record<MathOp, string> = { ADD: 'CH1+CH2', SUB: 'CH1−CH2', MUL: 'CH1×CH2' };
-const SAMPLES_HINT = 'While on, CH1 and CH2 are read as samples (as X-Y): no peak glitch capture.';
 const OPS: { id: State['math']['op']; label: string }[] = [{ id: 'OFF', label: 'Off' }, { id: 'ADD', label: '+' }, { id: 'SUB', label: '−' }, { id: 'MUL', label: '×' }];
 
 // V/div, or V²/div for ×: a plain number there, since a prefix on V² (mV²) reads like (mV)².
@@ -41,11 +41,12 @@ export function MathControls() {
   const op = useDev((st) => st.math.op);
   const why = useDev(mathBlocker);
   return (
-    <span className="flex items-center gap-1.5 text-xs text-muted" title={why ?? (op === 'OFF' ? undefined : SAMPLES_HINT)}>
+    <span className="flex items-center gap-1.5 text-xs text-muted" title={why ?? (op === 'OFF' ? undefined : t('While on, CH1 and CH2 are read as samples (as X-Y): no peak glitch capture.'))}>
       <Sigma size={13} aria-label="MATH" />
       <SegOrSelect label="MATH" value={op} onChange={choose} options={OPS.map((o) => ({
         ...o,
-        title: o.id === 'OFF' ? 'No MATH trace' : why ?? `${OP_LABEL[o.id]}. ${SAMPLES_HINT}`,
+        label: o.id === 'OFF' ? t('Off') : o.label,
+        title: o.id === 'OFF' ? t('No MATH trace') : why ?? t('{op}. While on, CH1 and CH2 are read as samples (as X-Y): no peak glitch capture.', { op: OP_LABEL[o.id] }),
         disabled: o.id !== 'OFF' && o.id !== op && !!why,
       }))} />
       {op !== 'OFF' && why && <span className="text-amber">{why}</span>}
@@ -62,8 +63,8 @@ export function MathFold() {
   return (
     <Fold title="MATH" color={MATH_COLOR} summary={`${opText(m, r)} · ${scaleText(m)}/div · ${m.offsetDiv.toFixed(2)} div`} {...fold}>
       <div className="space-y-3">
-        <Stepper label={unit === 'V' ? 'Volts/div' : `${unit}/div`} value={MATH_SCALES.indexOf(m.scale)} count={MATH_SCALES.length} display={scaleText(m)} color={MATH_COLOR} onChange={(k) => setMath({ scale: MATH_SCALES[k] })} />
-        <Slider label="Position" value={m.offsetDiv} min={-4} max={4} step={0.05} show={`${m.offsetDiv.toFixed(2)} div`} color={MATH_COLOR} onChange={(offsetDiv) => setMath({ offsetDiv })} />
+        <Stepper label={unit === 'V' ? t('Volts/div') : `${unit}/div`} value={MATH_SCALES.indexOf(m.scale)} count={MATH_SCALES.length} display={scaleText(m)} color={MATH_COLOR} onChange={(k) => setMath({ scale: MATH_SCALES[k] })} />
+        <Slider label={t('Position')} value={m.offsetDiv} min={-4} max={4} step={0.05} show={`${m.offsetDiv.toFixed(2)} div`} color={MATH_COLOR} onChange={(offsetDiv) => setMath({ offsetDiv })} />
         <PerR m={m} r={r} />
       </div>
     </Fold>
@@ -80,7 +81,7 @@ function PerR({ m, r }: { m: State['math']; r: number }) {
       <Toggle label={`÷ R (${mathUnit(op, true)})`} on={m.perR} onChange={(perR) => setMath({ perR, ...mathStart(op, perR, r) })} />
       <label className="flex items-center justify-between gap-3 text-xs">
         <span className="text-muted">R</span>
-        <SiField label="MATH resistor" value={r} fmt={ohm} onCommit={commit} className={FIELD} />
+        <SiField label={t('MATH resistor')} value={r} fmt={ohm} onCommit={commit} className={FIELD} />
       </label>
       <Refusal text={note} />
     </>

@@ -1,6 +1,7 @@
 // Device facts for ZT703S / ZT706S on OpenOSC 0.21.x, from the SCPI reference + measurements on a
 // real ZT703S. Pickers use these lists
 // because the firmware rejects off-step V/div (-222) — never offer free entry for them.
+import { N_, t } from './i18n';
 import { dmmRangeText, dmmValueText, fmtHz, type DmmFormat } from './format';
 import { tcRange, type TcType } from './thermocouple';
 
@@ -12,8 +13,8 @@ export type Profile = 'DS1052' | 'XDM1041';
 export const WORKSPACES = {
   dmm: [{ id: 'live', label: 'Live' }, { id: 'test', label: 'Test' }],
   scope: [{ id: 'trace', label: 'Trace' }, { id: 'decoder', label: 'Decoder' }],
-  gen: [{ id: 'output', label: 'Output' }, { id: 'arb', label: 'Arbitrary' }],
-  bode: [{ id: 'sweep', label: 'Sweep' }, { id: 'impedance', label: 'Impedance' }],
+  gen: [{ id: 'output', label: 'Output' }, { id: 'arb', label: N_('Arbitrary') }],
+  bode: [{ id: 'sweep', label: 'Sweep' }, { id: 'impedance', label: N_('Impedance') }],
 } as const satisfies Record<Mode, readonly { id: string; label: string }[]>;
 export type Workspace = (typeof WORKSPACES)[Mode][number]['id'];
 export const shownWorkspace = <T extends string>(list: readonly { id: T }[], saved: string | undefined): T =>
@@ -39,7 +40,10 @@ export function rssiOf(reply: string, kind: LinkKind): number | null {
 }
 // As the meter's Wireless Module menu shows it (firmware companion/signal_levels.hpp signalQuality).
 export const signalQuality = (dbm: number) => (dbm >= -60 ? 'Good' : dbm >= -75 ? 'Fair' : 'Weak');
-export const signalText = (dbm: number) => `${dbm} dBm (${signalQuality(dbm)})`;
+export const signalText = (dbm: number) => {
+  const q = signalQuality(dbm);
+  return t('{dbm} dBm ({quality})', { dbm, quality: q === 'Good' ? t('Good') : q === 'Fair' ? t('Fair') : t('Weak') });
+};
 
 // The panel's own warning, not the meter's grading: at the 2026-12-04 bench -76…-80 dBm ran clean at 16.5 dBm
 // TX while -85 dBm failed, so the meter's Weak alone would warn on a working link. A slow or lost poll counts
@@ -60,11 +64,12 @@ export function nextSignal(s: Signal, dbm: number | null, ms: number): Signal {
 // The warning while it shows, with the remedy that fits the link (TX power is a Wi-Fi setting); null otherwise.
 export function signalWarning(s: Signal, kind: LinkKind): string | null {
   if (!s.warn || s.hidden || kind === 'usb') return null;
-  const level = s.dbm === null ? '' : ` (${s.dbm} dBm)`;
   const fix = kind === 'wifi'
-    ? 'Move the meter closer to the router, or raise Wi-Fi TX power on the meter (Settings → Wireless Module).'
-    : 'Move the meter closer to this computer.';
-  return `${LINK_LABEL[kind]} link unstable${level}: the panel may freeze or drop. ${fix}`;
+    ? t('Move the meter closer to the router, or raise Wi-Fi TX power on the meter (Settings → Wireless Module).')
+    : t('Move the meter closer to this computer.');
+  return s.dbm === null
+    ? t('{link} link unstable: the panel may freeze or drop. {fix}', { link: LINK_LABEL[kind], fix })
+    : t('{link} link unstable ({dbm} dBm): the panel may freeze or drop. {fix}', { link: LINK_LABEL[kind], dbm: s.dbm, fix });
 }
 
 // The module's WebSocket answers 409 until TCP keepalive drops a half-open client: idle 15 s + 3 × 5 s
@@ -124,15 +129,15 @@ export const TRIG_TYPES: { id: Exclude<TrigType, 'VID'>; label: string }[] = [
   { id: 'SLOP', label: 'Rise/fall' },
 ];
 // What TRIG:MODE? may answer: the offered types plus Video.
-export const TRIG_READ_TYPES: TrigType[] = [...TRIG_TYPES.map((t) => t.id), 'VID'];
+export const TRIG_READ_TYPES: TrigType[] = [...TRIG_TYPES.map((x) => x.id), 'VID'];
 // TRIG:WHEN. Any is offered for Runt only; the firmware also accepts it for Pulse (measured 0.21.19).
 export type TrigWhen = 'ANY' | 'LESS' | 'GRE' | 'INS' | 'OUTS';
 // Runt and Rise/fall trigger on a band (TRIG:LEV:LOW/HIGH), the others on TRIG:EDGE:LEV.
-export const isBand = (t: TrigType) => t === 'RUNT' || t === 'SLOP';
+export const isBand = (x: TrigType) => x === 'RUNT' || x === 'SLOP';
 export const TRIG_TIME = { min: 1e-9, max: 1 }; // TRIG:TIME:LOW/UPP, seconds (TriggerSettings)
 // The band level a Runt or Rise/fall trigger decides on (firmware docs/SCOPE_TRIGGERS.md): a positive runt
 // its low, a negative one its high; a rise its high, a fall its low.
-export const decidesHigh = (t: { type: TrigType; slope: 'POS' | 'NEG' }) => (t.type === 'SLOP') === (t.slope === 'POS');
+export const decidesHigh = (x: { type: TrigType; slope: 'POS' | 'NEG' }) => (x.type === 'SLOP') === (x.slope === 'POS');
 
 // Per-model limits, from OpenOSC 0.21.7 source (generator/waveform.hpp, generator/capabilities.hpp,
 // module_wave.cpp, acquisition/interleave.hpp) and the wiki's Supported Devices / Signal Generator.
@@ -208,7 +213,7 @@ export const widthAngle = (us: number, span: ServoSpan) => {
 
 // Controls a model can't use stay on screen, disabled with one of these as the reason.
 export const oneInput = (model: Model) => MODELS[model].channels === 1;
-export const ONE_INPUT = 'The ZT702S has one input';
+export const ONE_INPUT = N_('The ZT702S has one input');
 export const SQUARE_ONLY = 'The ZT702S generator plays a square only';
 export const NO_BODE = 'Bode needs a sine generator and CH2: the ZT702S has neither';
 // AWG over SCPI: OpenOSC 0.22.1, gated at the panel's 0.22 level. null: available; else why not.
@@ -280,14 +285,14 @@ export function genHalvesScope(model: Model, g: { out: boolean; shape: GenFunc; 
   const pwm = g.shape === 'SQU' && g.prof === 'DED' && (g.drive === 'PWM' || g.freq >= 1000);
   return model === 'ZT703S' && g.out && !pwm;
 }
-export const HALVED_NOTE = 'Generator on: scope max sample rate is halved while it runs (the DAC shares the bus with the capture).';
+export const HALVED_NOTE = N_('Generator on: scope max sample rate is halved while it runs (the DAC shares the bus with the capture).');
 
 // Top of a Bode sweep: the sine limit, on the ZT706S also capped by the amplitude set.
 export const bodeMaxHz = (model: Model, volts: number, fw: string | undefined) =>
   Math.min(genMaxHz(model, fw).SIN, MODELS[model].amplitude ? sineMaxAt(volts) : Infinity);
 
 // A Bode point's timebase: at least 4 periods on the 10 divisions.
-export const bodeTimebase = (f: number) => TIMEBASES.find((t) => t * 10 >= 4 / f) ?? TIMEBASES.at(-1)!;
+export const bodeTimebase = (f: number) => TIMEBASES.find((tb) => tb * 10 >= 4 / f) ?? TIMEBASES.at(-1)!;
 
 // Estimated sweep time (s), fitted on a ZT703S (0.21.14): per point the settle plus 3 records
 // (r = 10 × the timebase at 32 768 per channel), each arriving every 2r below 1 s and r + ~1.2 s above,
@@ -313,9 +318,9 @@ export const BODE_PPD = [5, 10, 20, 50]; // preset points per decade
 export const BODE_COUNTS = [25, 50, 100, 200]; // Custom: points in the range
 const BODE_MIN_SPAN = 1.01;
 export function bodeRangeError(start: number, stop: number): string | null {
-  if (start < BODE_MIN_HZ) return `Start can't go below ${fmtHz(BODE_MIN_HZ)}.`;
-  if (start >= stop) return `Start (${fmtHz(start)}) must be below Stop (${fmtHz(stop)}).`;
-  if (stop < BODE_MIN_SPAN * start) return `Stop must be at least 1 % above Start: ${fmtHz(BODE_MIN_SPAN * start)} or more.`;
+  if (start < BODE_MIN_HZ) return t("Start can't go below {min}.", { min: fmtHz(BODE_MIN_HZ) });
+  if (start >= stop) return t('Start ({start}) must be below Stop ({stop}).', { start: fmtHz(start), stop: fmtHz(stop) });
+  if (stop < BODE_MIN_SPAN * start) return t('Stop must be at least 1 % above Start: {min} or more.', { min: fmtHz(BODE_MIN_SPAN * start) });
   return null;
 }
 
@@ -378,7 +383,7 @@ export function hazard(func: DmmFunc, v: number | null, over: boolean, topRange:
   if (func !== 'VDC' && func !== 'VAC') return null;
   const w = meter ?? FIXED, [key, unit] = KIND[func], limit = w[key];
   const live = v !== null && !over && w.on && (meter ? Math.abs(v) >= (showing ? 0.95 : 1) * limit : Math.abs(v) > limit);
-  return (over && topRange) || live ? `Hazardous voltage: above ${limit} V ${unit}` : null;
+  return (over && topRange) || live ? t('Hazardous voltage: above {limit} V {unit}', { limit, unit }) : null;
 }
 
 const PREFIX: [number, string][] = [[1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
@@ -445,8 +450,8 @@ export type DecField = { label: string; path: string } & (
 );
 const opts = (...ids: string[]): Opt[] => ids.map((id) => ({ id, label: id }));
 const CHANS: Opt[] = [{ id: 'CHAN1', label: 'CH1' }, { id: 'CHAN2', label: 'CH2' }];
-const ORDER: Opt[] = [{ id: 'LSBF', label: 'LSB first' }, { id: 'MSBF', label: 'MSB first' }];
-const IDLE: Opt[] = [{ id: 'NORM', label: 'Idle high' }, { id: 'INV', label: 'Idle low' }];
+const ORDER: Opt[] = [{ id: 'LSBF', label: N_('LSB first') }, { id: 'MSBF', label: N_('MSB first') }];
+const IDLE: Opt[] = [{ id: 'NORM', label: N_('Idle high') }, { id: 'INV', label: N_('Idle low') }];
 const VOLT = (max: number, def: number, min = -max) => ({ kind: 'volt', min, max, def }) as const;
 const BAUD = (def: number) => ({ kind: 'int', min: 50, max: 20_000_000, def }) as const;
 export const DEC_FIELDS = {
@@ -482,7 +487,7 @@ export const DEC_FIELDS = {
   hystMode: { label: 'Hysteresis', path: 'DEC:HYST:MODE', kind: 'choice', options: [{ id: 'AUTO', label: 'Auto' }, { id: 'MAN', label: 'Manual' }], def: 'AUTO' },
   hyst: { label: 'Hysteresis band', path: 'DEC:HYST', ...VOLT(100, 0.2, 0) },
   sbusPol: { label: 'Polarity', path: 'DEC:SBUS:POL', kind: 'choice', options: IDLE, def: 'INV' },
-  dshotMode: { label: 'Mode', path: 'DEC:DSHOT:MODE', kind: 'choice', options: [{ id: 'NORM', label: 'Unidirectional' }, { id: 'BID', label: 'Bidirectional' }], def: 'NORM' },
+  dshotMode: { label: 'Mode', path: 'DEC:DSHOT:MODE', kind: 'choice', options: [{ id: 'NORM', label: N_('Unidirectional') }, { id: 'BID', label: N_('Bidirectional') }], def: 'NORM' },
 } as const satisfies Record<string, DecField>;
 export type DecKey = keyof typeof DEC_FIELDS;
 type DecValues = Record<DecKey, string | number>; // a choice's keyword, else the value in V, s, % or baud
@@ -546,11 +551,11 @@ const DEC_UNIT = { int: '', volt: ' V', time: ' s', pct: ' %' };
 export function decRefusal(k: DecKey, v: number, cur: DecValues): string | null {
   const f: DecField = DEC_FIELDS[k];
   if (f.kind === 'choice') return null;
-  if (!Number.isFinite(v) || v < f.min || v > f.max) return `${f.label}: ${f.min}${DEC_UNIT[f.kind]} to ${f.max}${DEC_UNIT[f.kind]}`;
+  if (!Number.isFinite(v) || v < f.min || v > f.max) return t('{label}: {min} to {max}', { label: t(f.label), min: `${f.min}${DEC_UNIT[f.kind]}`, max: `${f.max}${DEC_UNIT[f.kind]}` });
   const steps = v / DEC_STEP[f.kind];
-  if (Math.abs(steps - Math.round(steps)) > 1e-6 * Math.max(1, Math.abs(steps))) return `${f.label}: in steps of ${DEC_STEP[f.kind]}${DEC_UNIT[f.kind]}`;
-  if (k === 'fdRate' && v < +cur.canRate) return `The FD data rate can't be below the bit rate (${cur.canRate})`;
-  if (k === 'canRate' && v > +cur.fdRate) return `The bit rate can't be above the FD data rate (${cur.fdRate}): raise that first`;
+  if (Math.abs(steps - Math.round(steps)) > 1e-6 * Math.max(1, Math.abs(steps))) return t('{label}: in steps of {step}', { label: t(f.label), step: `${DEC_STEP[f.kind]}${DEC_UNIT[f.kind]}` });
+  if (k === 'fdRate' && v < +cur.canRate) return t("The FD data rate can't be below the bit rate ({rate})", { rate: cur.canRate });
+  if (k === 'canRate' && v > +cur.fdRate) return t("The bit rate can't be above the FD data rate ({rate}): raise that first", { rate: cur.fdRate });
   return null;
 }
 

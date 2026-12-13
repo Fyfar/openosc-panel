@@ -8,6 +8,7 @@ import { colors } from '../theme';
 import { fitCanvas, strokeGrid } from '../ui';
 import { drawXy, type XyView } from './ScopeXy';
 import { clamp } from '../format';
+import { t } from '../i18n';
 
 
 // Cursor lines: time a/b and level ya/yb, normalized to the plot (0 = left / top).
@@ -93,7 +94,7 @@ function waiting(g: CanvasRenderingContext2D, W: number, H: number, dpr: number)
   g.fillStyle = colors().muted;
   g.font = `${13 * dpr}px "Geist Variable", sans-serif`;
   g.textAlign = 'center';
-  g.fillText('Waiting for a frame…', W / 2, H / 2 - 12 * dpr);
+  g.fillText(t('Waiting for a frame…'), W / 2, H / 2 - 12 * dpr);
   g.textAlign = 'start';
 }
 
@@ -113,8 +114,8 @@ function recordGaps(g: CanvasRenderingContext2D, W: number, H: number, w: Record
   const x = (k: number) => Math.max(0, Math.min(W, ((k - w.start) / w.len) * W)), a = x(w.first), b = x(w.end);
   if (a <= 0 && b >= W) return;
   const c = colors(), parts: [number, number, string[]][] = b <= 0 || a >= W
-    ? [[0, W, ['OUTSIDE RECORD', 'OUTSIDE']]]
-    : [[0, a, ['START OF RECORD', 'START']], [b, W, ['END OF RECORD', 'END']]];
+    ? [[0, W, [t('OUTSIDE RECORD'), t('OUTSIDE')]]]
+    : [[0, a, [t('START OF RECORD'), t('START')]], [b, W, [t('END OF RECORD'), t('END')]]];
   g.font = `${11 * dpr}px "Geist Mono Variable", monospace`;
   g.strokeStyle = c.muted;
   g.lineWidth = dpr;
@@ -127,7 +128,7 @@ function recordGaps(g: CanvasRenderingContext2D, W: number, H: number, w: Record
     g.fillStyle = c.grid;
     g.fillRect(x0, 0, x1 - x0, H);
     g.globalAlpha = 1;
-    const name = names.find((t) => g.measureText(t).width + 8 * dpr <= x1 - x0);
+    const name = names.find((n) => g.measureText(n).width + 8 * dpr <= x1 - x0);
     g.fillStyle = c.muted;
     if (name) g.fillText(name, (x0 + x1 - g.measureText(name).width) / 2, H / 2 - 6 * dpr);
   }
@@ -192,12 +193,12 @@ function drawMarkers(g: CanvasRenderingContext2D, W: number, H: number, s: State
     const color = colors().ch[i];
     marker(g, 0, clampY(Y(0), H), color, String(i + 1), 'right', dpr);
     if (s.trig.src !== i + 1) return;
-    const t = s.trig;
-    if (t.type === 'VID') return; // a video trigger has no level here
-    if (!isBand(t.type)) return levelLine(g, W, clampY(Y(t.level), H), color, 'T', dpr);
-    const high = decidesHigh(t);
-    levelLine(g, W, clampY(Y(t.lvHigh), H), color, high ? 'T' : 'H', dpr);
-    levelLine(g, W, clampY(Y(t.lvLow), H), color, high ? 'L' : 'T', dpr);
+    const tg = s.trig;
+    if (tg.type === 'VID') return; // a video trigger has no level here
+    if (!isBand(tg.type)) return levelLine(g, W, clampY(Y(tg.level), H), color, 'T', dpr);
+    const high = decidesHigh(tg);
+    levelLine(g, W, clampY(Y(tg.lvHigh), H), color, high ? 'T' : 'H', dpr);
+    levelLine(g, W, clampY(Y(tg.lvLow), H), color, high ? 'L' : 'T', dpr);
   });
   if (trig === null) return;
   const xTrig = trig * W;

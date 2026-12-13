@@ -8,16 +8,17 @@ import { colors } from '../theme';
 import * as io from '../io';
 import { Btn, Seg, SegOrSelect } from '../ui';
 import { mathLabel } from './ScopeMath';
+import { N_, t } from '../i18n';
 
 const STYLES: { id: XyStyle; label: string; title: string }[] = [
-  { id: 'dots', label: 'Dots', title: 'Each sample alone: no line across the jumps between strokes' },
-  { id: 'lines', label: 'Lines', title: 'Consecutive samples joined' },
+  { id: 'dots', label: N_('Dots'), title: N_('Each sample alone: no line across the jumps between strokes') },
+  { id: 'lines', label: N_('Lines'), title: N_('Consecutive samples joined') },
 ];
 
 const blocker = (s: State['scope'], fw: string | undefined, model: Model) =>
-  oneInput(model) ? ONE_INPUT
-    : !fwHas(fw, 'desktop') ? 'X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)'
-    : !(s.ch[0].on && s.ch[1].on) ? 'X-Y needs CH1 and CH2 on' : null;
+  oneInput(model) ? t(ONE_INPUT)
+    : !fwHas(fw, 'desktop') ? t('X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)')
+    : !(s.ch[0].on && s.ch[1].on) ? t('X-Y needs CH1 and CH2 on') : null;
 
 // Y-T | XY, and in XY the trace style. Entering XY does what the meter's own X-Y does (trace_move.cpp
 // XyMode::enter): Auto sweep, timebase at most 100 ms/div.
@@ -34,20 +35,20 @@ export function XyControls() {
   return (
     <>
       <Seg size="xs" value={xy ? 'XY' : 'YT'} onChange={(m) => choose(m === 'XY')} options={[
-        { id: 'YT', label: 'Y-T', title: 'Voltage over time' },
-        { id: 'XY', label: 'XY', title: why ?? 'CH2 (Y) against CH1 (X)', disabled: !!why && !xy },
+        { id: 'YT', label: 'Y-T', title: t('Voltage over time') },
+        { id: 'XY', label: 'XY', title: why ?? t('CH2 (Y) against CH1 (X)'), disabled: !!why && !xy },
       ]} />
       {xy && <>
         <AxisPicker axis="x" />
         <AxisPicker axis="y" />
-        <Seg size="xs" value={style} options={STYLES} onChange={(xyStyle) => useDev.getState().set({ xyStyle })} />
-        <Btn onClick={() => void io.curveTrace()} title={TRACE_HINT}><Activity size={13} /> <span className="@max-6xl/bar:sr-only">Curve trace</span></Btn>
+        <Seg size="xs" value={style} options={STYLES.map((o) => ({ ...o, label: t(o.label), title: t(o.title) }))} onChange={(xyStyle) => useDev.getState().set({ xyStyle })} />
+        <Btn onClick={() => void io.curveTrace()} title={t(TRACE_HINT)}><Activity size={13} /> <span className="@max-6xl/bar:sr-only">{t('Curve trace')}</span></Btn>
       </>}
     </>
   );
 }
 
-const TRACE_HINT = 'Curve trace: X = CH2, Y = MATH (CH1 − CH2) ÷ R, both channels DC on one V/div, generator triangle 20 Hz over its full range. Output on/off is left as it is.';
+const TRACE_HINT = N_('Curve trace: X = CH2, Y = MATH (CH1 − CH2) ÷ R, both channels DC on one V/div, generator triangle 20 Hz over its full range. Output on/off is left as it is.');
 
 export type XyPointer = { x: number; y: number } | null;
 
@@ -88,13 +89,13 @@ function CurveTraceNote() {
     <div className="space-y-0.5 text-[11px] text-muted">
       {!out && (
         <p className="flex flex-wrap items-center gap-2 text-amber">
-          Generator output is off: its terminal carries a 1 kHz square, not the sweep.
-          <Btn tone="amber" onClick={() => useDev.getState().patch('gen', { out: true })}>Output on</Btn>
+          {t('Generator output is off: its terminal carries a 1 kHz square, not the sweep.')}
+          <Btn tone="amber" onClick={() => useDev.getState().patch('gen', { out: true })}>{t('Output on')}</Btn>
         </p>
       )}
-      <p>Wiring: generator → CH1 → R → CH2 → part → ground. X = CH2 (the part's voltage), Y = (CH1 − CH2) ÷ R (its current).</p>
-      <p>The bare generator sweeps one direction only (ZT703S about 0–2.6 V, ZT706S 0 to its amplitude); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.</p>
-      <p>CH1, CH2 and the generator share one ground. Keep CH1 and CH2 on the same V/div; check the scope input rating and set the probe ratio for large voltages. CH1/CH2 offset and gain mismatch read as current that isn't there: run the meter's Scope Zero and DC Gain calibration for both channels at the V/div in use. Read V ÷ I toward the top of the sweep.</p>
+      <p>{t("Wiring: generator → CH1 → R → CH2 → part → ground. X = CH2 (the part's voltage), Y = (CH1 − CH2) ÷ R (its current).")}</p>
+      <p>{t("The bare generator sweeps one direction only (ZT703S about 0–2.6 V, ZT706S 0 to its amplitude); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.")}</p>
+      <p>{t("CH1, CH2 and the generator share one ground. Keep CH1 and CH2 on the same V/div; check the scope input rating and set the probe ratio for large voltages. CH1/CH2 offset and gain mismatch read as current that isn't there: run the meter's Scope Zero and DC Gain calibration for both channels at the V/div in use. Read V ÷ I toward the top of the sweep.")}</p>
     </div>
   );
 }
@@ -102,13 +103,13 @@ function CurveTraceNote() {
 // X or Y: CH1, CH2 or MATH. MATH only while it is on and available (the MATH control's reason otherwise).
 function AxisPicker({ axis }: { axis: 'x' | 'y' }) {
   const axes = useDev((st) => st.xyAxes);
-  const why = useDev((st) => (st.math.op === 'OFF' ? 'Turn MATH on to plot it' : mathBlocker(st)));
+  const why = useDev((st) => (st.math.op === 'OFF' ? t('Turn MATH on to plot it') : mathBlocker(st)));
   const name = axis.toUpperCase();
   return (
-    <SegOrSelect label={`${name} source`} value={axes[axis]} onChange={(src) => useDev.getState().set({ xyAxes: { ...axes, [axis]: src } })} options={[
-      { id: 'CH1', label: `${name} CH1`, title: `CH1 on ${name}` },
-      { id: 'CH2', label: `${name} CH2`, title: `CH2 on ${name}` },
-      { id: 'MATH', label: `${name} M`, title: why ?? `MATH on ${name}`, disabled: !!why },
+    <SegOrSelect label={t('{axis} source', { axis: name })} value={axes[axis]} onChange={(src) => useDev.getState().set({ xyAxes: { ...axes, [axis]: src } })} options={[
+      { id: 'CH1', label: `${name} CH1`, title: t('CH1 on {axis}', { axis: name }) },
+      { id: 'CH2', label: `${name} CH2`, title: t('CH2 on {axis}', { axis: name }) },
+      { id: 'MATH', label: `${name} M`, title: why ?? t('MATH on {axis}', { axis: name }), disabled: !!why },
     ]} />
   );
 }

@@ -1,6 +1,7 @@
 // Shared I/O plumbing: the one Link, command batches with error check, device → store
 // without echo, and loop control. Instrument modules build on this; index.ts wires them up.
 import type { Profile } from '../device';
+import { t } from '../i18n';
 import { headOf, Link, type Line } from '../link';
 import { useDev, type State } from '../store';
 
@@ -35,17 +36,17 @@ export function fail(msg: string) {
 const isGen = (c: Line) => /^(SOUR|OUTP)/i.test(headOf(c)) && !headOf(c).includes('?');
 const ctlMs = () => (link.kind === 'usb' ? 3000 : 6000);
 export async function ctl(cmds: Line[], timeout = ctlMs(), quiet = false): Promise<string | null> {
-  if (link.closed) return 'not connected';
+  if (link.closed) return t('not connected');
   if (cmds.some(isGen)) timeout = Math.max(timeout, 8000);
   const opc = get().model === 'ZT706S';
   try {
     const out = await link.texts(['*CLS', ...cmds.flatMap((c) => (opc && isGen(c) ? [c, '*OPC?'] : [c])), 'SYST:ERR?'], timeout);
     const err = out.at(-1)!;
-    if (!err.startsWith('0,')) { if (!quiet) fail(`${cmds.map(headOf).join('; ')} → ${err}`); return err; }
+    if (!err.startsWith('0,')) { if (!quiet) fail(t('{cmds} → {err}', { cmds: cmds.map(headOf).join('; '), err })); return err; }
     return null;
   } catch (e) {
-    if (!link.closed && !quiet) fail(`${cmds.map(headOf).join('; ')} failed: ${errText(e)}`);
-    return errText(e) || 'failed';
+    if (!link.closed && !quiet) fail(t('{cmds} failed: {error}', { cmds: cmds.map(headOf).join('; '), error: errText(e) }));
+    return errText(e) || t('failed');
   }
 }
 
@@ -76,7 +77,7 @@ export const current = (id: number) => id === loopId;
 
 export function runLoop(name: string, body: (id: number) => Promise<void>) {
   const id = ++loopId;
-  loopP = body(id).catch((e) => { if (!link.closed) fail(`${name} loop stopped: ${errText(e)}`); });
+  loopP = body(id).catch((e) => { if (!link.closed) fail(t('{name} loop stopped: {error}', { name, error: errText(e) })); });
 }
 
 // Ends the running loop and waits for its `finally` (the scope releases its held frame).

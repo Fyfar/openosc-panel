@@ -1,6 +1,7 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
 import { fwHas, isBand, isRolling, LINK_LABEL, oneInput, PERSIST_INFINITE, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
 import { addMeas, mathFrame, type MathOp, measure, phaseDelay, pretrigIdx, refsFromCsv, trigShift, xyPair, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
+import { t } from '../i18n';
 import { sleep, swapChan, type Reply, type Run } from '../link';
 import { addRecord, clearPersistence, newPersistence } from '../persist';
 import { sigrokSession } from '../srzip';
@@ -508,7 +509,7 @@ export function parseFrame(bin: Uint8Array, swapped = false): Frame[] {
   let at = 0;
   const line = () => {
     const i = bin.indexOf(0x0a, at);
-    if (i < 0) throw new Error('WAV:FRAM? header cut short');
+    if (i < 0) throw new Error(t('WAV:FRAM? header cut short'));
     const text = dec.decode(bin.subarray(at, i));
     at = i + 1;
     return text;
@@ -522,7 +523,7 @@ export function parseFrame(bin: Uint8Array, swapped = false): Frame[] {
   }
   return heads.map(({ ch, pre }) => {
     const n = pre.points * (pre.type === 1 ? 2 : 1), bytes = bin.subarray(at, at + n);
-    if (bytes.length < n) throw new Error('WAV:FRAM? data cut short');
+    if (bytes.length < n) throw new Error(t('WAV:FRAM? data cut short'));
     at += n;
     return toFrame(ch, seq, pre, bytes);
   });
@@ -635,7 +636,7 @@ export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = fals
     const w = full ? { first: 0, end: rec.points, start: 0, len: rec.points } : screenWindow(rec.points, rec.xinc, rec.xorig, get().scope, heldZoom(get()));
     const n = pts, stride = strideOf(w.end - w.first, n), pk = peak && desktop() && stride > 1;
     const [data, seq] = await wavRun([`WAV:STAR ${w.first + 1}`, `WAV:STOP ${w.end}`, `WAV:POIN ${n}`, ...modeCmd(pk), 'WAV:DATA?', 'WAV:SEQ?'], timeout, run);
-    if (!data.bin) throw new Error(`WAV:DATA? gave "${data.text}"`);
+    if (!data.bin) throw new Error(t('WAV:DATA? gave "{text}"', { text: data.text ?? '' }));
     const p = { ...rec, type: pk ? 1 : 0, xinc: rec.xinc * stride, xorig: rec.xorig + rec.xinc * w.first };
     return { ...toFrame(i, +(seq.text ?? 0), p, data.bin), win: { ...w, interval: rec.xinc } };
   };
@@ -680,9 +681,9 @@ async function fetchFrame(geo: Geo, pts: number, peak: boolean, view = false, ea
   // timebase keeps the key but samples at another rate (bench 0.30.0: 620 → 40 ns). Read it again (livePass).
   const xinc = geo.interval * strideOf(w.end - w.first, pts);
   const framesOf = (r: Reply) => {
-    if (!r.bin) throw new Error(`${read.at(-1)} gave "${r.text}"`);
+    if (!r.bin) throw new Error(t('{cmd} gave "{text}"', { cmd: String(read.at(-1)), text: r.text ?? '' }));
     const frames = parseFrame(r.bin, link.swapped);
-    if (frames.some((f) => Math.abs(f.xinc / xinc - 1) > 0.01)) throw new Error('the record changed its sample interval');
+    if (frames.some((f) => Math.abs(f.xinc / xinc - 1) > 0.01)) throw new Error(t('the record changed its sample interval'));
     return frames.map((f) => ({ ...f, win: { ...w, interval: geo.interval } }));
   };
   let left = n;
@@ -709,7 +710,7 @@ async function reread(geo: Geo, got: Frame[], w: ReturnType<typeof screenWindow>
   const xorig = geo.origin0 + geo.interval * w.first;
   return got.map((f, k) => {
     const bin = r[k].bin;
-    if (!bin || !f.scale) throw new Error(`WAV:DATA? gave "${r[k].text}"`);
+    if (!bin || !f.scale) throw new Error(t('WAV:DATA? gave "{text}"', { text: r[k].text ?? '' }));
     const p = { type: pk ? 1 : 0, points: bin.length, xinc: geo.interval * stride, xorig, ...f.scale };
     return { ...toFrame(f.ch, f.seq, p, bin), win: { ...w, interval: geo.interval } };
   });
@@ -832,14 +833,14 @@ export async function scopeLoop(id: number) {
 
 function showStats(st: Live) {
   if (st.decoder) {
-    set({ stats: `${LINK_LABEL[link.kind]} · decoder ${((st.winN * 1000) / (now() - st.winT)).toFixed(1)} checks/s · errors ${get().errors}` });
+    set({ stats: t('{link} · decoder {rate} checks/s · errors {errors}', { link: LINK_LABEL[link.kind], rate: ((st.winN * 1000) / (now() - st.winT)).toFixed(1), errors: get().errors }) });
     st.winN = 0;
     st.winT = now();
     return;
   }
   const pct = st.seen ? Math.round((100 * st.seen) / (st.seen + st.missed)) : 100;
-  const how = st.viewN ? `VIEW ${livePts()} pairs/ch · ${Math.round((100 * st.viewN) / st.winN)}% of frames` : st.how;
-  set({ stats: `${LINK_LABEL[link.kind]} · ${((st.winN * 1000) / (now() - st.winT)).toFixed(1)} fps · ${pct}% frames seen · ${how} · errors ${get().errors}` });
+  const how = st.viewN ? t('VIEW {pts} pairs/ch · {pct}% of frames', { pts: livePts(), pct: Math.round((100 * st.viewN) / st.winN) }) : st.how;
+  set({ stats: t('{link} · {fps} fps · {pct}% frames seen · {how} · errors {errors}', { link: LINK_LABEL[link.kind], fps: ((st.winN * 1000) / (now() - st.winT)).toFixed(1), pct, how, errors: get().errors }) });
   st.winN = st.viewN = 0;
   st.winT = now();
 }
@@ -1088,8 +1089,8 @@ export function scopeAuto(): Promise<string> {
     const before = key();
     const err = await ctl(['AUToscale', '*OPC?'], 60000);
     await readScope(true, true, true).catch(() => {});
-    if (err) return 'Auto setup failed';
-    return key() === before ? 'Auto found no new settings — check the device screen' : 'Auto setup applied';
+    if (err) return t('Auto setup failed');
+    return key() === before ? t('Auto found no new settings — check the device screen') : t('Auto setup applied');
   });
 }
 
@@ -1105,7 +1106,7 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
     try {
       const got: Frame[] = [];
       for (const i of chans) got.push(await fetchChannel(i, 0, 30000, true, false, run));
-      if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error('channels came from different frames');
+      if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error(t('channels came from different frames'));
       return got;
     } finally {
       if (wasRunning) await run([get().scope.sweep === 'SING' ? 'SING' : 'RUN'], 1500).catch(() => {});
@@ -1149,7 +1150,7 @@ export function exportScope(fmt: 'csv' | 'sr') {
       const blob = fmt === 'csv' ? await scopeCsvBlob(got) : new Blob([sigrokSession(got)], { type: 'application/octet-stream' });
       download(`scope-${Date.now()}.${fmt}`, blob);
     } catch (e) {
-      fail(`${fmt === 'csv' ? 'CSV' : '.sr'} export failed: ${errText(e)}`);
+      fail(t('{format} export failed: {error}', { format: fmt === 'csv' ? 'CSV' : '.sr', error: errText(e) }));
     }
   });
 }

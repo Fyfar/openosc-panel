@@ -18,6 +18,20 @@ const noFonts: Plugin = {
   load: (id) => (id === NO_FONTS ? '' : null),
 };
 
+// Languages (src/i18n/lang/<id>.json): the web build publishes each as lang/<id>.json, which the app and the module's
+// page fetch (src/i18n/loader.ts); the single file has them all inside instead (loader-inline.ts, reached only when MODE is 'single').
+type Fs = { readdirSync(dir: URL): string[]; readFileSync(file: URL): Uint8Array };
+const { readdirSync, readFileSync } = (globalThis as unknown as { process: { getBuiltinModule(id: 'node:fs'): Fs } }).process.getBuiltinModule('node:fs'); // no @types/node here
+const LANG_DIR = new URL('./src/i18n/lang/', import.meta.url);
+const languageFiles: Plugin = {
+  name: 'language-files',
+  generateBundle() {
+    for (const f of readdirSync(LANG_DIR).filter((n) => n.endsWith('.json'))) {
+      this.emitFile({ type: 'asset', fileName: `lang/${f}`, source: readFileSync(new URL(f, LANG_DIR)) });
+    }
+  },
+};
+
 // Debugging only (`npm run dev`, no build has it): the module refuses a WebSocket from http://localhost (403), so
 // /scpi is proxied to it with the Origin it accepts. `OPENOSC_HOST=192.168.4.1 npm run dev` for another address.
 // Node's lookup of openosc.local waits ~5 s for an IPv6 answer the module never sends (measured), longer than
@@ -36,7 +50,8 @@ export default defineConfig(async ({ mode, command }) => {
   return {
     base: './',
     server: command === 'serve' ? { proxy: await moduleProxy(mode) } : {},
-    plugins: [react(), tailwindcss(), oneFile && single, mode === 'bundle' && noFonts],
+    define: { __PANEL_REMOTE__: mode === 'bundle' },
+    plugins: [react(), tailwindcss(), oneFile && single, mode === 'bundle' && noFonts, !oneFile && languageFiles],
     build: oneFile ? { outDir: `dist/${mode}`, copyPublicDir: false } : {},
   };
 });
