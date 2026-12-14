@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import {
   Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
+  Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -13,6 +13,7 @@ import { setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { setTheme } from './theme';
 import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
 import { FilesDialog } from './views/Files';
+import { CalDialog } from './views/ScopeCal';
 import version from '../VERSION?raw';
 import { Dmm } from './views/Dmm';
 import { DmmTest } from './views/DmmTest';
@@ -80,6 +81,7 @@ export function App() {
       <StatusBar />
       {shot && <ScreenshotDialog />}
       {lease === 'files' && <FilesDialog />}
+      {lease === 'cal' && <CalDialog />}
       <ErrorToast />
       <UpdateToast />
     </div>
@@ -169,13 +171,19 @@ function LinkStatus() {
 }
 
 function MoreMenu() {
-  const fw = useDev((s) => s.idn?.fw), lease = useDev((s) => s.lease);
+  const fw = useDev((s) => s.idn?.fw), lease = useDev((s) => s.lease), mode = useDev((s) => s.mode), via = useDev((s) => s.via);
   return (
     <Menu id="more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-60 text-sm">
       <MenuItem onClick={() => void io.deviceInfo()}><Info size={14} /> {t('Device info & diagnostics')}</MenuItem>
       {fwHas(fw, 'desktop')
         ? <MenuItem disabled={lease !== null} onClick={() => void io.openFiles()}><FolderOpen size={14} /> {t('Files (screenshots, logs…)')}</MenuItem>
         : <MenuItem disabled><FolderOpen size={14} /> {t('Files: needs firmware {fw}', { fw: FW.desktop })}</MenuItem>}
+      {/* A calibration run starves the Wireless Module of the meter (no SCPI reply until it ends): USB only. */}
+      {mode === 'scope' && (!fwHas(fw, 'v023')
+        ? <MenuItem disabled><Ruler size={14} /> {t('Scope calibration: needs firmware {fw}', { fw: FW.v023 })}</MenuItem>
+        : via !== 'usb'
+          ? <MenuItem disabled><Ruler size={14} /> {t('Scope calibration: connect over USB')}</MenuItem>
+          : <MenuItem disabled={lease !== null} onClick={() => void io.openCal()}><Ruler size={14} /> {t('Scope calibration')}</MenuItem>)}
       <MenuItem danger onClick={() => void io.disconnect()}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
     </Menu>
   );
