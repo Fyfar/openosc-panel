@@ -12,7 +12,7 @@ import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, REC_MAX, type Trace } from '../recording';
 import { useDev, type Cond, type SaveOff, type State } from '../store';
 import { colors } from '../theme';
-import { t } from '../i18n';
+import { N_, t } from '../i18n';
 import { Btn, Panel, Refusal, Row, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from '../ui';
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
@@ -136,7 +136,7 @@ function secondaryText(sec: number | null, func: DmmFunc, tc: TcType | null): st
   return tc ? `${(sec * 1000).toFixed(3)} mV` : String(sec);
 }
 
-const HOLD_LABEL = { MAN: 'Manual', DEL: 'Delay', STAB: 'Stable', AUTO: 'Auto' };
+const HOLD_LABEL = { MAN: N_('Manual'), DEL: N_('Delay'), STAB: N_('Stable'), AUTO: 'Auto' };
 
 function HoldPanel() {
   const dmm = useDev((s) => s.dmm);
@@ -710,7 +710,7 @@ function CondRow({ label, c, sc, disabled, onChange }: { label: string; c: Cond 
   );
 }
 
-const NOT_SAVED: Record<SaveOff, string> = { unavailable: 'storage unavailable', full: 'storage full', 'other-tab': 'another tab holds the saved recording', failed: 'storage error' };
+const NOT_SAVED: Record<SaveOff, string> = { unavailable: N_('storage unavailable'), full: N_('storage full'), 'other-tab': N_('another tab holds the saved recording'), failed: N_('storage error') };
 
 // Whether the recording would survive a reload.
 function SaveStatus() {

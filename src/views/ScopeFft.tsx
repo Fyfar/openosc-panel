@@ -26,34 +26,34 @@ type Level = {
 const db = (ratio: number) => 20 * Math.log10(ratio + 1e-12);
 const dbText = (unit: string, digits = 1) => (v: number) => `${v.toFixed(digits)} ${unit}`;
 const LEVEL: Record<FftScale, Level> = {
-  DBV: { name: 'dBV rms', lines: 5, range: () => [20, -80], tick: dbText('dBV', 0), value: (a) => db(a / Math.SQRT2), text: dbText('dBV'), delta: dbText('dB') },
-  DBFS: { name: 'dBFS (0 = ±4 div)', lines: 5, range: () => [0, -100], tick: dbText('dBFS', 0), value: (a, fs) => db(a / fs), text: dbText('dBFS'), delta: dbText('dB') },
-  LIN: { name: 'V peak', lines: 4, range: (fs) => [fs, 0], tick: fmtVolt, value: (a) => a, text: fmtVolt, delta: fmtVolt },
+  DBV: { name: N_('dBV rms'), lines: 5, range: () => [20, -80], tick: dbText('dBV', 0), value: (a) => db(a / Math.SQRT2), text: dbText('dBV'), delta: dbText('dB') },
+  DBFS: { name: N_('dBFS (0 = ±4 div)'), lines: 5, range: () => [0, -100], tick: dbText('dBFS', 0), value: (a, fs) => db(a / fs), text: dbText('dBFS'), delta: dbText('dB') },
+  LIN: { name: N_('V peak'), lines: 4, range: (fs) => [fs, 0], tick: fmtVolt, value: (a) => a, text: fmtVolt, delta: fmtVolt },
 };
 
 const count = (n: number) => n.toLocaleString('en-US');
 const NOTE: Record<FftNote, string> = {
-  partial: 'Analysing the middle {n} % of the screen. For all of it: Analyze → Acquisition → Deep memory → "Longer record" on the device.',
+  partial: N_('Analysing the middle {n} % of the screen. For all of it: Analyze → Acquisition → Deep memory → "Longer record" on the device.'),
   partialLink: `Analysing the middle {a} of the {s} on screen (${count(io.WIRELESS_FFT_MAX)} samples over {link} while running; stopped or over USB up to ${count(io.FFT_MAX)}).`,
-  clipped: 'Signal clipped: some peaks are false. Raise volts/div or move the trace.',
-  small: 'Signal small: weak peaks may be false. Lower volts/div.',
-  few: 'Too few samples: use a slower timebase.',
-  low: 'Strongest signal too low to measure: use a slower timebase.',
-  limit: 'Strongest signal at the frequency limit: use a faster timebase.',
-  periods: '≈ Fewer than 5 periods in the analysed part: the level is rough. A slower timebase helps.',
-  rect: '≈ Rect window: values are rough. Use Hann for most signals.',
-  beyond: 'Strongest peak is outside the view: choose Full.',
+  clipped: N_('Signal clipped: some peaks are false. Raise volts/div or move the trace.'),
+  small: N_('Signal small: weak peaks may be false. Lower volts/div.'),
+  few: N_('Too few samples: use a slower timebase.'),
+  low: N_('Strongest signal too low to measure: use a slower timebase.'),
+  limit: N_('Strongest signal at the frequency limit: use a faster timebase.'),
+  periods: N_('≈ Fewer than 5 periods in the analysed part: the level is rough. A slower timebase helps.'),
+  rect: N_('≈ Rect window: values are rough. Use Hann for most signals.'),
+  beyond: N_('Strongest peak is outside the view: choose Full.'),
   thdSmall: `THD needs a larger trace (${THD_MIN_PP_CODES} ADC codes peak-to-peak, about 3 divisions): lower volts/div.`,
   thdLimit: 'THD: the 2nd harmonic is above the frequency limit. Use a faster timebase.',
 };
 
 const HELP: [head: string, text: string][] = [
-  ['', 'One channel, the samples across the screen, about twice a second.'],
-  ['Highest frequency', 'is half the sample rate; anything above shows at a false frequency. A real peak stays put when time/div changes.'],
-  ['Detail', 'is 1 ÷ the time on screen: closer peaks merge.'],
-  ['Levels', 'can differ a few percent between channels; ≈ marks a rough value.'],
-  ['Weak peaks', 'far below the strongest may be the scope\'s own (8-bit ADC).'],
-  ['Window:', 'Hann suits most signals; DC is removed.'],
+  ['', N_('One channel, the samples across the screen, about twice a second.')],
+  [N_('Highest frequency'), N_('is half the sample rate; anything above shows at a false frequency. A real peak stays put when time/div changes.')],
+  [N_('Detail'), N_('is 1 ÷ the time on screen: closer peaks merge.')],
+  [N_('Levels'), N_('can differ a few percent between channels; ≈ marks a rough value.')],
+  [N_('Weak peaks'), N_('far below the strongest may be the scope\'s own (8-bit ADC).')],
+  [N_('Window:'), N_('Hann suits most signals; DC is removed.')],
   ['THD', `is the RMS of harmonics 2–${THD_MAX_H} over the fundamental, fitted to the samples (2 periods are enough). Under ${THD_FLOOR_PCT} % it is the scope's own (8-bit ADC, measured on a ZT703S), and so may be a single harmonic under ~0.3 %.`],
 ];
 
@@ -118,7 +118,7 @@ function notes({ f, swing, vd, peak, spanHz, thd }: Model): string[] {
   if (!f) return [];
   const samples = f.volts.length, screen = f.screen ?? samples, via = useDev.getState().via;
   const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: via !== 'usb' && samples <= io.WIRELESS_FFT_MAX, thd });
-  return ids.map((id) => NOTE[id].replace('{n}', String(Math.round((100 * samples) / screen)))
+  return ids.map((id) => t(NOTE[id]).replace('{n}', String(Math.round((100 * samples) / screen)))
     .replace('{a}', fmtTime(samples * f.xinc)).replace('{s}', fmtTime(screen * f.xinc)).replace('{link}', LINK_LABEL[via]));
 }
 
@@ -406,12 +406,12 @@ function useSpectrumCanvas(canvas: React.RefObject<HTMLCanvasElement | null>, m:
 
 // memo (also on the readout): the scope view re-renders on status polls and cursor drags, which would
 // redraw and rescan an unchanged spectrum. Everything shown here arrives through useSpectrum.
-const HELD_NOTE = 'FFT and THD of the held record: a history frame has too few points for a spectrum.';
+const HELD_NOTE = N_('FFT and THD of the held record: a history frame has too few points for a spectrum.');
 export const SpectrumPanel = memo(function SpectrumPanel({ canvas }: { canvas: React.RefObject<HTMLCanvasElement | null> }) {
   const m = useSpectrum();
   const onPointer = useMarkerDrag(m);
   useSpectrumCanvas(canvas, m);
-  const onHistory = useDev(io.onHistory), shown = onHistory ? [HELD_NOTE, ...notes(m)] : notes(m);
+  const onHistory = useDev(io.onHistory), shown = onHistory ? [t(HELD_NOTE), ...notes(m)] : notes(m);
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-plot">
       <Controls shown={m.ch} />

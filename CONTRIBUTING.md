@@ -28,8 +28,9 @@ CI runs all of them on every pull request. Before you open one:
   layer zone fails CI. Its other warnings (unit size, file length) don't, but a PR must not add new
   ones: `npx fallow audit --base origin/main` should report no introduced findings. Split the
   function instead of adding a `fallow-ignore` comment, or ask in the PR if a finding looks wrong.
-- User-visible text goes through `t('English text')` (see *Adding a language* in the README); `npm run check` warns about
-  texts a language lacks and never blocks a PR on them.
+- User-visible text goes through `t('English text')` (see *Adding a language* in the README). A text in a table is
+  marked `N_('Text')` and shown with `t(item.label)`. `npm run check` warns about texts a language lacks, and about
+  entries no source text marks; it never blocks a PR on them.
 - Keep it to one topic, and open an issue first for anything large.
 - Say what you tested on a real device and with which firmware, or that you had none.
 - Leave `VERSION` alone; it is bumped at release.
