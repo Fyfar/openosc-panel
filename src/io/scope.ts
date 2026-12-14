@@ -1,6 +1,7 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
 import { fwHas, isBand, isRolling, LINK_LABEL, oneInput, PERSIST_INFINITE, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
-import { addMeas, mathFrame, type MathOp, measure, phaseDelay, pretrigIdx, refsFromCsv, trigShift, xyPair, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
+import { addMeas, mathFrame, type MathOp, measure, phaseDelay, pretrigIdx, trigShift, xyPair, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
+import { refsFromCsv, scopeCsvParts } from '../scopeCsv';
 import { t } from '../i18n';
 import { sleep, swapChan, type Reply, type Run } from '../link';
 import { addRecord, clearPersistence, newPersistence } from '../persist';
@@ -1112,25 +1113,6 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
     }
   });
 }
-
-// In parts of CSV_ROWS rows, each joined as it is made: one join of every row took 0.53 s and +74 MB for 512K samples
-// × 2 channels, these parts 0.31 s and +45 MB (Node). Appending rows to one string per part was worse (+117 MB).
-const CSV_ROWS = 16384;
-function* scopeCsvParts(got: Frame[]) {
-  const n = Math.min(...got.map((f) => f.volts.length)), f0 = got[0], rows: string[] = [];
-  yield `time_s,${got.map((f) => `CH${f.ch + 1}_V`).join(',')}\n`;
-  for (let i0 = 0; i0 < n; i0 += CSV_ROWS) {
-    rows.length = 0;
-    for (let i = i0, end = Math.min(n, i0 + CSV_ROWS); i < end; i++) {
-      let row = (f0.xorig + i * f0.xinc).toExponential(6);
-      for (const f of got) row += ',' + f.volts[i].toPrecision(5);
-      rows.push(row);
-    }
-    yield rows.join('\n') + '\n';
-  }
-}
-
-export const scopeCsv = (got: Frame[]) => [...scopeCsvParts(got)].join('');
 
 // A pause after each part keeps the tab responsive during a long export.
 async function scopeCsvChunked(got: Frame[]) {

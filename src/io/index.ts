@@ -17,7 +17,7 @@ import { flushScope, forgetWav, scopeLoop } from './scope';
 
 export { download, downloadCsv } from './core';
 export { clearDmmData, exportDmmLog, exportTestCsv } from './dmm';
-export { decDetails, decMatch, exportDecCsv, sbusChannels, ws2812Led } from './decoder';
+export { exportDecCsv } from './decoder';
 export { discardSaved, restoreSaved } from './saved';
 export { clearHistory, clearPersist, clearRef, exportScope, FFT_MAX, freezeRef, heldZoom, historyOn, onHistory, loadRefCsv, resetMeasStats, resetZoom, WIRELESS_FFT_MAX, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop, screenWindow, setOverviewWidth, showHistory, shownMeas, stepHistory, zoomScope } from './scope';
 export { bodeStop, bodeSweep } from './bode';

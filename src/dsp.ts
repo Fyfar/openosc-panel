@@ -1,4 +1,3 @@
-import { t } from './i18n';
 // Waveform maths on captured frames: Bode tone measurement, the scope's browser-side
 // measurements (the fallback before firmware 0.21.9's WAV:MEAS?) and FFT, plus DMM statistics and
 // the trend's Y floor. Pure, no device access.
@@ -857,48 +856,6 @@ export const mathScaleNear = (x: number) =>
   MATH_SCALES.reduce((best, s) => (Math.abs(Math.log(s / x)) < Math.abs(Math.log(best / x)) ? s : best));
 
 export type Refs = readonly [Frame | null, Frame | null]; // R1 (CH1's scale), R2 (CH2's)
-const REF_COLS = ['CH1_V', 'CH2_V'];
-
-// The app's own scope CSV (io/scope.ts scopeCsv: time_s, then CH1_V and/or CH2_V) back into reference frames.
-// Every sample kept (512K a channel: 2 MB): at fast timebases the record is ~1000 screens, so buckets spread over all
-// of it left a 10 MHz square only noise at the timebase it was taken (owner bench 0.39.0). Drawing reads only the
-// points on screen.
-export function refsFromCsv(text: string): { refs: Refs } | { error: string } {
-  const lines = text.split(/\r?\n/);
-  while (lines.length && !lines.at(-1)) lines.pop();
-  const head = lines[0]?.split(',') ?? [], chs = refColumns(head), n = lines.length - 1;
-  if (!chs) return { error: t('not a scope CSV exported by this app (time_s, CH1_V, CH2_V)') };
-  if (n < 2) return { error: t('the file has fewer than two rows') };
-  const times = new Float64Array(n), cols = chs.map(() => new Float32Array(n));
-  for (let r = 0; r < n; r++) {
-    const bad = readRow(lines[r + 1], r, head.length, times, cols);
-    if (bad) return { error: t('row {row}: {problem}', { row: r + 2, problem: bad }) };
-  }
-  const xinc = (times[n - 1] - times[0]) / (n - 1); // the 7-digit times make one row-to-row difference inexact
-  const refs: [Frame | null, Frame | null] = [null, null];
-  chs.forEach((ch, i) => { refs[ch] = { ch, seq: 0, xorig: times[0], xinc, volts: cols[i] }; });
-  return { refs };
-}
-
-// The channel of each column after time_s, or null for any other header.
-function refColumns(head: string[]) {
-  const chs = head.slice(1).map((h) => REF_COLS.indexOf(h) as 0 | 1 | -1);
-  const ok = head[0] === 'time_s' && chs.length > 0 && !chs.includes(-1) && new Set(chs).size === chs.length;
-  return ok ? (chs as (0 | 1)[]) : null;
-}
-
-function readRow(line: string, r: number, width: number, times: Float64Array, cols: Float32Array[]): string | null {
-  const cells = line.split(',');
-  if (cells.length !== width) return t('{n} cells, not {width}', { n: cells.length, width });
-  for (let c = 0; c < width; c++) {
-    const v = Number(cells[c]);
-    if (cells[c] === '' || !Number.isFinite(v)) return t('"{value}" is not a number', { value: cells[c] });
-    if (c) cols[c - 1][r] = v;
-    else times[r] = v;
-  }
-  return null;
-}
-
 // Drawing between samples, as the meter's ui/scope/interpolation.cpp: Sinc is an 8-tap Lanczos (a = 4, taps
 // −3…+4, each phase's weights summing to 1, 65 phases), Spline a Catmull-Rom cubic (−1…+2). Where the taps run
 // past the samples (the edges of the data read) Sinc narrows to Spline, Spline to Linear.
