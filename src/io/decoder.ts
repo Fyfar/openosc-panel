@@ -1,8 +1,8 @@
 // The meter's protocol decoder: its result and events (all firmware with DEC:*), and from FW.v022 its setup
 // (`dec` slice: protocol and settings, DEC:PROT / DEC:UART:BAUD …). Read only while the Decoder workspace is
 // shown (scopeLoop → readDecoder); leaving it switches the decoder off (leaveDecoder), nothing else runs elsewhere.
-import { DEC_FIELDS, decArg, decFields, decProtocol, decReadFields, decValue, fwHas, type DecKey, type DecSetup } from '../device';
-import type { DecEvent, Decoder, DecRes, DecTable } from '../store';
+import { fwHas } from '../device';
+import { DEC_FIELDS, decArg, decFields, decProtocol, decReadFields, decValue, type DecEvent, type DecKey, type Decoder, type DecRes, type DecSetup, type DecTable } from '../decoder';
 import { ctl, downloadCsv, get, link, localAt, now, on, remote, set } from './core';
 
 const POLL_MS = 500, CFG_MS = 5000, DATA_MS = 5000; // a long capture's CSV is hundreds of KB
@@ -148,25 +148,4 @@ export function parseDecCsv(csv: string): DecEvent[] {
     events.push({ start: parseFloat(row.start_s ?? ''), kind: row.kind ?? '', id: row.id_hex ?? '', hex: row.data_hex ?? '', ascii: row.data_ascii ?? '', flags: row.flags ?? '', extra });
   }
   return events;
-}
-
-// A whole WS2812 pixel (`ws2812_led`: id_hex = LED number, data_hex = "GG RR BB", the wire's order) as the meter's
-// table shows it: LED number in decimal, colour as #RRGGBB (table_text.cpp). A partial pixel: null, shown raw.
-export function ws2812Led(e: DecEvent) {
-  const m = e.kind === 'ws2812_led' ? /^([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2})$/i.exec(e.hex) : null;
-  return m && /^[0-9A-F]+$/i.test(e.id) ? { led: parseInt(e.id, 16), rgb: `#${m[2]}${m[1]}${m[3]}`.toUpperCase() } : null;
-}
-
-// An SBUS frame's channels (data_hex "03E0 0400 …", one 11-bit value each) in decimal, as RC tools show them.
-export const sbusChannels = (e: DecEvent) =>
-  e.kind === 'sbus_frame' && /^[0-9A-F]{4}( [0-9A-F]{4})*$/i.test(e.hex) ? e.hex.split(' ').map((h) => parseInt(h, 16)).join(' ') : null;
-
-export const decDetails = (extra: Record<string, string>) => Object.entries(extra).map(([k, v]) => `${k}=${v}`).join(' ');
-
-// The table filter: `text` in any shown cell (start time aside), case ignored; `flagged`: only rows with flags.
-export function decMatch(e: DecEvent, text: string, flagged: boolean) {
-  if (flagged && !e.flags) return false;
-  const q = text.trim().toLowerCase();
-  const ws = ws2812Led(e);
-  return !q || [e.kind, e.id, e.hex, sbusChannels(e) ?? '', e.ascii, e.flags, decDetails(e.extra), ws ? `led ${ws.led} ${ws.rgb}` : ''].some((c) => c.toLowerCase().includes(q));
 }

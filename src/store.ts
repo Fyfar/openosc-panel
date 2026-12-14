@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { DEC_DEFAULTS, fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
+import { fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
+import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
 import { emptyStats, IMP_R, MEAS_KEYS, type BodePt, type DmmStats, type FftSpan, type FftWindow, type Interp, type MathOp, type XySrc } from './dsp';
 import { N_, t } from './i18n';
 import type { TcType } from './thermocouple';
@@ -19,14 +20,6 @@ export const initialTheme = (saved: string | null): ThemeChoice => THEMES.find((
 export const resolveTheme = (choice: ThemeChoice, osDark: boolean): Theme =>
   choice !== 'system' ? choice : osDark ? 'dark' : 'datasheet';
 
-// The meter's decoder (io/decoder.ts readDecoder): `on` its DEC:STAT?, `res` its DEC:RES? (null: no result),
-// `table` the events of the last revision downloaded, `offAtMeter` the meter switched it off while shown.
-// Replaced at most twice a second, never per frame.
-export type DecRes = { status: string; protocol: string; events: number; lost: number; dropped: number; hash: string; revision: number };
-// id: id_hex, '' when none; extra: the protocol's own non-empty columns (io/decoder.ts parseDecCsv).
-export type DecEvent = { start: number; kind: string; id: string; hex: string; ascii: string; flags: string; extra: Record<string, string> };
-export type DecTable = { revision: number; events: DecEvent[]; csv: string }; // csv: DEC:DATA? as sent (the CSV button)
-export type Decoder = { on: boolean; res: DecRes | null; table: DecTable | null; offAtMeter: boolean };
 
 type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching' | 'reconnecting';
 

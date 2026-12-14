@@ -4,10 +4,11 @@
 import { clsx } from 'clsx';
 import { Download, Keyboard } from 'lucide-react';
 import { useState } from 'react';
-import { DEC_FIELDS, decFields, decOptions, decProtocol, decProtocols, decRefusal, fwHas, FW, ONE_INPUT, oneInput, type DecField, type DecKey } from '../device';
+import { fwHas, FW, ONE_INPUT, oneInput } from '../device';
+import { DEC_FIELDS, decDetails, decFields, decMatch, decOptions, decProtocol, decProtocols, decRefusal, sbusChannels, ws2812Led, type DecField, type DecKey, type DecRes } from '../decoder';
 import { fmtTime, parseSI } from '../format';
 import * as io from '../io';
-import { useDev, type DecRes, type State } from '../store';
+import { useDev, type State } from '../store';
 import { Btn, CH_COLOR, Panel, Refusal, Row, Seg, Select, SIDE, SiField, SPLIT, Toggle, useToast } from '../ui';
 import { CAPTURE_KEYS_HELP, CaptureButtons, ChannelSwitch, Coupling, HorizontalFold, TriggerFold, useScopeKeys } from './ScopeCapture';
 import { N_, t } from '../i18n';
@@ -159,7 +160,7 @@ function Events() {
   const more = events.some((e) => Object.keys(e.extra).length);
   const filtering = flagged || text.trim() !== '';
   // ≤ 512 events: filtering on each render is cheap. The index is the result's, so a row keeps its number.
-  const rows = events.map((e, i) => [e, i] as const).filter(([e]) => io.decMatch(e, text, flagged));
+  const rows = events.map((e, i) => [e, i] as const).filter(([e]) => decMatch(e, text, flagged));
   return (
     <Panel
       title={<EventsTitle r={r} shown={filtering ? rows.length : null} total={events.length} />}
@@ -188,7 +189,7 @@ function Events() {
               </tr>
             </thead>
             <tbody>
-              {rows.map(([e, i]) => { const ws = io.ws2812Led(e), sbus = io.sbusChannels(e); return (
+              {rows.map(([e, i]) => { const ws = ws2812Led(e), sbus = sbusChannels(e); return (
                 <tr key={i} className="border-t border-border/50">
                   <td className="pr-3 text-muted">{i}</td>
                   <td className="whitespace-nowrap pr-3">{Number.isFinite(e.start) ? fmtTime(e.start) : ''}</td>
@@ -201,7 +202,7 @@ function Events() {
                   ) : <td className={clsx('pr-3', e.hex.length > HEX_LINE ? 'min-w-[47ch]' : 'whitespace-nowrap')} title={sbus ? `Channels 1–16 in decimal; as sent: ${e.hex}` : undefined}>{sbus ?? e.hex}</td>}
                   <td className="whitespace-pre pr-3">{e.ascii}</td>
                   <td className="pr-3 text-amber">{e.flags}</td>
-                  {more && <td className="text-muted">{io.decDetails(e.extra)}</td>}
+                  {more && <td className="text-muted">{decDetails(e.extra)}</td>}
                 </tr>
               ); })}
             </tbody>
