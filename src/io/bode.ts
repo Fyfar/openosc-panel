@@ -8,7 +8,8 @@ import type { State } from '../store';
 import { ctl, errText, fail, get, link, nearest, num, on, onOff, serves, set } from './core';
 import { filesIdle } from './files';
 import { readGen, SHAPE_CMD, toSine } from './gen';
-import { byKey, fetchChannel, forgetWav, QUAL_Q, readScopeReplies, SETTINGS_Q, STATUS_Q, wavRun } from './scope';
+import { byKey, QUAL_Q, readScopeReplies, SETTINGS_Q, STATUS_Q } from './scopeSettings';
+import { fetchChannel, forgetWav, wavRun } from './scope';
 
 // The sweep's scope setup, whatever the scope was left at, and what each point sends. Everything these
 // touch (plus the CHANn:SCAL re-ranging) must be put back by scopeRestore: scripts/check-logic.mts checks it.

@@ -12,7 +12,7 @@
     "maxCyclomatic": 15,
     "maxCognitive": 15,
     "maxUnitSize": 50,
-    // One file over it today (io/scope.ts): lower to 600 once they are split.
+    // No file over it since the dsp.ts / io/scope.ts splits (largest: views/Dmm.tsx 757, io/scope.ts 726).
     "maxFileLines": 800,
     // Check scripts: dead code and duplication still apply; complexity and coupling would describe the tests.
     "ignore": ["scripts/**"],

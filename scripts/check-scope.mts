@@ -5,7 +5,10 @@ import { sleep } from '../src/link.ts';
 import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
 import { curveTrace } from '../src/io/gen.ts';
-import { clearHistory, clearRef, exportScope, freezeRef, heldZoom, nextZoom, scopeData, scopeDiff, scopeLoop, scopeRun, scopeSingle, screenWindow, showHistory, shownMeas, stepHistory, swapGrouped, zoomScope } from '../src/io/scope.ts';
+import { clearHistory, clearRef, freezeRef, scopeData, showHistory, shownMeas, stepHistory } from '../src/io/scopeData.ts';
+import { exportScope, scopeLoop, scopeRun, scopeSingle } from '../src/io/scope.ts';
+import { heldZoom, nextZoom, screenWindow, zoomScope } from '../src/io/scopeZoom.ts';
+import { scopeDiff, swapGrouped } from '../src/io/scopeSettings.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
 import { PERSIST_INFINITE, TIMEBASES, XY_TB_MAX } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecoder, fakePort, grouped, IDN, tableDevice, until } from './fake-device.mts';

@@ -1,121 +1,23 @@
-// Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
-import { fwHas, isBand, isRolling, LINK_LABEL, oneInput, PERSIST_INFINITE, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
-import { addMeas, measure, phaseDelay, type Meas, type MeasStat } from '../meas';
-import { mathFrame, type MathOp, pretrigIdx, trigShift, xyPair, type Frame, type RecordWindow, type Refs } from '../frame';
-import { refsFromCsv, scopeCsvParts } from '../scopeCsv';
+// Oscilloscope: status/settings reads, windowed frame fetch, the live loop, persistence, run control, export.
+// Settings codec in scopeSettings.ts, shared data and history in scopeData.ts, screen/zoom windows in scopeZoom.ts.
+import { fwHas, isRolling, LINK_LABEL, PERSIST_INFINITE, TIMEBASES } from '../device';
+import { addMeas, measure, phaseDelay, type Meas } from '../meas';
+import { type Frame, type RecordWindow } from '../frame';
+import { scopeCsvParts } from '../scopeCsv';
 import { t } from '../i18n';
-import { sleep, swapChan, type Reply, type Run } from '../link';
-import { addRecord, clearPersistence, newPersistence } from '../persist';
+import { sleep, type Reply, type Run } from '../link';
+import { addRecord, clearPersistence } from '../persist';
 import { sigrokSession } from '../srzip';
-import { mathShown, useDev, type State } from '../store';
+import { mathShown, type State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
-import { alive, ctl, download, downloadCsv, errText, fail, finite, get, link, nearest, now, num, on, onOff, remote, set } from './core';
+import { alive, ctl, download, downloadCsv, errText, fail, get, link, now, num, on, remote, set } from './core';
 import { clamp } from '../format';
+import { LIVE_PTS, heldZoom, nap, resetZoom, screenWindow } from './scopeZoom';
+import { captureOf, interleaveState, readScopeReplies, scopeDiff, settingsOf, sweepOf, type StatusReply } from './scopeSettings';
+import { clearHistory, keepRecord, mathOf, scopeData, traceKey } from './scopeData';
 
 type Scope = State['scope'];
-type Status = State['scopeStatus'];
 
-// meas: the readouts per channel (null: off), the device's own (WAV:MEAS?, firmware ≥ 0.21.9) with the
-// browser's rise time and pulse widths, all the browser's before that. stats: theirs since the last reset (meas.ts addMeas).
-// fft: every sample of one channel's screen window, for the spectrum; null with FFT off.
-// math: CH1 op CH2 of `frames` (null: MATH not shown, or this pass's frames don't pair); its readouts are meas[2].
-// refs: the reference waveforms R1/R2 (view-only, never sent), kept for the page session, across reconnects.
-// record: the record `frames` come from, what a zoom is measured against. overview: a stopped record whole, as
-// min/max columns per channel (WAV:ENV?, `frames` empty when that read failed), and the geometry it was read under.
-// persist: the persistence image's hit grids (persist.ts), fed by publish with each new record.
-// history: the last HISTORY_N records fetched, newest last (the held record itself), trigger-relative like refs;
-// hist: the one shown (store scopeHistory k ≥ 1) with its MATH and its browser readouts, null at k = 0.
-export const scopeData = {
-  frames: [] as Frame[], math: null as Frame | null, meas: [null, null, null] as (Meas | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
-  refs: [null, null] as Refs, record: null as (Rec & { seq: number }) | null, overview: null as { seq: number; key: string; frames: Frame[] } | null,
-  persist: newPersistence(),
-  history: [] as Frame[][], hist: null as { frames: Frame[]; math: Frame | null; meas: (Meas | null)[] } | null,
-};
-
-// Refs are replaced, never mutated: the draw loop keys on their identity.
-const withRef = (ch: 0 | 1, f: Frame | null): Refs => (ch ? [scopeData.refs[0], f] : [f, scopeData.refs[1]]);
-
-// Trigger-relative time: an untriggered frame is shifted to its pretrigger point (Roll: one endless record, as is).
-function trigRelative(f: Frame): Frame {
-  const r = scopeData.record, s = get().scope;
-  return r && !isRolling(s) ? { ...f, xorig: f.xorig - trigShift(f, r.samples, s.trig.pos) } : f;
-}
-
-// A copy of the channel's trace on screen (a history frame when one is shown); false when it has none yet.
-// ponytail: the live frame's columns (1024, 320 over a running Wi-Fi link); a full-rate read of the held record's
-// window would keep detail when zoomed in.
-export function freezeRef(ch: 0 | 1) {
-  const old = scopeData.hist?.frames.find((x) => x.ch === ch), live = scopeData.frames.find((x) => x.ch === ch);
-  const f = old ?? (live && trigRelative(live)); // a history frame is trigger-relative already
-  if (!f) return false;
-  scopeData.refs = withRef(ch, { ...f, volts: f.volts.slice(), lo: f.lo?.slice(), hi: f.hi?.slice() });
-  return true;
-}
-
-// ponytail: 100 is a starting value (owner, 2026-12-12), no picker; the bench decides (how far back it reaches).
-const HISTORY_N = 100;
-// What a frame is (not where it's drawn: V/div, timebase, trigger keep the history, drawn on the current scale).
-const historyKey = () => { const st = get(); return JSON.stringify([st.scope.ch.map((c) => c.on), st.xy, mathShown(st) && st.math.op]); };
-let historyKeyNow = '';
-
-export function clearHistory() {
-  scopeData.history = [];
-  showHistory(0);
-}
-
-// The fresh record of a pass, kept as it is (each fetch's arrays are new); Y-T, not Roll.
-function keepRecord(got: Frame[], fresh: boolean) {
-  const key = historyKey();
-  if (key !== historyKeyNow) { historyKeyNow = key; clearHistory(); }
-  if (!fresh || get().xy || isRolling(get().scope)) return;
-  scopeData.history.push(got.map(trigRelative));
-  if (scopeData.history.length > HISTORY_N) scopeData.history.shift();
-  if (get().scopeHistory) showHistory(0); // a new record (Run, Single, the meter's own keys): back to it
-}
-
-// MATH of one pass's frames, when shown; two records, or PEAK frames: none.
-function mathOf(frames: Frame[]) {
-  const pair = mathShown(get()) ? xyPair(frames) : null;
-  const { math, mathR } = get();
-  return pair && mathFrame(pair[0], pair[1], math.op as MathOp, math.perR ? mathR : 1);
-}
-
-// A history record with its MATH and the browser's readouts, measured once, never in the statistics.
-function historyEntry(frames: Frame[]) {
-  const math = mathOf(frames);
-  const meas: (Meas | null)[] = [null, null, null], a = frames.find((f) => f.ch === 0), b = frames.find((f) => f.ch === 1);
-  for (const f of frames) meas[f.ch] = measure(f);
-  if (a && b) Object.assign(meas[1]!, phaseDelay(a, b));
-  if (math) meas[2] = { ...measure(math), clipped: frames.some((f) => meas[f.ch]?.clipped) };
-  return { frames, math, meas };
-}
-
-// k ≥ 1: the k-th record before the held one (the history's newest), clamped: Infinity the oldest, 0 the held one.
-export function showHistory(k: number) {
-  const h = scopeData.history, at = Math.max(0, Math.min(k, h.length - 1));
-  scopeData.hist = at ? historyEntry(h[h.length - 1 - at]) : null;
-  if (get().scopeHistory !== at) set({ scopeHistory: at });
-  scopeData.version++; // the readouts poll it
-}
-
-// Steppable (buttons, keys): stopped in Y-T, not Roll, with a record before the held one.
-export const historyOn = (st: State) => st.scopeStatus.stat === 'STOP' && !st.xy && !isRolling(st.scope) && scopeData.history.length > 1;
-export const onHistory = (st: State) => st.scopeHistory > 0;
-export const stepHistory = (d: number) => showHistory(get().scopeHistory + d);
-export const shownMeas = () => scopeData.hist?.meas ?? scopeData.meas;
-
-export const clearRef = (ch: 0 | 1) => { scopeData.refs = withRef(ch, null); };
-
-// The app's own scope CSV: fills the slots it has a column for, keeps the others. `skipped`: a CH2 column
-// a one-input board (ZT702S) has no channel for.
-export function loadRefCsv(text: string): { error: string } | { skipped: boolean } {
-  const r = refsFromCsv(text);
-  if ('error' in r) return r;
-  const skipped = oneInput(get().model) && !!r.refs[1];
-  scopeData.refs = [r.refs[0] ?? scopeData.refs[0], skipped ? scopeData.refs[1] : r.refs[1] ?? scopeData.refs[1]];
-  return { skipped };
-}
-const LIVE_PTS = 1024; // ~screen width
 // X-Y needs one sample per point, not columns: 8192 read in 46 ms vs PEAK 1024's 39 ms (ZT703S 0.21.19,
 // 32K window, two-DAC clock bench 2026-11-30); 16384 took 73 ms.
 const XY_PTS = 8192;
@@ -196,117 +98,10 @@ export function wavRun(lines: string[], timeout: number, run?: Run, each?: (r: R
 }
 
 
-export function scopeDiff(a: Scope, b: Scope): string[] {
-  const c: string[] = [];
-  b.ch.forEach((B, i) => {
-    const A = a.ch[i], n = `CHAN${i + 1}`, vd = vdiv(B);
-    if (A.on !== B.on) c.push(`${n}:DISP ${onOff(B.on)}`);
-    if (A.coup !== B.coup) c.push(`${n}:COUP ${B.coup}`);
-    if (A.probe !== B.probe) c.push(`${n}:PROB ${B.probe}`);
-    const scal = A.vdivMv !== B.vdivMv || A.probe !== B.probe;
-    if (scal) c.push(`${n}:SCAL ${vd}`);
-    // ponytail: Rigol sign convention assumed (shown = v + offset); flip here if traces move the wrong way.
-    if (scal || A.offsetDiv !== B.offsetDiv) c.push(`${n}:OFFS ${+((B.offsetDiv - B.shiftDiv) * vd).toPrecision(4)}`); // the meter's view shift stays (#64)
-  });
-  if (a.tb !== b.tb) c.push(`TIM:SCAL ${TIMEBASES[b.tb]}`);
-  if (a.hoff !== b.hoff) c.push(`TIM:OFFS ${+b.hoff.toPrecision(4)}`);
-  c.push(...trigDiff(a.trig, b.trig, qualTrig()));
-  if (a.sweep !== b.sweep && b.sweep !== 'SING') c.push(`TRIG:SWE ${b.sweep}`);
-  if (a.mdepth !== b.mdepth) c.push(`ACQ:MDEP ${b.mdepth}`);
-  if (a.roll !== b.roll) c.push(`ACQ:ROLL ${onOff(b.roll)}`);
-  // ACQ:INT doesn't release the held record as the other settings do (Engine::apply), and the meter refuses
-  // it (-221, 'Cannot change interleave now') while one is held (0.23.10 scope.cpp / FrameStore::drop).
-  if (a.interleave !== b.interleave) c.push('WAV:SNAP', `ACQ:INT ${b.interleave}`);
-  return c;
-}
-
-type Trig = Scope['trig'];
-const volts = (v: number) => +v.toPrecision(4);
-
-// qual: the firmware has the qualified types (FW.qualTrig); without it only Edge settings go out.
-// TRIG:MODE goes first: the meter may move the levels on a type change (measured 0.21.19), and
-// flushScope's readSoon reads them back. TRIG:EDGE:LEV in a band type writes a raw band end, so the
-// band types set their levels with LEV:LOW/HIGH only.
-export function trigDiff(t: Trig, u: Trig, qual: boolean): string[] {
-  const c: string[] = [];
-  const band = qual && isBand(u.type);
-  if (qual && t.type !== u.type) c.push(`TRIG:MODE ${u.type}`);
-  if (t.src !== u.src) c.push(`TRIG:EDGE:SOUR CHAN${u.src}`);
-  if (t.slope !== u.slope) c.push(`TRIG:EDGE:SLOP ${u.slope}`); // also TRIG:POL: one firmware field
-  if (qual) c.push(...qualDiff(t, u));
-  if (band) c.push(...bandCmds(t, u));
-  else if (t.level !== u.level) c.push(`TRIG:EDGE:LEV ${volts(u.level)}`);
-  if (t.nrej !== u.nrej) c.push(`TRIG:EDGE:NREJ ${onOff(u.nrej)}`);
-  if (t.pos !== u.pos) c.push(`TRIG:POS ${u.pos}`);
-  return c;
-}
-
-function qualDiff(t: Trig, u: Trig): string[] {
-  const c: string[] = [];
-  if (t.when !== u.when) c.push(`TRIG:WHEN ${u.when}`);
-  if (t.tLow !== u.tLow) c.push(`TRIG:TIME:LOW ${u.tLow}`);
-  if (t.tUpp !== u.tUpp) c.push(`TRIG:TIME:UPP ${u.tUpp}`);
-  return c;
-}
-
-// The band's changed ends as `TRIG:LEV:LOW <v>` / `TRIG:LEV:HIGH <v>` (volts via `volts()`).
-// The meter refuses (-222) a HIGH below its current LOW, or a LOW above its current HIGH (measured
-// 0.21.19), so the order must keep every intermediate band valid, for a move up, a move down, a widen
-// and a narrow. `t` is what the meter has now, `u` what we want.
-function bandCmds(t: Pick<Trig, 'lvLow' | 'lvHigh'>, u: Pick<Trig, 'lvLow' | 'lvHigh'>): string[] {
-  const low = t.lvLow !== u.lvLow ? [`TRIG:LEV:LOW ${volts(u.lvLow)}`] : [];
-  const high = t.lvHigh !== u.lvHigh ? [`TRIG:LEV:HIGH ${volts(u.lvHigh)}`] : [];
-  // Rising, the new high is above the old low; otherwise the new low goes first, below the old high.
-  return u.lvHigh > t.lvHigh ? [...high, ...low] : [...low, ...high];
-}
-
 export async function flushScope(a: Scope, b: Scope) {
   const c = scopeDiff(a, b);
   if (c.length) { await ctl(c); readSoon(); }
 }
-
-export const STATUS_Q = {
-  stat: 'TRIG:STAT?', swe: 'TRIG:SWE?', srate: 'ACQ:SRAT?', ist: 'ACQ:INT:STAT?', prog: 'ACQ:PROG?',
-  fc1: 'CHAN1:FCNT?', fc2: 'CHAN2:FCNT?', qual: 'MEAS:FCNT:QUAL?', rem: 'SYST:REM?',
-};
-export const SETTINGS_Q = {
-  tb: 'TIM:SCAL?', hoff: 'TIM:OFFS?', src: 'TRIG:EDGE:SOUR?', slope: 'TRIG:EDGE:SLOP?', lev: 'TRIG:EDGE:LEV?',
-  nrej: 'TRIG:EDGE:NREJ?', pos: 'TRIG:POS?', mdep: 'ACQ:MDEP?', roll: 'ACQ:ROLL?', int: 'ACQ:INT?',
-  d1: 'CHAN1:DISP?', c1: 'CHAN1:COUP?', p1: 'CHAN1:PROB?', s1: 'CHAN1:SCAL?', o1: 'CHAN1:OFFS?',
-  d2: 'CHAN2:DISP?', c2: 'CHAN2:COUP?', p2: 'CHAN2:PROB?', s2: 'CHAN2:SCAL?', o2: 'CHAN2:OFFS?',
-};
-// Qualified trigger settings (FW.qualTrig): never sent to older firmware, which answers -113. No TRIG:POL?:
-// it is TRIG:EDGE:SLOP? (one field). LEV:LOW/HIGH answer in every type (measured 0.21.19).
-export const QUAL_Q = {
-  type: 'TRIG:MODE?', when: 'TRIG:WHEN?', tLow: 'TRIG:TIME:LOW?', tUpp: 'TRIG:TIME:UPP?', lvLow: 'TRIG:LEV:LOW?', lvHigh: 'TRIG:LEV:HIGH?',
-};
-type Settings = Record<keyof typeof SETTINGS_Q, string>;
-type QualReply = Record<keyof typeof QUAL_Q, string>;
-type StatusReply = Record<keyof typeof STATUS_Q, string>;
-const qualTrig = () => fwHas(get().idn?.fw, 'qualTrig');
-
-export const byKey = <K extends string>(q: Record<K, string>, vals: string[]) =>
-  Object.fromEntries(Object.keys(q).map((k, i) => [k, vals[i]])) as Record<K, string>;
-
-// ACQ:INT? answers 1, 0 or AUTO. The wiki says AUTO is ZT706S-only; the firmware offers it on both
-// boards (backend.cpp interleave(), since ≤ 0.21.4; a ZT703S on 0.21.9 answers AUTO).
-const interleaveOf = (r: string) => (r.toUpperCase() === 'AUTO' ? 'AUTO' : on(r) ? 'ON' : 'OFF');
-
-// ACQ:INT:STAT? = "<active>,<blocker bits>".
-function interleaveState(r: string): Status['interleave'] {
-  const [active, blockers] = r.split(',').map(Number);
-  return Number.isFinite(active) ? { active: active === 1, blockers: blockers || 0 } : null;
-}
-
-// ACQ:PROG? = "<active>,<sequence>,<words>,<status>"; active while a slow (gated) or Roll record
-// fills. The sequence moves with each new record (Roll: one endless record), so `since` = when this
-// record started, in host time. A record takes longer than its length (1 s/div: ~22 s, measured 0.21.9).
-function captureOf(r: string, prev: Status['capture']): Status['capture'] {
-  const [a, seq] = r.split(',').map(Number), active = a === 1;
-  return { active, seq, since: active && prev.active && seq === prev.seq ? prev.since : now() };
-}
-
-const sweepOf = (r: string): Scope['sweep'] => (r.startsWith('SING') ? 'SING' : r.startsWith('NORM') ? 'NORM' : 'AUTO');
 
 // One device pass per query: ~1 ms inside the held-frame window, ~42 ms outside it (0.21.19).
 // `lease`: no frame is held (loop start, after Auto): WAV:SEQ? takes the newest record without releasing
@@ -322,77 +117,6 @@ async function readScope(force = false, settings = true, lease = false) {
   applyStatus(r.status, swe);
 }
 
-// The status, settings and qualified-trigger replies by key, after the `head` queries. On the 0.22 level
-// the meter's grouped ACQ:STAT? / ACQ:SETT? (0.22.9) answer the same fields in the same order, `|` between
-// them, one device pass each instead of 35 (scpi/scope.cpp StatusFields / SettingFields). null: a grouped
-// reply too short to trust; that read is dropped and the session goes back to single queries.
-type ScopeReplies = { status: StatusReply; settings: Settings | null; qual: QualReply | null; view: string[] };
-// The meter's per-channel view shift (permille of the screen height, 500 = none): not part of ACQ:SETT?.
-// POSITION<n> names the meter's input even under Swap CH1/CH2 (remote/menus.cpp), and it is no CHANn for Link to swap.
-const VIEW_Q = ['DISP:CONT? POSITION1', 'DISP:CONT? POSITION2'];
-const viewQ = (settings: boolean) => (settings && fwHas(get().idn?.fw, 'v023') ? (link.swapped ? VIEW_Q.toReversed() : VIEW_Q) : []);
-export async function readScopeReplies(settings: boolean, head: string[] = []): Promise<ScopeReplies | null> {
-  if (groupedReads()) return readGrouped(settings, head);
-  const qual = settings && qualTrig();
-  const view = viewQ(settings);
-  const more = settings ? [...Object.values(SETTINGS_Q), ...(qual ? Object.values(QUAL_Q) : []), ...view] : [];
-  // *CLS: the counter queues -230 when there's no signal; don't let the queue fill.
-  const vals = (await link.texts([...head, ...Object.values(STATUS_Q), ...more, '*CLS'])).slice(head.length);
-  return splitReplies(vals, settings, qual, view.length ? vals.slice(-view.length) : []);
-}
-
-const STATUS_N = Object.keys(STATUS_Q).length, SETTINGS_N = Object.keys(SETTINGS_Q).length, QUAL_N = Object.keys(QUAL_Q).length;
-
-function splitReplies(vals: string[], settings: boolean, qual: boolean, view: string[]): ScopeReplies {
-  const at = STATUS_N + SETTINGS_N;
-  return {
-    status: byKey(STATUS_Q, vals),
-    settings: settings ? byKey(SETTINGS_Q, vals.slice(STATUS_N, at)) : null,
-    qual: settings && qual ? byKey(QUAL_Q, vals.slice(at)) : null,
-    view,
-  };
-}
-
-// A grouped reply on a swapped link (Link.swapped): the fields of input 1 and 2 trade places, as the single
-// queries' CHAN1/CHAN2 do in Link, and the trigger source names the other channel.
-const PAIRS: [keyof StatusReply, keyof StatusReply][] = [['fc1', 'fc2']];
-const SETTING_PAIRS: [keyof Settings, keyof Settings][] = [['d1', 'd2'], ['c1', 'c2'], ['p1', 'p2'], ['s1', 's2'], ['o1', 'o2']];
-export function swapGrouped(r: ScopeReplies): ScopeReplies {
-  const status = { ...r.status }, settings = r.settings && { ...r.settings };
-  for (const [a, b] of PAIRS) [status[a], status[b]] = [status[b], status[a]];
-  if (settings) {
-    for (const [a, b] of SETTING_PAIRS) [settings[a], settings[b]] = [settings[b], settings[a]];
-    settings.src = swapChan(settings.src);
-  }
-  return { ...r, status, settings };
-}
-
-// The connection (`link.opens`) whose grouped reply came back short: single queries until the next one.
-let groupedOff = -1;
-const groupedReads = () => fwHas(get().idn?.fw, 'v022') && link.opens !== groupedOff;
-
-async function readGrouped(settings: boolean, head: string[]): Promise<ScopeReplies | null> {
-  const [stat, sett, ...view] = (await link.texts([...head, 'ACQ:STAT?', ...(settings ? ['ACQ:SETT?'] : []), ...viewQ(settings), '*CLS'])).slice(head.length);
-  const status = fields(stat, STATUS_N), rest = settings ? fields(sett, SETTINGS_N + QUAL_N) : [];
-  if (status && rest) { // ACQ:SETT? always carries the qualified fields
-    const r = splitReplies([...status, ...rest], settings, true, view);
-    return link.swapped ? swapGrouped(r) : r; // its per-channel fields come in the meter's input order, unlike the single queries
-  }
-  // A whole NAN is a query that failed this once (busy, -230): drop the read. Too few fields: the format moved.
-  if (stat !== 'NAN' && sett !== 'NAN') {
-    groupedOff = link.opens;
-    console.warn('[openosc] grouped scope reply too short; single queries for this connection', { stat, sett });
-  }
-  return null;
-}
-
-// The first `n` fields of a grouped reply; fields a later firmware appends are ignored. Commas stay inside
-// a field (ACQ:INT:STAT?, ACQ:PROG?, MEAS:FCNT:QUAL?).
-function fields(reply: string, n: number): string[] | null {
-  const f = reply.split('|');
-  return f.length >= n ? f.slice(0, n) : null;
-}
-
 function applyStatus(r: StatusReply, swe: string) {
   const st = get().scopeStatus;
   set({
@@ -406,53 +130,6 @@ function applyStatus(r: StatusReply, swe: string) {
   if (r.rem === 'NAN' || on(r.rem) === get().remote) return;
   set({ remote: on(r.rem) });
   if (!on(r.rem)) due.settings = 0; // Remote ended on the device (MENU hold): its keys may have moved things
-}
-
-const TRIG_WHENS: TrigWhen[] = ['ANY', 'LESS', 'GRE', 'INS', 'OUTS'];
-const oneOf = <T extends string>(r: string, all: readonly T[], cur: T) => all.find((x) => x === r.toUpperCase()) ?? cur;
-
-function qualOf(r: QualReply, t: Scope['trig']): Partial<Scope['trig']> {
-  return {
-    type: oneOf(r.type, TRIG_READ_TYPES, t.type), when: oneOf(r.when, TRIG_WHENS, t.when),
-    tLow: finite(r.tLow, t.tLow), tUpp: finite(r.tUpp, t.tUpp), lvLow: finite(r.lvLow, t.lvLow), lvHigh: finite(r.lvHigh, t.lvHigh),
-  };
-}
-
-// q: the qualified trigger replies, null on firmware without them (the fields then keep their value).
-function settingsOf(r: Settings, q: QualReply | null, view: string[]): Partial<Scope> {
-  const cur = get().scope;
-  const ch = (i: 0 | 1) => {
-    const n = i + 1, probe = num(r[`p${n}` as 'p1']), vd = num(r[`s${n}` as 's1']), offs = num(r[`o${n}` as 'o1']);
-    const c = cur.ch[i];
-    // Permille down the 8-div screen. NAN (row unavailable) keeps the last one; older firmware: always 0.
-    const pm = parseFloat(view[i] ?? ''), shiftDiv = Number.isFinite(pm) ? +(((500 - pm) * 8) / 1000).toFixed(2) : c.shiftDiv;
-    return {
-      on: on(r[`d${n}` as 'd1']),
-      coup: r[`c${n}` as 'c1'] === 'AC' ? 'AC' as const : 'DC' as const,
-      probe: Number.isFinite(probe) ? probe : c.probe,
-      vdivMv: Number.isFinite(vd) && Number.isFinite(probe) ? nearest(VDIV_MV, (vd / probe) * 1000) : c.vdivMv,
-      offsetDiv: Number.isFinite(offs) && vd > 0 ? +(offs / vd + shiftDiv).toFixed(2) : c.offsetDiv,
-      shiftDiv,
-    };
-  };
-  const tb = num(r.tb);
-  return {
-    ch: [ch(0), ch(1)],
-    ...(Number.isFinite(tb) ? { tb: TIMEBASES.indexOf(nearest(TIMEBASES, tb)) } : {}),
-    ...(Number.isFinite(num(r.hoff)) ? { hoff: num(r.hoff) } : {}),
-    trig: {
-      ...cur.trig,
-      ...(q ? qualOf(q, cur.trig) : {}),
-      src: r.src.endsWith('2') ? 2 : 1,
-      slope: r.slope.startsWith('NEG') ? 'NEG' : 'POS',
-      level: Number.isFinite(num(r.lev)) ? num(r.lev) : cur.trig.level,
-      nrej: r.nrej === 'NAN' ? cur.trig.nrej : on(r.nrej),
-      pos: Number.isFinite(num(r.pos)) ? num(r.pos) : cur.trig.pos,
-    },
-    ...(Number.isFinite(num(r.mdep)) ? { mdepth: num(r.mdep) } : {}),
-    roll: on(r.roll),
-    interleave: interleaveOf(r.int),
-  };
 }
 
 // Status when due, settings with it when those are due too (see STATUS_MS).
@@ -530,94 +207,7 @@ export function parseFrame(bin: Uint8Array, swapped = false): Frame[] {
   });
 }
 
-// The record is longer than the screen at fast timebases (the sample rate tops out, e.g. 128K
-// points at 100 MSa/s = 1.3 ms vs 10 µs on screen at 1 µs/div): the 10-div window [first, end)
-// around the trigger. Untriggered: at the record's pretrigger point, where a triggered record has its trigger
-// (trigger_record.cpp: (N − 1)·‰/1000, floored), so a trigger that comes and goes never moves the window.
-// A sparse screen (a stopped record zoomed in: 500 µs/div → 100 ns/div is ~1.6 samples) keeps its exact
-// place and takes the sample past each edge, so the trace is drawn between samples across the whole
-// screen, as the device does. Under LIVE_PTS either way: the stride stays 1. A screen longer than the
-// record (a stopped record viewed at a slower timebase) reads all of it, placed by its trigger.
-// `zoom` (a stopped record's, heldZoom): that window instead, cut the same way.
-export function screenWindow(samples: number, interval: number, origin0: number, s: Pick<Scope, 'tb'> & { trig: Pick<Scope['trig'], 'pos'> }, zoom: View | null = null) {
-  if (zoom) return cut(samples, zoom.start, zoom.len);
-  const pos = s.trig.pos / 100, len = (10 * TIMEBASES[s.tb]) / interval, S = Math.round(len);
-  const idx = Math.round(-origin0 / interval), trig = idx > 0 ? idx : pretrigIdx(samples, s.trig.pos);
-  return cut(samples, trig - pos * (S < samples && len + 3 > LIVE_PTS ? S : len), len); // whole samples: placed by S
-}
 
-function cut(samples: number, start: number, len: number) {
-  const S = Math.round(len);
-  if (S >= samples) return { first: 0, end: samples, start, len };
-  if (len + 3 <= LIVE_PTS) {
-    start = clamp(start, 0, samples - len);
-    return { first: Math.floor(start), end: Math.min(samples, Math.ceil(start + len) + 1), start, len };
-  }
-  const first = Math.round(clamp(start, 0, samples - S));
-  return { first, end: first + S, start: first, len: S };
-}
-
-// ---- Record zoom (store `zoom`): a window of the held record, in samples.
-type View = { start: number; len: number };
-type Rec = { samples: number; interval: number; origin0: number };
-type ZoomAct = { step: 1 | -1; at: number } | { pan: number } | { fit: true } | { to: View };
-const MIN_ZOOM = 10; // samples across the screen
-
-// Only a stopped record is zoomed; a running scope reads the normal screen.
-export const heldZoom = <Z,>(st: { zoom: Z | null; scopeStatus: { stat: string } }) => (st.scopeStatus.stat === 'STOP' ? st.zoom : null);
-
-// The next 1-2-5 value above (dir 1) or below (-1) v. The decade is parsed, exact: 10 ** −n differs by an ulp
-// between V8 versions (Node 22 vs 26), and the zoom length with it.
-function step125(v: number, dir: 1 | -1) {
-  const d = Number(`1e${Math.floor(Math.log10(v))}`), all = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].map((m) => m * d);
-  return dir > 0 ? all.find((x) => x > v * (1 + 1e-9))! : all.findLast((x) => x < v * (1 - 1e-9))!;
-}
-
-// `cur` null: the normal screen window. A step snaps the time/div to 1-2-5 around the screen fraction `at`; pan
-// moves by screens; Fit is the whole record, unsnapped. Clamped to [MIN_ZOOM, the record or the normal screen,
-// whichever is longer] and to the record's ends. null: back on the normal screen (a record shorter than it).
-export function nextZoom(rec: Rec, s: Pick<Scope, 'tb'> & { trig: Pick<Scope['trig'], 'pos'> }, cur: View | null, act: ZoomAct): View | null {
-  const normal = screenWindow(rec.samples, rec.interval, rec.origin0, s), N = rec.samples;
-  const from = cur ?? { start: normal.start, len: normal.len }, max = Math.max(N, normal.len);
-  let { start, len } = from;
-  if ('step' in act) {
-    const anchor = start + act.at * len;
-    len = clamp((10 * step125((len * rec.interval) / 10, act.step)) / rec.interval, MIN_ZOOM, max);
-    start = anchor - act.at * len;
-  } else if ('pan' in act) start += act.pan * len;
-  else if ('fit' in act) ({ start, len } = { start: 0, len: N });
-  else ({ start, len } = { start: act.to.start, len: clamp(act.to.len, MIN_ZOOM, max) });
-  if (len >= normal.len * (1 - 1e-9) && normal.len >= N) return null; // a 1-2-5 step can land an ulp short (Node 22: 19999.999999999996)
-  return { start: len <= N ? clamp(start, 0, N - len) : clamp(start, N - len, 0), len };
-}
-
-// A zoom action on the record shown: only stopped, in Y-T.
-export function zoomScope(act: ZoomAct) {
-  const st = get(), r = scopeData.record;
-  if (!r || st.scopeStatus.stat !== 'STOP' || st.xy) return;
-  const z = nextZoom(r, st.scope, heldZoom(st), act);
-  set({ zoom: z && { ...z, seq: r.seq, samples: r.samples } });
-}
-export const resetZoom = () => set({ zoom: null });
-
-// Anything that changes what the record means on screen ends the zoom: a setting from the panel or the meter
-// (remote() leaves the slice alone when nothing changed), X-Y, the Decoder, another instrument. Run, Single and a
-// new record (publish) too.
-useDev.subscribe((s, prev) => {
-  if (s.zoom && (s.scope !== prev.scope || s.xy || s.mode !== 'scope' || s.workspace.scope === 'decoder')) resetZoom();
-  if (s.zoom !== prev.zoom) wake();
-});
-// A history frame is shown only while it can step (historyOn), in the Trace (Run, Single, Roll, the meter's keys end it).
-useDev.subscribe((s) => {
-  if (s.scopeHistory && (!historyOn(s) || s.mode !== 'scope' || s.workspace.scope === 'decoder')) showHistory(0);
-});
-
-// A stopped pass sleeps until a zoom change wakes it: a pan doesn't wait the full sleep for its detail.
-let wake = () => {};
-const nap = (ms: number) => new Promise<void>((done) => {
-  const t = setTimeout(done, ms);
-  wake = () => { clearTimeout(t); done(); };
-});
 
 const strideOf = (n: number, pts: number) => (pts && n > pts ? Math.ceil(n / pts) : 1); // the firmware's rounding
 
@@ -735,8 +325,6 @@ export function parseMeas(text: string): Meas | null {
 // that pass, which may predate the change, unless stopped and read under the new settings: then it is the
 // only record there will be. Run/Single/Stop don't restart them.
 const statsOf = { key: '', seq: [NaN, NaN] };
-// X-Y and MATH read samples, not PEAK pairs; MATH's readouts follow its operation.
-const traceKey = () => ({ ...get().scope, sweep: '', xy: get().xy, math: mathShown(get()) && get().math.op });
 // A zoom step is a window of its own.
 const statsKey = () => {
   const z = heldZoom(get());
