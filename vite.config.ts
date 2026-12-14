@@ -30,6 +30,15 @@ const languageFiles: Plugin = {
       this.emitFile({ type: 'asset', fileName: `lang/${f}`, source: readFileSync(new URL(f, LANG_DIR)) });
     }
   },
+  // `npm run dev` emits no bundle: serve the same files there, or a language pick falls back to English.
+  configureServer(server) {
+    server.middlewares.use('/lang/', (req, res, next) => {
+      const f = (req as { url?: string }).url?.slice(1).split('?')[0] ?? ''; // no @types/node here
+      if (!readdirSync(LANG_DIR).includes(f) || !f.endsWith('.json')) return next(); // only the listed files: no path from the URL
+      res.setHeader('Content-Type', 'application/json');
+      res.end(readFileSync(new URL(f, LANG_DIR)));
+    });
+  },
 };
 
 // Debugging only (`npm run dev`, no build has it): the module refuses a WebSocket from http://localhost (403), so
