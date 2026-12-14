@@ -10,7 +10,7 @@ import { mathShown, patchCh, useDev, type Channel, type CursorMode, type State }
 import { colors } from '../theme';
 import { Btn, CH_COLOR, Columns, M, Menu, MenuItem, Panel, Row, Seg, SegOrSelect, Select, Slider, Stepper, Toggle, SIDE, SPLIT, useChangedDraw, useToast } from '../ui';
 import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
-import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
+import { fftPngText, SpectrumPanel, SpectrumReadout } from './ScopeFft';
 import { trigText } from './ScopeTrigger';
 import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
 import { OFFSET_STEP, offsetRange } from './plotHandles';
@@ -520,6 +520,19 @@ function fmtSps(r: number) {
   return r >= 1e6 ? `${+(r / 1e6).toPrecision(3)} MSa/s` : r >= 1e3 ? `${+(r / 1e3).toPrecision(3)} kSa/s` : `${+r.toPrecision(3)} Sa/s`;
 }
 
+const FONT = (dpr: number) => `${11 * dpr}px "Geist Mono Variable", monospace`;
+
+// Greedy line breaking of `parts` joined by `sep` to at most `width` canvas pixels.
+function wrap(g: CanvasRenderingContext2D, parts: string[], sep: string, width: number) {
+  const lines: string[] = [];
+  for (const part of parts) {
+    const joined = lines.length ? `${lines.at(-1)}${sep}${part}` : part;
+    if (lines.length && g.measureText(joined).width <= width) lines[lines.length - 1] = joined;
+    else lines.push(part);
+  }
+  return lines;
+}
+
 // The plot as on screen (FFT too when shown) on the plot's background, with the settings, basic
 // readouts per channel and the notes for readings known to be off written below.
 function savePng(trace: HTMLCanvasElement, spectrum: HTMLCanvasElement | null, cur: Cur, cursors: CursorMode) {
@@ -568,6 +581,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, 
   if (cells.length) add(['CUR', ...cells.map((m) => `${m.l} ${fmtStable(m.v, m.unit, 4).text}`)], '   ', colors().accent);
   if (withFft) {
     const fft = fftPngText();
+    add(fft.caption, ' · ', colors().fft);
     add(fft.cells, '   ', colors().fft);
     notes.push(...fft.notes);
   }
