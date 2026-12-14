@@ -1,7 +1,7 @@
 # OpenOSC Panel
 
 **Your ZOYI ZT703S, ZT702S or ZT706S on OpenOSC firmware, driven from the browser.** Oscilloscope, signal
-generator, Bode plotter and multimeter on a big screen, over USB or Wi-Fi, in English or German. No
+generator, Bode plotter and multimeter on a big screen, over USB or Wi-Fi, in eight languages. No
 drivers, no install, no backend. Your data never leaves your machine.
 
 [![Build](https://img.shields.io/github/actions/workflow/status/Fyfar/openosc-panel/ci.yml?branch=main&label=build)](https://github.com/Fyfar/openosc-panel/actions/workflows/ci.yml)
@@ -152,10 +152,11 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
   Recovery, and refuses those commands in any spelling, from the console or from a script or AI
   agent driving the panel, so nobody can brick a device by accident.
 - Dark and light colour themes. By default the panel follows your system's setting.
-- **Languages:** English and German (globe button next to the theme button; the browser's
-  language is the default). The text of commands (SCPI), units, file exports and the device-style
-  readouts stay English. On the Wireless Module's page the language file is fetched from GitHub
-  Pages once and kept in the browser, so it works offline afterwards; without it that page stays English.
+- **Languages:** English, German, Spanish, French, Italian, Russian, Ukrainian and Simplified
+  Chinese (globe button next to the theme button; the browser's language is the default). The text
+  of commands (SCPI), units, file exports and the device-style readouts stay English. On the
+  Wireless Module's page the language file is fetched from GitHub Pages once and kept in the
+  browser, so it works offline afterwards; without it that page stays English.
 - Install it as an app from the browser's address bar: no installer, and it works offline once
   you've opened it online.
 

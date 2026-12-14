@@ -9,12 +9,24 @@ export type Dictionary = Readonly<Record<string, string>>;
 export const LANGUAGES = [
   { id: 'en', name: 'English' },
   { id: 'de', name: 'Deutsch' },
+  { id: 'es', name: 'Español' },
+  { id: 'fr', name: 'Français' },
+  { id: 'it', name: 'Italiano' },
+  { id: 'ru', name: 'Русский' },
+  { id: 'uk', name: 'Українська' },
+  { id: 'zh-CN', name: '简体中文' },
 ] as const;
 export type Language = (typeof LANGUAGES)[number]['id'];
 
 // Said in the language itself, because it is shown when that language's file could not be loaded.
 const OFFLINE_NOTE: Record<Exclude<Language, 'en'>, string> = {
   de: 'Die Sprachdatei muss einmal aus dem Internet geladen werden (danach geht es auch offline). Bis dahin ist die Oberfläche englisch.',
+  es: 'El archivo de idioma debe descargarse una vez de Internet (después funciona también sin conexión). Hasta entonces, la interfaz está en inglés.',
+  fr: 'Le fichier de langue doit être téléchargé une fois depuis Internet (ensuite, il fonctionne aussi hors ligne). D’ici là, l’interface reste en anglais.',
+  it: 'Il file della lingua va scaricato una volta da Internet (poi funziona anche offline). Fino ad allora l’interfaccia è in inglese.',
+  ru: 'Языковой файл нужно один раз загрузить из интернета (потом он работает и без сети). До тех пор интерфейс на английском.',
+  uk: 'Мовний файл потрібно один раз завантажити з інтернету (потім він працює й без мережі). До того часу інтерфейс англійською.',
+  'zh-CN': '语言文件需要从互联网下载一次（之后离线也可使用）。在此之前界面显示为英文。',
 };
 
 const KEY = 'openosc-panel.language';
@@ -27,10 +39,10 @@ function saved(): Language | null {
   } catch { return null; } // storage blocked: the choice lasts until the page is reloaded
 }
 
-// The first browser language this build has ('de-AT' → 'de'), else English.
+// The first browser language this build has, by its primary subtag ('de-AT' → 'de', 'zh-TW' → 'zh-CN'), else English.
 function fromBrowser(): Language {
   for (const tag of typeof navigator === 'undefined' ? [] : navigator.languages ?? []) {
-    const base = LANGUAGES.find((l) => l.id.toLowerCase() === tag.split('-')[0].toLowerCase());
+    const base = LANGUAGES.find((l) => l.id.split('-')[0].toLowerCase() === tag.split('-')[0].toLowerCase());
     if (base) return base.id;
   }
   return 'en';
