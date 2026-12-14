@@ -366,7 +366,6 @@ export const funcInfo = (id: DmmFunc) => DMM_FUNCS.find((x) => x.id === id)!;
 export const HOLD_MODES = ['MAN', 'DEL', 'STAB', 'AUTO'] as const;
 export type HoldMode = (typeof HOLD_MODES)[number];
 
-// A channel's volts per division at the probe tip.
 export const vdiv = (c: { vdivMv: number; probe: number }) => (c.vdivMv * c.probe) / 1000;
 
 // Hazardous live voltage (common touch limits: 60 V DC, 30 V AC rms). OL on the top V range is above

@@ -48,9 +48,9 @@ export function Scope() {
   const cur = useRef<Cur>({ a: 0.3, b: 0.7, ya: 0.3, yb: 0.55, drag: null });
   const fftCanvas = useRef<HTMLCanvasElement>(null);
   const onDrag = useRef(() => {}); // the cursor readouts follow a drag (set by Measurements)
-  const panX = useRef<number | null>(null); // a pan drag's last pointer x
   const xyp = useXyPointer(xy);
   const pans = stat === 'STOP' && !xy && shownCursors === 'OFF';
+  const pointer = useCanvasPointer(cur, onDrag, xyp, shownCursors, pans);
 
   const set = (p: Partial<typeof s>) => patch('scope', p);
   const auto = async () => { hold(t('Auto setup… (frame reads paused)')); say(await io.scopeAuto(), 4000); };
@@ -66,26 +66,6 @@ export function Scope() {
   useWheelZoom(canvas);
   useXyGuard();
   useScopeKeys(say, true);
-
-  // The browser took the gesture for a scroll: no pointerup follows.
-  const endDrag = () => { cur.current.drag = null; panX.current = null; };
-
-  const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (xyp.handle(e)) return;
-    if (shownCursors === 'OFF') return pans && panDrag(e, panX);
-    const r = e.currentTarget.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-    const c = cur.current;
-    if (e.type === 'pointerdown') {
-      c.drag = nearestLine(c, shownCursors, x, y, r.width, r.height);
-      e.currentTarget.setPointerCapture(e.pointerId);
-    }
-    if (e.type === 'pointerup') c.drag = null;
-    if (c.drag) {
-      c[c.drag] = clamp(c.drag.startsWith('y') ? y : x, 0, 1);
-      onDrag.current();
-    }
-  };
 
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_340px]`}>
@@ -105,11 +85,7 @@ export function Scope() {
           <PlotHeader s={s} srate={srate} halved={halved} />
           <canvas
             ref={canvas}
-            onPointerDown={onPointer}
-            onPointerMove={onPointer}
-            onPointerUp={onPointer}
-            onPointerCancel={endDrag}
-            onPointerLeave={xyp.leave}
+            {...pointer}
             className={clsx(canvasClass(showFft, shownCursors, xy), pans && `cursor-grab active:cursor-grabbing ${SIDEWAYS}`)}
           />
           <ChannelLabels s={s} xy={xy} refs={refs} />
@@ -129,6 +105,29 @@ export function Scope() {
   );
 }
 
+// The plot's pointer, in this order: X-Y, a cursor line (the nearest takes the drag), a pan while stopped.
+function useCanvasPointer(cur: React.RefObject<Cur>, onDrag: React.RefObject<() => void>, xyp: ReturnType<typeof useXyPointer>, cursors: CursorMode, pans: boolean) {
+  const panX = useRef<number | null>(null); // a pan drag's last pointer x
+  const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (xyp.handle(e)) return;
+    if (cursors === 'OFF') return pans && panDrag(e, panX);
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    const c = cur.current;
+    if (e.type === 'pointerdown') {
+      c.drag = nearestLine(c, cursors, x, y, r.width, r.height);
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    if (e.type === 'pointerup') c.drag = null;
+    if (c.drag) {
+      c[c.drag] = clamp(c.drag.startsWith('y') ? y : x, 0, 1);
+      onDrag.current();
+    }
+  };
+  // The browser took the gesture for a scroll: no pointerup follows.
+  const onPointerCancel = () => { cur.current.drag = null; panX.current = null; };
+  return { onPointerDown: onPointer, onPointerMove: onPointer, onPointerUp: onPointer, onPointerCancel, onPointerLeave: xyp.leave };
+}
 
 // Zoomed: the window's time/div and how far in from the normal screen (Fit may be wider than it: × below 1).
 function zoomText(st: State): string | null {
