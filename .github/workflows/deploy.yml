@@ -1,9 +1,10 @@
 name: Deploy to GitHub Pages
 
-# Rebuild and publish the static site on every push to main, plus on demand.
+# Publish the static site from a release, never from a plain push to main: Pages always serves a released
+# version. On demand: the latest release again. The github-pages environment must allow `v*` tags.
 on:
-  push:
-    branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
 
 # Read-only by default; only the deploy job gets the Pages/OIDC permissions, so nothing that
@@ -18,11 +19,22 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     timeout-minutes: 10 # a hung fake-device check would otherwise run 6 h
     steps:
-      - name: Checkout
+      - name: Pick the release tag
+        id: tag
+        # A fork with no release yet deploys the branch the run was started on.
+        run: echo "tag=${TAG:-$(gh release view --json tagName --jq .tagName --repo "$GITHUB_REPOSITORY" || echo "$GITHUB_REF_NAME")}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+
+      - name: Checkout the release tag
         uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
 
       - name: Setup Node
         uses: actions/setup-node@v7
