@@ -12,7 +12,10 @@ import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear
 import { pointTime, triggered, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
 import { bodeResults, impedance, rHint, zResonance, bodeTone, unwrapPhase, type ZPt } from '../src/bodeMath.ts';
 import { refsFromCsv, scopeCsv } from '../src/scopeCsv.ts';
-import { loadRefCsv, parseFrame, parseMeas, scopeData, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
+import { loadRefCsv, scopeData } from '../src/io/scopeData.ts';
+import { parseFrame, parseMeas } from '../src/io/scope.ts';
+import { scopeDiff, trigDiff } from '../src/io/scopeSettings.ts';
+import { screenWindow } from '../src/io/scopeZoom.ts';
 import { genRestore, pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
 import { curveTracePlan, genDiff, parseGen } from '../src/io/gen.ts';
