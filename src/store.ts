@@ -1,16 +1,16 @@
 import { create } from 'zustand';
 import { DEC_DEFAULTS, fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type DecSetup, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
 import { emptyStats, IMP_R, MEAS_KEYS, type BodePt, type DmmStats, type FftSpan, type FftWindow, type Interp, type MathOp, type XySrc } from './dsp';
-import { t } from './i18n';
+import { N_, t } from './i18n';
 import type { TcType } from './thermocouple';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
 
 // Colour themes; their colours are in index.css. The first is the default.
 export const THEMES = [
-  { id: 'dark', label: 'Dark', kind: 'dark' },
-  { id: 'carbon', label: 'Carbon', kind: 'dark' },
-  { id: 'datasheet', label: 'Datasheet', kind: 'light' },
-  { id: 'frontpanel', label: 'Front Panel', kind: 'light' },
+  { id: 'dark', label: N_('Dark'), kind: 'dark' },
+  { id: 'carbon', label: N_('Carbon'), kind: 'dark' },
+  { id: 'datasheet', label: N_('Datasheet'), kind: 'light' },
+  { id: 'frontpanel', label: N_('Front Panel'), kind: 'light' },
 ] as const;
 export type Theme = (typeof THEMES)[number]['id'];
 // 'system' (the default) follows the OS dark/light setting with Dark or Datasheet.

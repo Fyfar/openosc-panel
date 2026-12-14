@@ -5,13 +5,13 @@ import { extent } from '../dsp';
 import * as io from '../io';
 import { useDev, type ScopeTrig, type State } from '../store';
 import { Btn, CH_COLOR, Row, Seg, SiField, Slider, Toggle } from '../ui';
-import { t } from '../i18n';
+import { N_, t } from '../i18n';
 import { bandLevel, levelRange } from './plotHandles';
 
 type Scope = State['scope'];
 type SetScope = (p: Partial<Scope>) => void;
 const SWEEPS = [{ id: 'AUTO', label: 'Auto' }, { id: 'NORM', label: 'Normal' }, { id: 'SING', label: 'Single' }] as const;
-const WHEN_LABEL: Record<TrigWhen, string> = { ANY: 'Any', LESS: '< max', GRE: '> min', INS: 'Inside', OUTS: 'Outside' };
+const WHEN_LABEL: Record<TrigWhen, string> = { ANY: N_('Any'), LESS: N_('< max'), GRE: N_('> min'), INS: N_('Inside'), OUTS: N_('Outside') };
 
 // One line for the top bar, the Trigger section and the PNG: "Runt ↑ CH1 1 V–2 V", "Pulse ↑ <50 µs CH1 2 V".
 export function trigText(tg: ScopeTrig): string {

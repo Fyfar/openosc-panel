@@ -30,8 +30,8 @@ class Crash extends Component<{ children: ReactNode }, { error: Error | null }> 
   }
 }
 
-// Every text is read while rendering: a new key remounts the tree in the new language. Device state lives in
-// the store and the link, not in the components, so the connection stays.
+// Every text is read while rendering: a new key remounts the tree in the new language (i18n show() only on a real
+// change). Device state lives in the store and the link, not in the components, so the connection stays.
 function Localized() {
   const language = useLanguage();
   const note = languageNote();
@@ -45,12 +45,14 @@ function Localized() {
 
 loadTheme();
 loadPrefs();
-void initLanguage();
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Crash>
-      <Localized />
-    </Crash>
-  </StrictMode>,
-);
+// The first render waits for the saved language up to LANGUAGE_WAIT_MS: no English first, and no remount when the
+// file comes in time. A slower one (first visit on a slow link) still switches when it arrives.
+const LANGUAGE_WAIT_MS = 500;
+void Promise.race([initLanguage(), new Promise((done) => setTimeout(done, LANGUAGE_WAIT_MS))]).then(() =>
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <Crash>
+        <Localized />
+      </Crash>
+    </StrictMode>,
+  ));

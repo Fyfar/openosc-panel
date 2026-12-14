@@ -21,15 +21,15 @@ function cached(id: Language): Dictionary | null {
   try { return JSON.parse(localStorage.getItem(CACHE_KEY + id) ?? 'null') as Dictionary | null; } catch { return null; }
 }
 
-// `refreshed` is called when the module page got a newer file than the cached copy it already showed.
-export async function loadDictionary(id: Exclude<Language, 'en'>, refreshed: (d: Dictionary) => void): Promise<Dictionary | null> {
+// The module page uses its stored copy when it has one and stores a fresh one for the next load: swapping texts
+// mid-session would remount the page (main.tsx).
+export async function loadDictionary(id: Exclude<Language, 'en'>): Promise<Dictionary | null> {
   if (import.meta.env.MODE === 'single') return (await import('./loader-inline')).inlineDictionary(id); // a constant: other builds drop the branch
   if (!remote) return fetchJson(new URL(`lang/${id}.json`, document.baseURI).href);
   const have = cached(id);
   const update = fetchJson(PAGES + id + '.json').then((fresh) => {
     if (!fresh) return null;
     try { localStorage.setItem(CACHE_KEY + id, JSON.stringify(fresh)); } catch { /* full or blocked: next visit fetches again */ }
-    if (have && JSON.stringify(have) !== JSON.stringify(fresh)) refreshed(fresh);
     return fresh;
   });
   return have ?? update;

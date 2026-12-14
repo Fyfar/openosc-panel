@@ -8,7 +8,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { FW, fwHas, genSummary, workspaceBlocker, LINK_LABEL, MODELS, NO_BODE, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import * as io from './io';
 import { choicesAt, here, linksAt, onModule } from './transports';
-import { LANGUAGES, language, setLanguage, t } from './i18n';
+import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
 import { setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { setTheme } from './theme';
 import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
@@ -32,10 +32,10 @@ function rich(text: string, parts: Record<string, ReactNode> = {}) {
 }
 
 const TABS: { id: Mode; label: string; icon: React.ReactNode }[] = [
-  { id: 'dmm', label: 'Multimeter', icon: <Gauge size={15} /> },
-  { id: 'scope', label: 'Oscilloscope', icon: <Activity size={15} /> },
-  { id: 'gen', label: 'Generator', icon: <AudioWaveform size={15} /> },
-  { id: 'bode', label: 'Bode', icon: <ChartSpline size={15} /> },
+  { id: 'dmm', label: N_('Multimeter'), icon: <Gauge size={15} /> },
+  { id: 'scope', label: N_('Oscilloscope'), icon: <Activity size={15} /> },
+  { id: 'gen', label: N_('Generator'), icon: <AudioWaveform size={15} /> },
+  { id: 'bode', label: N_('Bode'), icon: <ChartSpline size={15} /> },
 ];
 
 // Every workspace id (device.ts WORKSPACES) has its body here; the icon shows in the workspace row.
@@ -100,23 +100,23 @@ function Header() {
       </div>
 
       <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t("Instrument")}>
-        {TABS.map((t) => {
-          const none = t.id === 'bode' && !MODELS[model].bode;
+        {TABS.map((tab) => {
+          const none = tab.id === 'bode' && !MODELS[model].bode;
           return (
             <button
-              key={t.id}
-              onClick={() => void io.setMode(t.id)}
+              key={tab.id}
+              onClick={() => void io.setMode(tab.id)}
               disabled={lease !== null || none}
               title={none ? NO_BODE : undefined}
-              aria-current={mode === t.id}
-              aria-label={t.label}
+              aria-current={mode === tab.id}
+              aria-label={t(tab.label)}
               className={clsx(
                 'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                mode === t.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg',
+                mode === tab.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg',
               )}
             >
-              {t.icon}
-              <span className="max-sm:hidden">{t.label}</span>
+              {tab.icon}
+              <span className="max-sm:hidden">{t(tab.label)}</span>
             </button>
           );
         })}

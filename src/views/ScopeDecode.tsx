@@ -10,7 +10,7 @@ import * as io from '../io';
 import { useDev, type DecRes, type State } from '../store';
 import { Btn, CH_COLOR, Panel, Refusal, Row, Seg, Select, SIDE, SiField, SPLIT, Toggle, useToast } from '../ui';
 import { CAPTURE_KEYS_HELP, CaptureButtons, ChannelSwitch, Coupling, HorizontalFold, TriggerFold, useScopeKeys } from './ScopeCapture';
-import { t } from '../i18n';
+import { N_, t } from '../i18n';
 
 export function ScopeDecoder() {
   const { toast, say } = useToast();
@@ -121,15 +121,15 @@ function Settings() {
 
 // DEC:RES? statuses other than done (firmware decode/result.hpp, table_text.cpp).
 const STATUS: Record<string, string> = {
-  idle: 'The decoder is idle.',
-  decoding: 'Decoding…',
-  cancelled: 'Decoding was cancelled.',
-  no_scale: 'A source channel has no scale yet: nothing decoded.',
-  out_of_range: "The decoder's threshold is outside the channel's range (THR OUT on the meter).",
-  channel_off: 'A source channel is off: switch it on at the right.',
-  unsupported: 'The meter cannot decode this capture.',
-  timing: 'The bit rate is out of range at this sample rate: change Time/div.',
-  ac_coupled: 'A source channel is AC coupled: RS-485, DMX512 and Modbus RTU need DC (coupling at the right).',
+  idle: N_('The decoder is idle.'),
+  decoding: N_('Decoding…'),
+  cancelled: N_('Decoding was cancelled.'),
+  no_scale: N_('A source channel has no scale yet: nothing decoded.'),
+  out_of_range: N_("The decoder's threshold is outside the channel's range (THR OUT on the meter)."),
+  channel_off: N_('A source channel is off: switch it on at the right.'),
+  unsupported: N_('The meter cannot decode this capture.'),
+  timing: N_('The bit rate is out of range at this sample rate: change Time/div.'),
+  ac_coupled: N_('A source channel is AC coupled: RS-485, DMX512 and Modbus RTU need DC (coupling at the right).'),
 };
 
 function message(d: State['decoder'], setup: boolean): string | null {

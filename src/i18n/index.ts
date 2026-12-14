@@ -36,13 +36,23 @@ function fromBrowser(): Language {
   return 'en';
 }
 
+const NONE: Dictionary = {};
 let current: Language = 'en';
 let wanted: Language = 'en'; // what the user chose; `current` follows once its file is loaded
-let dictionary: Dictionary = {};
+let shownWanted: Language = 'en'; // `wanted` as the page last rendered it (the menu's tick)
+let dictionary = NONE;
 let offline = false; // the wanted language's file could not be loaded (no network and not cached yet)
 let version = 0;
 const listeners = new Set<() => void>();
-const changed = () => { version++; listeners.forEach((l) => l()); };
+
+// A change remounts the whole page (main.tsx), losing open menus and typed text: only when something shown differs.
+function show(lang: Language, dict: Dictionary, isOffline: boolean) {
+  const same = lang === current && dict === dictionary && isOffline === offline && wanted === shownWanted;
+  current = lang; dictionary = dict; offline = isOffline; shownWanted = wanted;
+  if (same) return;
+  version++;
+  listeners.forEach((l) => l());
+}
 
 export const language = () => wanted;
 export const languageNote = () => (offline && wanted !== 'en' ? OFFLINE_NOTE[wanted] : null);
@@ -50,13 +60,10 @@ export const languageNote = () => (offline && wanted !== 'en' ? OFFLINE_NOTE[wan
 async function apply(id: Language) {
   wanted = id;
   if (typeof document !== 'undefined') document.documentElement.lang = id;
-  if (id === 'en') { current = 'en'; dictionary = {}; offline = false; changed(); return; }
-  const dict = await loadDictionary(id, (fresh) => { if (wanted === id) { dictionary = fresh; changed(); } });
+  if (id === 'en') return show('en', NONE, false);
+  const dict = await loadDictionary(id);
   if (wanted !== id) return; // another pick came in while this one loaded
-  offline = !dict;
-  current = dict ? id : 'en';
-  dictionary = dict ?? {};
-  changed();
+  show(dict ? id : 'en', dict ?? NONE, !dict);
 }
 
 // The globe button: remembered, and from then on it wins over the module's language.

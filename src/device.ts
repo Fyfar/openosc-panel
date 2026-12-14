@@ -11,8 +11,8 @@ export type Profile = 'DS1052' | 'XDM1041';
 // The second row of an instrument: views over the same profile and loop, so switching them never changes
 // the profile. The first is the default; an instrument with one has no row.
 export const WORKSPACES = {
-  dmm: [{ id: 'live', label: 'Live' }, { id: 'test', label: 'Test' }],
-  scope: [{ id: 'trace', label: 'Trace' }, { id: 'decoder', label: 'Decoder' }],
+  dmm: [{ id: 'live', label: N_('Live') }, { id: 'test', label: 'Test' }],
+  scope: [{ id: 'trace', label: N_('Trace') }, { id: 'decoder', label: 'Decoder' }],
   gen: [{ id: 'output', label: 'Output' }, { id: 'arb', label: N_('Arbitrary') }],
   bode: [{ id: 'sweep', label: 'Sweep' }, { id: 'impedance', label: N_('Impedance') }],
 } as const satisfies Record<Mode, readonly { id: string; label: string }[]>;
@@ -107,10 +107,10 @@ export type Shape = 'SIN' | 'SQU' | 'TRI' | 'HALF' | 'POS' | 'RAMP';
 export const SHAPES: { id: Shape; label: string }[] = [
   { id: 'SIN', label: 'Sine' },
   { id: 'SQU', label: 'Square' },
-  { id: 'TRI', label: 'Triangle' },
-  { id: 'HALF', label: 'Half sine' },
-  { id: 'POS', label: 'Positive sine' },
-  { id: 'RAMP', label: 'Ramp' },
+  { id: 'TRI', label: N_('Triangle') },
+  { id: 'HALF', label: N_('Half sine') },
+  { id: 'POS', label: N_('Positive sine') },
+  { id: 'RAMP', label: N_('Ramp') },
 ];
 // The generator's function: a built-in shape, or the arbitrary waveform (AWG) loaded on the meter.
 export type GenFunc = Shape | 'ARB';
@@ -123,10 +123,10 @@ export const genSummary = (g: { shape: GenFunc; freq: number }) => (g.shape === 
 // are set on the meter only.
 export type TrigType = 'EDGE' | 'PULS' | 'RUNT' | 'SLOP' | 'VID';
 export const TRIG_TYPES: { id: Exclude<TrigType, 'VID'>; label: string }[] = [
-  { id: 'EDGE', label: 'Edge' },
+  { id: 'EDGE', label: N_('Edge') },
   { id: 'PULS', label: 'Pulse' },
-  { id: 'RUNT', label: 'Runt' },
-  { id: 'SLOP', label: 'Rise/fall' },
+  { id: 'RUNT', label: N_('Runt') },
+  { id: 'SLOP', label: N_('Rise/fall') },
 ];
 // What TRIG:MODE? may answer: the offered types plus Video.
 export const TRIG_READ_TYPES: TrigType[] = [...TRIG_TYPES.map((x) => x.id), 'VID'];
@@ -347,19 +347,19 @@ export type DmmFunc =
 // Ranges come from the device (SYST:DMM:RANG:LIST?). `dp`: a function it lists none for shows one
 // layout, base unit and that many decimals (measured on the ZT703S; diode also OpenOSC dmm/scale.hpp).
 const DMM_FUNCS: { id: DmmFunc; label: string; short: string; base: string; dp?: number }[] = [
-  { id: 'VDC', label: 'DC Voltage', short: 'V⎓', base: 'V' },
-  { id: 'VAC', label: 'AC Voltage', short: 'V~', base: 'V' },
-  { id: 'MVDC', label: 'DC Millivolts', short: 'mV⎓', base: 'V' },
-  { id: 'MVAC', label: 'AC Millivolts', short: 'mV~', base: 'V' },
-  { id: 'ADC', label: 'DC Current', short: 'A⎓', base: 'A' },
-  { id: 'AAC', label: 'AC Current', short: 'A~', base: 'A' },
-  { id: 'MADC', label: 'DC Milliamps', short: 'mA⎓', base: 'A' },
-  { id: 'MAAC', label: 'AC Milliamps', short: 'mA~', base: 'A' },
-  { id: 'RES', label: 'Resistance', short: 'Ω', base: 'Ω' },
-  { id: 'CONT', label: 'Continuity', short: '•))', base: 'Ω', dp: 2 },
-  { id: 'DIOD', label: 'Diode', short: '→|', base: 'V', dp: 3 },
-  { id: 'CAP', label: 'Capacitance', short: '⊣⊢', base: 'F' },
-  { id: 'TEMP', label: 'Temperature', short: '°C', base: '°C', dp: 1 },
+  { id: 'VDC', label: N_('DC Voltage'), short: 'V⎓', base: 'V' },
+  { id: 'VAC', label: N_('AC Voltage'), short: 'V~', base: 'V' },
+  { id: 'MVDC', label: N_('DC Millivolts'), short: 'mV⎓', base: 'V' },
+  { id: 'MVAC', label: N_('AC Millivolts'), short: 'mV~', base: 'V' },
+  { id: 'ADC', label: N_('DC Current'), short: 'A⎓', base: 'A' },
+  { id: 'AAC', label: N_('AC Current'), short: 'A~', base: 'A' },
+  { id: 'MADC', label: N_('DC Milliamps'), short: 'mA⎓', base: 'A' },
+  { id: 'MAAC', label: N_('AC Milliamps'), short: 'mA~', base: 'A' },
+  { id: 'RES', label: N_('Resistance'), short: 'Ω', base: 'Ω' },
+  { id: 'CONT', label: N_('Continuity'), short: '•))', base: 'Ω', dp: 2 },
+  { id: 'DIOD', label: N_('Diode'), short: '→|', base: 'V', dp: 3 },
+  { id: 'CAP', label: N_('Capacitance'), short: '⊣⊢', base: 'F' },
+  { id: 'TEMP', label: N_('Temperature'), short: '°C', base: '°C', dp: 1 },
 ];
 export const funcInfo = (id: DmmFunc) => DMM_FUNCS.find((x) => x.id === id)!;
 
@@ -455,39 +455,39 @@ const IDLE: Opt[] = [{ id: 'NORM', label: N_('Idle high') }, { id: 'INV', label:
 const VOLT = (max: number, def: number, min = -max) => ({ kind: 'volt', min, max, def }) as const;
 const BAUD = (def: number) => ({ kind: 'int', min: 50, max: 20_000_000, def }) as const;
 export const DEC_FIELDS = {
-  src: { label: 'Source', path: 'DEC:UART:SOUR', kind: 'choice', options: CHANS, def: 'CHAN1' }, // LIN:SOUR is the same field
-  baud: { label: 'Baud', path: 'DEC:UART:BAUD', ...BAUD(115_200) },
-  bits: { label: 'Data bits', path: 'DEC:UART:BITS', kind: 'choice', options: opts('5', '6', '7', '8', '9'), def: '8' },
-  par: { label: 'Parity', path: 'DEC:UART:PAR', kind: 'choice', options: [{ id: 'NONE', label: 'None' }, { id: 'EVEN', label: 'Even' }, { id: 'ODD', label: 'Odd' }, { id: 'MARK', label: 'Mark' }, { id: 'SPAC', label: 'Space' }], def: 'NONE' },
-  stop: { label: 'Stop bits', path: 'DEC:UART:STOP', kind: 'choice', options: opts('1', '1.5', '2'), def: '1' },
-  order: { label: 'Bit order', path: 'DEC:UART:BITO', kind: 'choice', options: ORDER, def: 'LSBF' },
+  src: { label: N_('Source'), path: 'DEC:UART:SOUR', kind: 'choice', options: CHANS, def: 'CHAN1' }, // LIN:SOUR is the same field
+  baud: { label: N_('Baud'), path: 'DEC:UART:BAUD', ...BAUD(115_200) },
+  bits: { label: N_('Data bits'), path: 'DEC:UART:BITS', kind: 'choice', options: opts('5', '6', '7', '8', '9'), def: '8' },
+  par: { label: N_('Parity'), path: 'DEC:UART:PAR', kind: 'choice', options: [{ id: 'NONE', label: N_('None') }, { id: 'EVEN', label: N_('Even') }, { id: 'ODD', label: N_('Odd') }, { id: 'MARK', label: N_('Mark') }, { id: 'SPAC', label: N_('Space') }], def: 'NONE' },
+  stop: { label: N_('Stop bits'), path: 'DEC:UART:STOP', kind: 'choice', options: opts('1', '1.5', '2'), def: '1' },
+  order: { label: N_('Bit order'), path: 'DEC:UART:BITO', kind: 'choice', options: ORDER, def: 'LSBF' },
   pol: { label: 'Polarity', path: 'DEC:UART:POL', kind: 'choice', options: IDLE, def: 'NORM' },
-  rs232Thr: { label: 'Threshold', path: 'DEC:RS232:THR', ...VOLT(25, 0) },
-  rs485Src: { label: 'Source', path: 'DEC:RS485:SOUR', kind: 'choice', options: [{ id: 'DIFF', label: 'CH1 − CH2' }, { id: 'CHAN1', label: 'RO on CH1' }, { id: 'CHAN2', label: 'RO on CH2' }], def: 'DIFF' },
+  rs232Thr: { label: N_('Threshold'), path: 'DEC:RS232:THR', ...VOLT(25, 0) },
+  rs485Src: { label: N_('Source'), path: 'DEC:RS485:SOUR', kind: 'choice', options: [{ id: 'DIFF', label: 'CH1 − CH2' }, { id: 'CHAN1', label: 'RO on CH1' }, { id: 'CHAN2', label: 'RO on CH2' }], def: 'DIFF' },
   rs485Pol: { label: 'Polarity', path: 'DEC:RS485:POL', kind: 'choice', options: IDLE, def: 'NORM' },
-  rs485Thr: { label: 'Threshold CH1 − CH2', path: 'DEC:RS485:THR', ...VOLT(400, 0) },
+  rs485Thr: { label: N_('Threshold CH1 − CH2'), path: 'DEC:RS485:THR', ...VOLT(400, 0) },
   i2cSda: { label: 'SDA', path: 'DEC:I2C:SDA', kind: 'choice', options: CHANS, def: 'CHAN1' },
-  spiSclk: { label: 'Clock', path: 'DEC:SPI:SCLK', kind: 'choice', options: CHANS, def: 'CHAN2' },
-  spiMode: { label: 'Mode', path: 'DEC:SPI:MODE', kind: 'choice', options: opts('0', '1', '2', '3'), def: '0' },
-  spiBits: { label: 'Bits a word', path: 'DEC:SPI:BITS', kind: 'choice', options: opts(...Array.from({ length: 13 }, (_, i) => String(i + 4))), def: '8' },
-  spiOrder: { label: 'Bit order', path: 'DEC:SPI:BITO', kind: 'choice', options: ORDER, def: 'MSBF' },
-  spiWord: { label: 'Word starts', path: 'DEC:SPI:WORD', kind: 'choice', options: [{ id: 'PAUS', label: 'After a pause' }, { id: 'MAN', label: 'At a point' }], def: 'PAUS' },
-  spiPause: { label: 'Pause', path: 'DEC:SPI:PAUS', kind: 'time', min: 1e-9, max: 0.1, def: 10e-6 },
-  spiPoint: { label: 'First word at point', path: 'DEC:SPI:POIN', kind: 'int', min: 0, max: 2_147_483_647, def: 0 },
-  linBaud: { label: 'Baud', path: 'DEC:LIN:BAUD', ...BAUD(19_200) },
-  linChk: { label: 'Checksum', path: 'DEC:LIN:CHEC', kind: 'choice', options: [{ id: 'CLAS', label: 'Classic' }, { id: 'ENH', label: 'Enhanced' }], def: 'ENH' },
-  canSrc: { label: 'Source', path: 'DEC:CAN:SOUR', kind: 'choice', options: [{ id: 'CHAN1', label: 'RXD on CH1' }, { id: 'CHAN2', label: 'RXD on CH2' }, { id: 'DIFF', label: 'CANH − CANL' }], def: 'CHAN1' },
-  canRate: { label: 'Bit rate', path: 'DEC:CAN:BITR', kind: 'int', min: 5000, max: 1_000_000, def: 500_000 },
-  canSamp: { label: 'Sample point %', path: 'DEC:CAN:SAMP', kind: 'pct', min: 10, max: 90, def: 75 },
-  fdRate: { label: 'FD data rate', path: 'DEC:CAN:FD:BITR', kind: 'int', min: 5000, max: 10_000_000, def: 2_000_000 },
-  fdSamp: { label: 'FD sample point %', path: 'DEC:CAN:FD:SAMP', kind: 'pct', min: 10, max: 90, def: 75 },
-  canThr: { label: 'Threshold CANH − CANL', path: 'DEC:CAN:THR', ...VOLT(400, 0.7) },
-  thr1: { label: 'CH1 threshold', path: 'DEC:THR:CHAN1', ...VOLT(400, 1.65) },
-  thr2: { label: 'CH2 threshold', path: 'DEC:THR:CHAN2', ...VOLT(400, 1.65) },
-  hystMode: { label: 'Hysteresis', path: 'DEC:HYST:MODE', kind: 'choice', options: [{ id: 'AUTO', label: 'Auto' }, { id: 'MAN', label: 'Manual' }], def: 'AUTO' },
-  hyst: { label: 'Hysteresis band', path: 'DEC:HYST', ...VOLT(100, 0.2, 0) },
+  spiSclk: { label: N_('Clock'), path: 'DEC:SPI:SCLK', kind: 'choice', options: CHANS, def: 'CHAN2' },
+  spiMode: { label: N_('Mode'), path: 'DEC:SPI:MODE', kind: 'choice', options: opts('0', '1', '2', '3'), def: '0' },
+  spiBits: { label: N_('Bits a word'), path: 'DEC:SPI:BITS', kind: 'choice', options: opts(...Array.from({ length: 13 }, (_, i) => String(i + 4))), def: '8' },
+  spiOrder: { label: N_('Bit order'), path: 'DEC:SPI:BITO', kind: 'choice', options: ORDER, def: 'MSBF' },
+  spiWord: { label: N_('Word starts'), path: 'DEC:SPI:WORD', kind: 'choice', options: [{ id: 'PAUS', label: N_('After a pause') }, { id: 'MAN', label: N_('At a point') }], def: 'PAUS' },
+  spiPause: { label: N_('Pause'), path: 'DEC:SPI:PAUS', kind: 'time', min: 1e-9, max: 0.1, def: 10e-6 },
+  spiPoint: { label: N_('First word at point'), path: 'DEC:SPI:POIN', kind: 'int', min: 0, max: 2_147_483_647, def: 0 },
+  linBaud: { label: N_('Baud'), path: 'DEC:LIN:BAUD', ...BAUD(19_200) },
+  linChk: { label: N_('Checksum'), path: 'DEC:LIN:CHEC', kind: 'choice', options: [{ id: 'CLAS', label: N_('Classic') }, { id: 'ENH', label: N_('Enhanced') }], def: 'ENH' },
+  canSrc: { label: N_('Source'), path: 'DEC:CAN:SOUR', kind: 'choice', options: [{ id: 'CHAN1', label: N_('RXD on CH1') }, { id: 'CHAN2', label: N_('RXD on CH2') }, { id: 'DIFF', label: N_('CANH − CANL') }], def: 'CHAN1' },
+  canRate: { label: N_('Bit rate'), path: 'DEC:CAN:BITR', kind: 'int', min: 5000, max: 1_000_000, def: 500_000 },
+  canSamp: { label: N_('Sample point %'), path: 'DEC:CAN:SAMP', kind: 'pct', min: 10, max: 90, def: 75 },
+  fdRate: { label: N_('FD data rate'), path: 'DEC:CAN:FD:BITR', kind: 'int', min: 5000, max: 10_000_000, def: 2_000_000 },
+  fdSamp: { label: N_('FD sample point %'), path: 'DEC:CAN:FD:SAMP', kind: 'pct', min: 10, max: 90, def: 75 },
+  canThr: { label: N_('Threshold CANH − CANL'), path: 'DEC:CAN:THR', ...VOLT(400, 0.7) },
+  thr1: { label: N_('CH1 threshold'), path: 'DEC:THR:CHAN1', ...VOLT(400, 1.65) },
+  thr2: { label: N_('CH2 threshold'), path: 'DEC:THR:CHAN2', ...VOLT(400, 1.65) },
+  hystMode: { label: N_('Hysteresis'), path: 'DEC:HYST:MODE', kind: 'choice', options: [{ id: 'AUTO', label: 'Auto' }, { id: 'MAN', label: N_('Manual') }], def: 'AUTO' },
+  hyst: { label: N_('Hysteresis band'), path: 'DEC:HYST', ...VOLT(100, 0.2, 0) },
   sbusPol: { label: 'Polarity', path: 'DEC:SBUS:POL', kind: 'choice', options: IDLE, def: 'INV' },
-  dshotMode: { label: 'Mode', path: 'DEC:DSHOT:MODE', kind: 'choice', options: [{ id: 'NORM', label: N_('Unidirectional') }, { id: 'BID', label: N_('Bidirectional') }], def: 'NORM' },
+  dshotMode: { label: N_('Mode'), path: 'DEC:DSHOT:MODE', kind: 'choice', options: [{ id: 'NORM', label: N_('Unidirectional') }, { id: 'BID', label: N_('Bidirectional') }], def: 'NORM' },
 } as const satisfies Record<string, DecField>;
 export type DecKey = keyof typeof DEC_FIELDS;
 type DecValues = Record<DecKey, string | number>; // a choice's keyword, else the value in V, s, % or baud
@@ -506,14 +506,14 @@ export const DEC_PROTOCOLS: readonly DecProtocol[] = [
   { id: 'I2C', label: 'I²C', fw: 'v022', lines: 'both', fields: ['i2cSda'] },
   { id: 'SPI', label: 'SPI', fw: 'v022', lines: 'both', fields: ['spiSclk', 'spiMode', 'spiBits', 'spiOrder', 'spiWord', 'spiPause', 'spiPoint'] },
   { id: 'LIN', label: 'LIN', fw: 'v022', lines: 'src', fields: ['src', 'linBaud', 'linChk'] },
-  { id: 'CAN', label: 'CAN / CAN FD', fw: 'v022', lines: 'can', fields: ['canSrc', 'canRate', 'canSamp', 'fdRate', 'fdSamp', 'canThr'] }, // CANFD is an alias: never sent
+  { id: 'CAN', label: N_('CAN / CAN FD'), fw: 'v022', lines: 'can', fields: ['canSrc', 'canRate', 'canSamp', 'fdRate', 'fdSamp', 'canThr'] }, // CANFD is an alias: never sent
   { id: 'RS232', label: 'RS-232', fw: 'v022', lines: 'none', fields: ['src', ...SERIAL, 'rs232Thr'] },
   { id: 'RS485', label: 'RS-485 / 422', fw: 'v022', lines: 'rs485', fields: [...RS485, ...SERIAL] },
   { id: 'DMX512', label: 'DMX512', fw: 'v022', lines: 'rs485', fields: RS485 },
   { id: 'ONEWIRE', label: '1-Wire', fw: 'v023', lines: 'src', fields: ['src'] },
-  { id: 'MODBUS', label: 'Modbus RTU', fw: 'v023', lines: 'rs485', fields: [...RS485, 'baud', 'par', 'stop'] },
+  { id: 'MODBUS', label: N_('Modbus RTU'), fw: 'v023', lines: 'rs485', fields: [...RS485, 'baud', 'par', 'stop'] },
   { id: 'WS2812', label: 'WS2812', fw: 'v023', lines: 'src', fields: ['src'] },
-  { id: 'IR', label: 'IR (NEC)', fw: 'v023', newer: ['rcDec', 'IR (NEC, RC-5, RC-6)'], lines: 'src', fields: ['src'] },
+  { id: 'IR', label: N_('IR (NEC)'), fw: 'v023', newer: ['rcDec', 'IR (NEC, RC-5, RC-6)'], lines: 'src', fields: ['src'] },
   { id: 'MDIO', label: 'MDIO', fw: 'v023', lines: 'both', fields: ['src'], labels: { src: 'MDC' } },
   // Framing fixed by the firmware: MAVLink 8N1 at UART's baud, CRSF 420 kbaud 8N1, SBUS 100 kbaud 8E2; DShot finds its rate.
   { id: 'MAVLINK', label: 'MAVLink', fw: 'rcDec', lines: 'src', fields: ['src', 'baud', 'pol'] },

@@ -57,7 +57,7 @@ export function Scope() {
   const closePicker = useCallback(() => setPicking(false), []);
   const save = async (fmt: ExportFmt) => {
     if (fmt === 'png') return savePng(canvas.current!, showFft ? fftCanvas.current : null, cur.current, shownCursors);
-    hold('Fetching full record…');
+    hold(t('Fetching full record…'));
     await io.exportScope(fmt);
     hold(null);
   };
@@ -190,7 +190,7 @@ function PlotTools({ onExport, refs, onRefs, say }: { onExport: (fmt: ExportFmt)
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
         <HistoryMenu refs={refs} onChange={onRefs} say={say} />
       </>}
-      <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted pointer-coarse:hidden"><Keyboard size={15} /></span>
+      <span role="img" aria-label={t(KEYS_HELP)} title={t(KEYS_HELP)} className="text-muted pointer-coarse:hidden"><Keyboard size={15} /></span>
       <ExportMenu onExport={onExport} />
     </div>
   );
@@ -245,7 +245,7 @@ type ExportFmt = 'csv' | 'png' | 'sr';
 const EXPORTS: { fmt: ExportFmt; Icon: LucideIcon; label: string; hint: string }[] = [
   { fmt: 'csv', Icon: FileSpreadsheet, label: 'CSV', hint: N_('Full record, for a spreadsheet') },
   { fmt: 'png', Icon: ImageDown, label: 'PNG', hint: N_('Plot image, as shown') },
-  { fmt: 'sr', Icon: AudioWaveform, label: 'PulseView (.sr)', hint: N_('Full record, for PulseView or sigrok-cli') },
+  { fmt: 'sr', Icon: AudioWaveform, label: N_('PulseView (.sr)'), hint: N_('Full record, for PulseView or sigrok-cli') },
 ];
 
 // An icon, a bold label and a hint under it: one row of the Export and History menus.
@@ -268,7 +268,7 @@ function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
       trigger={<><Download size={13} /> <span className="@max-6xl/bar:sr-only">{t('Export')}</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" /></>}>
       {EXPORTS.map(({ fmt, Icon, label, hint }) => (
         <MenuItem key={fmt} onClick={() => onExport(fmt)}>
-          <ItemText Icon={Icon} label={label} hint={onHistory && fmt !== 'png' ? 'The held record in full, not the history frame shown' : hint} />
+          <ItemText Icon={Icon} label={label} hint={onHistory && fmt !== 'png' ? t('The held record in full, not the history frame shown') : t(hint)} />
         </MenuItem>
       ))}
     </Menu>

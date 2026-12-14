@@ -10,7 +10,7 @@
 // Run: `npm run check:i18n`.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { LANGUAGES } from '../src/i18n/index.ts';
+import { LANGUAGES, languageVersion, setLanguage } from '../src/i18n/index.ts';
 import { assert, passed } from './assert.mts';
 
 const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -21,10 +21,8 @@ const literal = /(?<![\w.$])(?:t|N_)\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)
 const unquote = (s: string) => s.replace(/\\(['"\\])/g, '$1').replace(/\\n/g, '\n');
 
 const keys = new Set<string>();
-const sources: string[] = [];
 for (const file of files('src')) {
   const source = readFileSync(file, 'utf8');
-  sources.push(source);
   for (const m of source.matchAll(literal)) {
     const text = unquote(m[1] ?? m[2]);
     keys.add(text);
@@ -59,11 +57,17 @@ for (const language of onDisk) {
     assert.equal(typeof translation, 'string', `${language}: "${key}" is not a string`);
     assert.ok((translation as string).trim() !== '', `${language}: "${key}" has no translation`);
     assert.deepEqual(placeholders(translation as string), placeholders(key), `${language}: "${key}" uses other placeholders`);
-    if (!keys.has(key) && !sources.some((src) => src.includes(key) || src.includes(key.replace(/'/g, "\\'")))) stale.push(key);
+    if (!keys.has(key)) stale.push(key); // a text shown from a table counts only when marked N_()
   }
   const missing = [...keys].filter((k) => !(k in dictionary));
   console.log(`i18n ${language}: ${keys.size - missing.length} of ${keys.size} texts translated${stale.length ? `, ${stale.length} entries no longer in the source` : ''}`);
   if (stale.length) console.warn(`  warning: stale in ${language}.json:\n    ${stale.slice(0, 20).join('\n    ')}${stale.length > 20 ? '\n    …' : ''}`);
   if (wantMissing === language) console.log(JSON.stringify(Object.fromEntries(missing.map((k) => [k, ''])), null, 2));
 }
+// A language change remounts the whole page (main.tsx): picking the language already shown must not.
+const before = languageVersion();
+setLanguage('en');
+await Promise.resolve();
+assert.equal(languageVersion(), before, 'picking the shown language (English) remounted the page');
+
 passed('i18n');

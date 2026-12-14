@@ -14,25 +14,25 @@ type Kind = MeasKey | 'fc';
 type Spec = { l: string; unit: string; digits: number; hint?: string };
 
 const SPECS: Record<Kind, Spec> = {
-  freq: { l: 'Freq', unit: 'Hz', digits: 5 },
-  period: { l: 'Period', unit: 's', digits: 4 },
+  freq: { l: N_('Freq'), unit: 'Hz', digits: 5 },
+  period: { l: N_('Period'), unit: 's', digits: 4 },
   fc: { l: 'FC', unit: 'Hz', digits: 5, hint: N_('hardware frequency counter (current value only)') },
-  vpp: { l: 'Vpp', unit: 'V', digits: 4 },
+  vpp: { l: N_('Vpp'), unit: 'V', digits: 4 },
   max: { l: 'Max', unit: 'V', digits: 4 },
   min: { l: 'Min', unit: 'V', digits: 4 },
-  amp: { l: 'Amp', unit: 'V', digits: 4, hint: N_('top − base') },
-  top: { l: 'Top', unit: 'V', digits: 4 },
-  base: { l: 'Base', unit: 'V', digits: 4 },
-  mean: { l: 'Mean', unit: 'V', digits: 4 },
+  amp: { l: N_('Amp'), unit: 'V', digits: 4, hint: N_('top − base') },
+  top: { l: N_('Top'), unit: 'V', digits: 4 },
+  base: { l: N_('Base'), unit: 'V', digits: 4 },
+  mean: { l: N_('Mean'), unit: 'V', digits: 4 },
   rms: { l: 'RMS', unit: 'V', digits: 4 },
-  acRms: { l: 'AC RMS', unit: 'V', digits: 4 },
-  duty: { l: 'Duty', unit: '%', digits: 1 },
-  edges: { l: 'Edges', unit: '', digits: 0, hint: N_('rising edges in the window') },
+  acRms: { l: N_('AC RMS'), unit: 'V', digits: 4 },
+  duty: { l: N_('Duty'), unit: '%', digits: 1 },
+  edges: { l: N_('Edges'), unit: '', digits: 0, hint: N_('rising edges in the window') },
   rise: { l: 'Rise', unit: 's', digits: 4, hint: N_('10–90 %; an edge sharper than one screen point reads about one point') },
   pwid: { l: '+Width', unit: 's', digits: 4, hint: N_('rising to falling edge at 50 %, mean of complete high pulses; about one screen point precise') },
   nwid: { l: '−Width', unit: 's', digits: 4, hint: N_('falling to rising edge at 50 %, mean of complete low pulses; about one screen point precise') },
   phase: { l: 'Phase', unit: '°', digits: 1, hint: N_('CH2 vs CH1, lag negative (as Bode), ±180°. From rising edges, about one screen point precise. On a square wave it is the edge delay, not the phase Bode shows. — when the channels come from different records.') },
-  delay: { l: 'Delay', unit: 's', digits: 4, hint: N_('CH2 rise minus CH1 rise, positive when CH2 is later. From rising edges, about one screen point precise. On a square wave it is the edge delay, not the phase Bode shows. — when the channels come from different records.') },
+  delay: { l: N_('Delay'), unit: 's', digits: 4, hint: N_('CH2 rise minus CH1 rise, positive when CH2 is later. From rising edges, about one screen point precise. On a square wave it is the edge delay, not the phase Bode shows. — when the channels come from different records.') },
 };
 
 const SRC_HINT: Record<string, string> = {
@@ -197,7 +197,7 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
             {KINDS.map((k) => (
               <tr key={k}>
                 {one && !MEAS_PICKS.includes(`0:${k}` as MeasPick) // phase/delay: CH2 against CH1
-                  ? <td className="pr-2 text-muted opacity-40" title={t(ONE_INPUT)}>{SPECS[k].l}</td>
+                  ? <td className="pr-2 text-muted opacity-40" title={t(ONE_INPUT)}>{t(SPECS[k].l)}</td>
                   : <td className="pr-2 text-muted" title={hintText(SPECS[k].hint)}>{t(SPECS[k].l)}</td>}
                 {srcs.map((i) => {
                   const p = `${i}:${k}` as MeasPick, picked = picks.includes(p);

@@ -119,8 +119,8 @@ export function TriggerFold({ say }: { say: (m: string) => void }) {
   );
 }
 
-export const KEYS_HELP = 'Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1/2 pick the channel for ↑/↓ · Esc end the zoom · stopped: , / . an older / newer frame, Home/End the oldest / held one';
-export const CAPTURE_KEYS_HELP = 'Keys: Space Run/Stop · S Single · ←/→ Time/div';
+export const KEYS_HELP = N_('Keys: Space Run/Stop · S Single · ←/→ Time/div · ↑/↓ Volts/div · 1/2 pick the channel for ↑/↓ · Esc end the zoom · stopped: , / . an older / newer frame, Home/End the oldest / held one');
+export const CAPTURE_KEYS_HELP = N_('Keys: Space Run/Stop · S Single · ←/→ Time/div');
 
 // Esc ends a zoom, unless it closes an open menu (Export, Reference) first: one Esc, one thing.
 // Trace only (`channels`): the Decoder has no zoom.
