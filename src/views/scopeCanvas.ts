@@ -1,7 +1,7 @@
 // The Y-T trace canvas: grid, traces, level and trigger markers, cursors (X-Y: ScopeXy's drawXy).
 // Pure drawing from the frames and settings it is given; Scope's useDrawLoop decides when.
 import { decidesHigh, isBand, vdiv } from '../device';
-import { eachColumn, eachJoinedPoint, joins, rolls, timeWindow, trigShift, type Frame, type Interp, type RecordWindow, type Refs } from '../dsp';
+import { eachColumn, eachJoinedPoint, joins, rolls, timeWindow, trigShift, type Frame, type Interp, type RecordWindow, type Refs } from '../frame';
 import { colourize, PERSIST_COLS, PERSIST_ROWS, type Persistence } from '../persist';
 import type { Channel, CursorMode, State } from '../store';
 import { colors } from '../theme';
@@ -159,7 +159,7 @@ const yAt = (H: number, vd: number, offsetDiv: number) => {
 const yOf = (H: number, ch: Channel) => yAt(H, vdiv(ch), ch.offsetDiv);
 
 // Joined in the chosen interpolation (the meter's default Sinc; its own choice has no SCPI to read) or min/max per
-// pixel column (dsp joins). 'ref': a reference waveform, dimmed and dashed so it reads apart from the live trace of
+// pixel column (frame.ts joins). 'ref': a reference waveform, dimmed and dashed so it reads apart from the live trace of
 // the same colour.
 // 'old': a history frame, the live look but joined like a reference (it keeps its points, as a ref does).
 function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, Y: (v: number) => number, color: string, style: 'live' | 'ref' | 'old', t0: number, span: number, interp: Interp, dpr: number) {

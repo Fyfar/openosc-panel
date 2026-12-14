@@ -6,7 +6,11 @@ import { angleWidth, servoDuty, servoWidth, widthAngle, arbBlocker, genHalvesSco
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, addStat, harmonics, pointTime, triggered, approxFreq, bodeResults, impedance, rHint, zResonance, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, phaseDelay, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type FftWindow, type Frame, type MeasStat, type Thd, type ZPt } from '../src/dsp.ts';
+import { addMeas, approxFreq, measure, phaseDelay, type MeasStat } from '../src/meas.ts';
+import { addStat, emptyStats, histogram, spanAtLeast, stdDev, windowExtent, heldIdx } from '../src/stats.ts';
+import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear, spectrum, spectrumOf, type FftWindow, type Thd } from '../src/fft.ts';
+import { pointTime, triggered, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
+import { bodeResults, impedance, rHint, zResonance, bodeTone, unwrapPhase, type ZPt } from '../src/bodeMath.ts';
 import { refsFromCsv, scopeCsv } from '../src/scopeCsv.ts';
 import { loadRefCsv, parseFrame, parseMeas, scopeData, scopeDiff, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { genRestore, pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';

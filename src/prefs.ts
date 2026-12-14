@@ -2,7 +2,9 @@
 // the meter reports them on connect. The theme has its own key (theme.ts).
 import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeRangeError, PERSISTENCES, SERVO_SPANS, WORKSPACES, type Mode, type ServoSpan } from './device';
 import { TEST_FUNCS } from './dmmtest';
-import { FFT_WINDOWS, IMP_R, INTERPS } from './dsp';
+import { FFT_WINDOWS } from './fft';
+import { IMP_R } from './bodeMath';
+import { INTERPS } from './frame';
 import { CURSOR_MODES, FFT_SCALES, MEAS_MAX, MEAS_PICKS, SCOPE_FOLDS, TREND_WINDOWS, useDev, type State } from './store';
 
 const KEY = 'openosc-panel.prefs';

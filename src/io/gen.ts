@@ -1,6 +1,6 @@
 // Signal generator: settings diff (order matters, see genDiff) and readback.
 import { arbBlocker, bodeTimebase, MODELS, SHAPES, TIMEBASES, VDIV_MV, vdiv, widestShape, type GenFunc, type Model, type Shape } from '../device';
-import { mathScaleNear } from '../dsp';
+import { mathScaleNear } from '../frame';
 import type { State } from '../store';
 import { arbBlock, codesOf } from '../arb';
 import { ctl, fail, finite, get, link, on, onOff, remote, set } from './core';

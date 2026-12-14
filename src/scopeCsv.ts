@@ -1,6 +1,6 @@
 // The app's own scope CSV, both ways: the export (io/scope.ts exportScope) and its reader (reference waveforms).
 import { t } from './i18n';
-import type { Frame, Refs } from './dsp';
+import type { Frame, Refs } from './frame';
 
 const REF_COLS = ['CH1_V', 'CH2_V'];
 

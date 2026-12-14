@@ -2,7 +2,7 @@
 // drawn by scopeCanvas; here the toolbar control, its sidebar fold and the label text.
 import { Sigma } from 'lucide-react';
 import { vdiv } from '../device';
-import { MATH_SCALES, mathScaleNear, mathUnit, type MathOp } from '../dsp';
+import { MATH_SCALES, mathScaleNear, mathUnit, type MathOp } from '../frame';
 import { fmtStable, fmtVolt } from '../format';
 import { mathBlocker, useDev, type State } from '../store';
 import { Refusal, SegOrSelect, SiField, Slider, Stepper, Toggle, useOhms } from '../ui';

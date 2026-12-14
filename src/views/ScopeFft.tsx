@@ -4,10 +4,8 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore
 import uPlot from 'uplot';
 import { LINK_LABEL, ONE_INPUT, oneInput, vdiv } from '../device';
 import { clamp, fmtHz, fmtStable, fmtTime, fmtVolt } from '../format';
-import {
-  extent, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, harmonics, MIN_FFT_SAMPLES, peakNear, spectrumOf, THD_FLOOR_PCT, THD_MAX_H,
-  THD_MIN_PP_CODES, type FftNote, type FftWindow, type Frame, type Spectrum, type Thd,
-} from '../dsp';
+import { extent, type Frame } from '../frame';
+import { FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, harmonics, MIN_FFT_SAMPLES, peakNear, spectrumOf, THD_FLOOR_PCT, THD_MAX_H, THD_MIN_PP_CODES, type FftNote, type FftWindow, type Spectrum, type Thd } from '../fft';
 import * as io from '../io';
 import { useDev, type FftScale } from '../store';
 import { colors } from '../theme';

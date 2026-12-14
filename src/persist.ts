@@ -4,7 +4,7 @@
 // A finite setting halves the weights every half of it, as the meter, so a trace seen once is gone at the
 // setting; Infinite never fades. Memory is the grids alone, whatever the session length.
 import { vdiv } from './device';
-import { eachColumn, eachJoinedPoint, joins, timeWindow, type Frame, type Interp } from './dsp';
+import { eachColumn, eachJoinedPoint, joins, timeWindow, type Frame, type Interp } from './frame';
 import type { State } from './store';
 import { clamp } from './format';
 

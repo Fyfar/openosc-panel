@@ -7,7 +7,7 @@ import { setMode } from '../src/io/index.ts'; // also: the store → SCPI subscr
 import { dmmRec, logMatches, setTrig, startDmmLog, stopDmmLog } from '../src/dmmlog.ts';
 import { clearDmmData, dmmLoop } from '../src/io/dmm.ts';
 import { REC_MAX } from '../src/recording.ts';
-import { emptyStats } from '../src/dsp.ts';
+import { emptyStats } from '../src/stats.ts';
 import { NO_TRIG, useDev } from '../src/store.ts';
 import { dmmCsv, fakePort, freshDmm, IDN, lastValue, recValues, until } from './fake-device.mts';
 

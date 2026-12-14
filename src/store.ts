@@ -1,7 +1,11 @@
 import { create } from 'zustand';
 import { fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
 import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
-import { emptyStats, IMP_R, MEAS_KEYS, type BodePt, type DmmStats, type FftSpan, type FftWindow, type Interp, type MathOp, type XySrc } from './dsp';
+import { emptyStats, type DmmStats } from './stats';
+import { IMP_R, type BodePt } from './bodeMath';
+import { MEAS_KEYS } from './meas';
+import type { FftSpan, FftWindow } from './fft';
+import type { Interp, MathOp, XySrc } from './frame';
 import { N_, t } from './i18n';
 import type { TcType } from './thermocouple';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
