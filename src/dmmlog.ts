@@ -3,11 +3,10 @@
 import { dmmBase, dmmLabel, dmmScale, fwHas, type DmmFunc } from './device';
 import { addStat } from './dsp';
 import { Recording, REC_MAX } from './recording';
-import { NO_TRIG, useDev, type Cond, type State, type Trig } from './store';
+import { NO_TRIG, set, useDev, type Cond, type State, type Trig } from './store';
 import type { TcType } from './thermocouple';
 
 const get = useDev.getState;
-const set = (p: Partial<State>) => useDev.setState(p);
 
 // The recording: chart, statistics and CSV all read it. The store only sees `recRev` move.
 export const dmmRec = new Recording();

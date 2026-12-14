@@ -15,8 +15,7 @@ import { filesIdle } from './files';
 import { flushGen, readGen } from './gen';
 import { flushScope, forgetWav, scopeLoop } from './scope';
 
-export { download } from './core';
-export { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
+export { download, downloadCsv } from './core';
 export { clearDmmData, exportDmmLog, exportTestCsv } from './dmm';
 export { decDetails, decMatch, exportDecCsv, sbusChannels, ws2812Led } from './decoder';
 export { discardSaved, restoreSaved } from './saved';
@@ -24,7 +23,6 @@ export { clearHistory, clearPersist, clearRef, exportScope, FFT_MAX, freezeRef, 
 export { bodeStop, bodeSweep } from './bode';
 export { curveTrace, readArb, uploadArb } from './gen';
 export { downloadFile, FOLDERS, listFolder, type DeviceFile, type Folder } from './files';
-export { choicesAt, here, linksAt, onModule } from '../transports';
 
 // ---------------------------------------------------------------- sync: store edits → SCPI
 const timers: Partial<Record<Key, ReturnType<typeof setTimeout>>> = {};
@@ -243,7 +241,7 @@ async function afterOpen() {
   // After the loop's first batch, where the scope holds a frame: its 9 queries took 4 ms there, ~380 ms
   // before it (ZT703S, 0.21.19). The view shows the defaults meanwhile.
   startLoop();
-  void readGen(true);
+  void readGen();
   void watchProfile();
 }
 
@@ -450,7 +448,7 @@ export async function setMode(m: Mode) {
   // A parallel switch never leaves `connected`, which ends a DMM log on a profile switch: end it here.
   if (get().par && m !== 'dmm' && m !== 'gen') stopDmmLog();
   if (current(id) && get().link === 'connected') {
-    if (m === 'gen') await readGen(true);
+    if (m === 'gen') await readGen();
     startLoop();
   }
 }

@@ -7,7 +7,7 @@ import { addRecord, clearPersistence, newPersistence } from '../persist';
 import { sigrokSession } from '../srzip';
 import { mathShown, useDev, type State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
-import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, onOff, remote, set } from './core';
+import { alive, ctl, download, downloadCsv, errText, fail, finite, get, link, nearest, now, num, on, onOff, remote, set } from './core';
 import { clamp } from '../format';
 
 type Scope = State['scope'];
@@ -1134,10 +1134,10 @@ function* scopeCsvParts(got: Frame[]) {
 export const scopeCsv = (got: Frame[]) => [...scopeCsvParts(got)].join('');
 
 // A pause after each part keeps the tab responsive during a long export.
-async function scopeCsvBlob(got: Frame[]) {
+async function scopeCsvChunked(got: Frame[]) {
   const parts: string[] = [];
   for (const part of scopeCsvParts(got)) { parts.push(part); await sleep(0); }
-  return new Blob(parts, { type: 'text/csv' });
+  return parts;
 }
 
 // The full record of every enabled channel as CSV or a sigrok session (.sr, PulseView). No channel on: no file.
@@ -1147,8 +1147,8 @@ export function exportScope(fmt: 'csv' | 'sr') {
       const chans = ([0, 1] as const).filter((i) => get().scope.ch[i].on);
       if (!chans.length) return;
       const got = await fetchRecord(chans);
-      const blob = fmt === 'csv' ? await scopeCsvBlob(got) : new Blob([sigrokSession(got)], { type: 'application/octet-stream' });
-      download(`scope-${Date.now()}.${fmt}`, blob);
+      if (fmt === 'csv') downloadCsv('scope', await scopeCsvChunked(got));
+      else download(`scope-${Date.now()}.sr`, new Blob([sigrokSession(got)], { type: 'application/octet-stream' }));
     } catch (e) {
       fail(t('{format} export failed: {error}', { format: fmt === 'csv' ? 'CSV' : '.sr', error: errText(e) }));
     }

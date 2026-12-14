@@ -10,6 +10,7 @@ import {
 } from '../dmmtest';
 import { fmtStable } from '../format';
 import * as io from '../io';
+import { liveReading, setDmmFunc, shownFunc } from '../dmmlog';
 import { useDev } from '../store';
 import { t } from '../i18n';
 import { Btn, Panel, Seg } from '../ui';
@@ -20,7 +21,7 @@ const NO_REF: TestRef = { ref: '', tol: '1', mode: 'percent' };
 const SHOWN_ROWS = 50;
 
 export function DmmTest() {
-  const func = useDev((s) => io.shownFunc(s).func);
+  const func = useDev((s) => shownFunc(s).func);
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <Warnings />
@@ -36,7 +37,7 @@ function Unsupported({ func }: { func: DmmFunc }) {
         {t("Pass/Fail judges resistance, diode and capacitance parts. {name} isn't offered: voltage and current read 0 both without a signal and without anything connected, so a part can't be told from open probes.", { name: dmmLabel(func) })}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {TEST_FUNCS.map((f) => <Btn key={f} onClick={() => io.setDmmFunc(f)}>{dmmLabel(f)}</Btn>)}
+        {TEST_FUNCS.map((f) => <Btn key={f} onClick={() => setDmmFunc(f)}>{dmmLabel(f)}</Btn>)}
       </div>
     </Panel>
   );
@@ -60,7 +61,7 @@ function Tester({ func }: { func: TestFunc }) {
 type Entry = ReturnType<typeof parseEntry>;
 
 function Verdict({ func, entry: { ref, band } }: { func: TestFunc; entry: Entry }) {
-  const reading = useDev(io.liveReading);
+  const reading = useDev(liveReading);
   const phase = useDev((s) => s.test.phase);
   const rangeMax = useDev((s) => s.ranges[s.dmm.range]);
   const format = useDev((s) => dmmFormatter(s.idn?.fw, func));

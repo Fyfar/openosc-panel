@@ -120,5 +120,5 @@ function exportZ(zs: ZPt[], r: number) {
   const cell = (v: number) => (Number.isFinite(v) ? String(+v.toPrecision(6)) : '');
   const rows = zs.map((p) => [p.f, cell(p.z), p.th.toFixed(2), cell(p.rs), cell(p.x), cell(p.c), cell(p.l), p.ok ? 1 : 0, p.lossOk ? 1 : 0].join(',')).join('\n');
   const csv = `freq_hz,z_ohm,phase_deg,rs_ohm,x_ohm,c_f,l_h,reliable,loss_ok\n${rows}\n`;
-  io.download(`impedance-R${+r.toPrecision(4)}-${Date.now()}.csv`, new Blob([csv], { type: 'text/csv' }));
+  io.downloadCsv(`impedance-R${+r.toPrecision(4)}`, [csv]);
 }

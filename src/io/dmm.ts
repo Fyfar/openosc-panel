@@ -7,7 +7,7 @@ import { sleep } from '../link';
 import type { State } from '../store';
 import { tcCelsius, tcOf, type TcType } from '../thermocouple';
 import { t } from '../i18n';
-import { alive, ctl, download, get, lastSent, link, now, num, on, onOff, remote, set } from './core';
+import { alive, ctl, downloadCsv, get, lastSent, link, now, num, on, onOff, remote, set } from './core';
 
 type Dmm = State['dmm'];
 
@@ -69,7 +69,7 @@ export async function flushDmm(a: Dmm, b: Dmm) {
   // Type K is refused (-221) while no cold junction is configured (DataAccess::selectDmmFunction). With a
   // manual junction stored, -221 means something else (busy); a timeout is never about the junction.
   set({ junctionNeeded: b.func === 'TEMP' && b.cj === null && !!err?.startsWith('-221') });
-  await readDmmCfg(true).catch(() => {}); // the loop's FUNC? poll catches up
+  await readDmmCfg().catch(() => {}); // the loop's FUNC? poll catches up
 }
 
 function funcFromDevice(s: string, ranges: number[]): DmmFunc | null {
@@ -83,7 +83,7 @@ function funcFromDevice(s: string, ranges: number[]): DmmFunc | null {
   return map[f] ?? null;
 }
 
-async function readDmmCfg(force = false) {
+async function readDmmCfg() {
   // FUNC2 FREQ: SYST:DMM:RES? reports the secondary (AC Hz) only after it; the flag is off at boot.
   // *CLS: CJUN? queues -230 when no junction is stored; don't leave it for the console to report.
   const v022 = fwHas(get().idn?.fw, 'v022');
@@ -100,7 +100,7 @@ async function readDmmCfg(force = false) {
   if (confBusy || unsent()) return;
   const holdMode = HOLD_MODES.find((h) => hmode.toUpperCase().startsWith(h));
   const cj = num(cjun); // the stored manual junction; NAN (-230) when none is set
-  remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), ...meterType(v022, type), auto: on(auto), hold: on(hold), rel: on(rel), cj: Number.isFinite(cj) ? cj : null }, force);
+  remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), ...meterType(v022, type), auto: on(auto), hold: on(hold), rel: on(rel), cj: Number.isFinite(cj) ? cj : null }, true);
   typeInUse(v022, f);
 }
 
@@ -156,14 +156,14 @@ const waitsForReading = () => typeof document !== 'undefined' && document.hidden
 
 // True when the meter itself paced this pass (READ? answered a reading).
 async function poll(p: Poll): Promise<boolean> {
-  if (!p.cfgDue) { await readDmmCfg(true); p.cfgDue = now() + 1500; }
+  if (!p.cfgDue) { await readDmmCfg(); p.cfgDue = now() + 1500; }
   const wait = waitsForReading(), type = watchesType();
   const replies = await link.texts(toMeter([...(wait ? ['READ?', 'SYST:DMM:RES?', '*CLS'] : ['SYST:DMM:RES?']), ...(type ? [TYPE_Q] : [])]));
   // SYST:DMM:RES?: func id, value, status, sec value, sec qty, range idx, range mode, HOLD, REL, seq, ts
   const f = replies[wait ? 1 : 0].split(',');
   if (f.length >= 10) {
     // A type changed on the meter's keys: this reading may be of either type, so it is not used.
-    if (type && typeMoved(replies.at(-1))) { lastSeq = +f[9]; await readDmmCfg(true); }
+    if (type && typeMoved(replies.at(-1))) { lastSeq = +f[9]; await readDmmCfg(); }
     else if (+f[9] !== lastSeq) await take(p, f);
     // Range index is 1-based, 0 = unknown (scpi/meter.cpp): keep the last known one then.
     remote('dmm', { ...(f[6] !== '-1' ? { auto: f[6] === '1' } : {}), ...(+f[5] > 0 ? { range: +f[5] - 1 } : {}), hold: f[7] === '1', rel: f[8] === '1' });
@@ -186,7 +186,7 @@ async function take(p: Poll, f: string[]) {
   p.n++;
   // FUNC? says VOLT for V and mV alike (CURR for A and mA): the reading's id shows a change on the
   // meter's keys. Read the new ranges before the reading is used.
-  if (p.func !== undefined && p.func !== f[0]) await readDmmCfg(true);
+  if (p.func !== undefined && p.func !== f[0]) await readDmmCfg();
   p.func = f[0];
   // The first reading after CONF is a settling placeholder (read 0 in 3 of 3 tests).
   if (discardNext) discardNext = false;
@@ -203,7 +203,7 @@ async function readDeviceSide() {
   const unit = temp ? rest.at(-1) : undefined;
   if (warn) set({ voltWarn: voltWarn(rest) });
   if (rem !== 'NAN' && on(rem) !== get().remote) set({ remote: on(rem) });
-  if (func !== lastFunc || (temp && (unit === 'F') !== get().fahrenheit)) await readDmmCfg(true);
+  if (func !== lastFunc || (temp && (unit === 'F') !== get().fahrenheit)) await readDmmCfg();
 }
 
 type Reading = NonNullable<State['reading']>;
@@ -254,10 +254,10 @@ export async function clearDmmData() {
 }
 
 export function exportDmmLog() {
-  download(`dmm-${Date.now()}.csv`, new Blob(dmmCsvParts(), { type: 'text/csv' }));
+  downloadCsv('dmm', dmmCsvParts());
 }
 
 export function exportTestCsv() {
   const lines = get().test.rows.map(testCsvLine).join('\n');
-  download(`dmm-test-${Date.now()}.csv`, new Blob([`${TEST_CSV_HEADER}\n${lines}\n`], { type: 'text/csv' }));
+  downloadCsv('dmm-test', [`${TEST_CSV_HEADER}\n${lines}\n`]);
 }

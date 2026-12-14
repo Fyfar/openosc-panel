@@ -290,3 +290,11 @@ export const useDev = create<State>((set) => ({
   set: (p) => set(p),
   patch: (k, p) => set((s) => ({ [k]: { ...s[k], ...p } }) as Partial<State>),
 }));
+
+export const set = (p: Partial<State>) => useDev.setState(p);
+
+export function patchCh(i: 0 | 1, p: Partial<Channel>) {
+  const ch = [...useDev.getState().scope.ch] as [Channel, Channel];
+  ch[i] = { ...ch[i], ...p };
+  useDev.getState().patch('scope', { ch });
+}

@@ -322,7 +322,7 @@ async function endSweep(g0: State['gen'], model: Model, restore: string[], seria
     await ctl([...genRestore(g0, model), ...(at < 0 ? restore : restore.slice(0, at))], wait());
     if (level.length && (await ctl(level, wait(), true))) fail(t('Bode: trigger level {level} V not restored: the meter refuses it at the restored V/div and offset.', { level: level[0].split(' ')[1] }));
     if (rest.length) await ctl(rest, wait());
-    await readGen(true);
+    await readGen();
   }
   get().patch('bode', { running: false, stopping: false });
   if (get().lease === 'bode') set({ lease: null }); // already gone with a lost connection

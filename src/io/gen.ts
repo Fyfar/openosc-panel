@@ -56,7 +56,7 @@ export function genDiff(a: Gen, b: Gen, model: Model): string[] {
 
 export async function flushGen(a: Gen, b: Gen) {
   const c = genDiff(a, b, get().model);
-  if (c.length) { await ctl(c); await readGen(true); }
+  if (c.length) { await ctl(c); await readGen(); }
 }
 
 const profOf = (s: string) => (['DED', 'LOW', 'HIGH', 'CUST'] as const).find((p) => s.toUpperCase().startsWith(p.slice(0, 3)));
@@ -68,13 +68,13 @@ function parseLevels([prof, low, high, drive]: string[], g: Gen): Partial<Gen> {
 
 // Never throws: a failed read leaves the store as it is. AWG queries only where the meter has AWG: an unknown
 // query gets no reply at all (a timeout and a resync).
-export async function readGen(force = false) {
+export async function readGen() {
   const { model, idn } = get(), { levels, amplitude } = MODELS[model];
   const extra = levels ? ['SOUR:LEV:PROF?', 'SOUR:LEV:LOW?', 'SOUR:LEV:HIGH?', 'SOUR:SQU:DRIV?'] : amplitude ? ['SOUR:VOLT?'] : [];
   const arb = arbBlocker(model, idn?.fw) ? [] : ['SOUR:ARB:SRAT?'];
   const r = await link.texts(['SOUR:FUNC?', 'SOUR:FREQ?', 'SOUR:PULS:DCYC?', 'OUTP?', 'OUTP:STAR?', ...extra, ...arb]).catch(() => null);
   if (!r) return;
-  remote('gen', parseGen(r, get().gen, model, arb.length > 0), force);
+  remote('gen', parseGen(r, get().gen, model, arb.length > 0), true);
 }
 
 // Under AWG, SOUR:FREQ? is AWG's repetition (NAN with no table): `freq` keeps the built-in frequency.
@@ -108,7 +108,7 @@ export async function readArb() {
 export async function uploadArb(codes: Uint16Array): Promise<string | null> {
   if (get().lease) { fail(t('Close the Files dialog first.')); return 'busy'; }
   const err = await ctl(['OUTP OFF', `SOUR:ARB:SRAT ${get().gen.arbRate}`, { head: 'SOUR:ARB:DATA', block: arbBlock(codes) }, 'SOUR:FUNC ARBitrary']);
-  await readGen(true);
+  await readGen();
   await readArb();
   return err;
 }
@@ -132,7 +132,7 @@ export function curveTracePlan(st: Pick<State, 'model' | 'scope' | 'gen' | 'math
 // The generator isn't polled in Scope and genDiff sends only a change: read it first, so a shape changed on the
 // meter's keys still ends on the triangle. Output on/off is left as it is.
 export async function curveTrace() {
-  await readGen(true);
+  await readGen();
   const p = curveTracePlan(get());
   set({ xyAxes: p.xyAxes, math: p.math });
   get().patch('gen', p.gen);
