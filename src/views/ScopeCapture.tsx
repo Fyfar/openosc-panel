@@ -9,6 +9,7 @@ import * as io from '../io';
 import { useDev, type Channel, type ScopeFold } from '../store';
 import { Btn, CH_COLOR, Seg, Slider, Stepper, typingIn } from '../ui';
 import { TriggerBody, trigText } from './ScopeTrigger';
+import { N_, t } from '../i18n';
 
 const setScope = (p: Partial<ReturnType<typeof useDev.getState>['scope']>) => useDev.getState().patch('scope', p);
 function setCh(i: 0 | 1, p: Partial<Channel>) {
@@ -28,11 +29,11 @@ export function CaptureButtons({ children }: { children?: React.ReactNode }) {
   const stopped = stat === 'STOP';
   return (
     <>
-      <Btn tone={stopped ? 'danger' : 'success'} active className="w-24 @max-[46rem]/bar:w-auto" title="Run / Stop (Space)" onClick={() => void (stopped ? io.scopeRun() : io.scopeStop())}>
+      <Btn tone={stopped ? 'danger' : 'success'} active className="w-24 @max-[46rem]/bar:w-auto" title={t("Run / Stop (Space)")} onClick={() => void (stopped ? io.scopeRun() : io.scopeStop())}>
         {stopped ? <Square size={12} /> : <Play size={12} />}
-        <span className="@max-[46rem]/bar:sr-only">{stopped ? 'Stopped' : 'Running'}</span>
+        <span className="@max-[46rem]/bar:sr-only">{stopped ? t('Stopped') : t('Running')}</span>
       </Btn>
-      <Btn onClick={() => void io.scopeSingle()} active={single} title="Single (S)"><StepForward size={13} /> <span className="@max-6xl/bar:sr-only">Single</span></Btn>
+      <Btn onClick={() => void io.scopeSingle()} active={single} title={t("Single (S)")}><StepForward size={13} /> <span className="@max-6xl/bar:sr-only">{t('Single')}</span></Btn>
       {children}
       <span className={clsx('rounded border px-2 py-0.5 font-mono text-xs font-semibold', statClass(stat))}>{stat}</span>
     </>
@@ -78,13 +79,13 @@ export function ChannelSwitch({ i }: { i: 0 | 1 }) {
     <button
       onClick={() => setCh(i, { on: !c.on })}
       disabled={last || none}
-      aria-label={`Switch CH${i + 1} ${c.on ? 'off' : 'on'}`}
+      aria-label={c.on ? t('Switch CH{n} off', { n: i + 1 }) : t('Switch CH{n} on', { n: i + 1 })}
       aria-pressed={c.on}
-      title={none ? ONE_INPUT : last ? 'The last enabled channel cannot be switched off' : c.on ? 'Switch off' : 'Switch on'}
+      title={none ? t(ONE_INPUT) : last ? t('The last enabled channel cannot be switched off') : c.on ? t('Switch off') : t('Switch on')}
       className="flex shrink-0 items-center disabled:cursor-not-allowed"
     >
       <span className={clsx('flex h-5 w-9 items-center justify-center rounded font-mono text-[11px] font-bold', c.on ? 'text-on-channel' : 'text-on-border')} style={{ background: c.on ? CH_COLOR[i] : 'var(--color-border)' }}>
-        {c.on ? 'ON' : 'OFF'}
+        {c.on ? t('ON') : t('OFF')}
       </span>
     </button>
   );
@@ -100,23 +101,23 @@ export function HorizontalFold() {
   const xy = useDev((st) => st.xy);
   const tb = TIMEBASES[s.tb];
   return (
-    <Fold title="Horizontal" summary={`${fmtTime(tb)}/div · ${fmtTime(s.hoff)}`} {...useFold('hor')}>
+    <Fold title={t('Horizontal')} summary={`${fmtTime(tb)}/div · ${fmtTime(s.hoff)}`} {...useFold('hor')}>
       <div className="space-y-3">
-        <Stepper label="Time/div" value={s.tb} count={xy ? XY_TB_MAX + 1 : TIMEBASES.length} display={fmtTime(tb)} onChange={(tb) => setScope({ tb })} />
-        <Slider label="Offset" value={s.hoff / tb} min={-5} max={5} step={0.1} show={fmtTime(s.hoff)} onChange={(d) => setScope({ hoff: d * tb })} />
+        <Stepper label={t('Time/div')} value={s.tb} count={xy ? XY_TB_MAX + 1 : TIMEBASES.length} display={fmtTime(tb)} onChange={(tb) => setScope({ tb })} />
+        <Slider label={t('Offset')} value={s.hoff / tb} min={-5} max={5} step={0.1} show={fmtTime(s.hoff)} onChange={(d) => setScope({ hoff: d * tb })} />
       </div>
     </Fold>
   );
 }
 
-const SWEEP_LABEL = { AUTO: 'Auto', NORM: 'Normal', SING: 'Single' };
+const SWEEP_LABEL = { AUTO: N_('Auto'), NORM: N_('Normal'), SING: N_('Single') };
 
 export function TriggerFold({ say }: { say: (m: string) => void }) {
   const s = useDev((st) => st.scope);
   const one = oneInput(useDev((st) => st.model));
   return (
-    <Fold title="Trigger" summary={`${trigText(s.trig)} · ${SWEEP_LABEL[s.sweep]}`} {...useFold('trig')}
-      tail={<Seg size="xs" value={s.trig.src} options={[{ id: 1, label: 'CH1', disabled: !s.ch[0].on }, { id: 2, label: 'CH2', disabled: !s.ch[1].on, title: one ? ONE_INPUT : undefined }]} onChange={(src) => setScope({ trig: { ...s.trig, src } })} />}
+    <Fold title={t("Trigger")} summary={`${trigText(s.trig)} · ${t(SWEEP_LABEL[s.sweep])}`} {...useFold('trig')}
+      tail={<Seg size="xs" value={s.trig.src} options={[{ id: 1, label: 'CH1', disabled: !s.ch[0].on }, { id: 2, label: 'CH2', disabled: !s.ch[1].on, title: one ? t(ONE_INPUT) : undefined }]} onChange={(src) => setScope({ trig: { ...s.trig, src } })} />}
     >
       <TriggerBody s={s} set={setScope} say={say} />
     </Fold>
@@ -156,7 +157,7 @@ export function useScopeKeys(say: (m: string) => void, channels: boolean) {
       if (arrow && slider) return;
       const step = (k: number, n: number, d: number) => clamp(k + d, 0, n - 1);
       const vdiv = (d: number) => {
-        if (!s.ch[i].on) return say(`CH${i + 1} is off`);
+        if (!s.ch[i].on) return say(t('CH{n} is off', { n: i + 1 }));
         const ch = [...s.ch] as [Channel, Channel];
         ch[i] = { ...ch[i], vdivMv: VDIV_MV[step(VDIV_MV.indexOf(ch[i].vdivMv), VDIV_MV.length, d)] };
         st.patch('scope', { ch });
@@ -169,8 +170,8 @@ export function useScopeKeys(say: (m: string) => void, channels: boolean) {
         ArrowLeft: () => tb(-1), ArrowRight: () => tb(1),
         ...(channels ? {
           ArrowDown: () => vdiv(-1), ArrowUp: () => vdiv(1),
-          1: () => { sel.current = 0; say('CH1: ↑/↓ step its Volts/div'); },
-          2: () => { if (!oneInput(st.model)) { sel.current = 1; say('CH2: ↑/↓ step its Volts/div'); } },
+          1: () => { sel.current = 0; say(t('CH1: ↑/↓ step its Volts/div')); },
+          2: () => { if (!oneInput(st.model)) { sel.current = 1; say(t('CH2: ↑/↓ step its Volts/div')); } },
         } : {}),
       };
       Object.assign(act, zoomKeys(st, channels), historyKeys(st, channels));

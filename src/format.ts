@@ -1,4 +1,5 @@
 // Text in and out: SI formatting of readouts and parsing of typed values. No device facts here.
+import { t } from './i18n';
 
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -84,8 +85,8 @@ const PREFIX_EXP = new Map(Object.entries({ p: -12, n: -9, u: -6, 'µ': -6, 'μ'
 // A typed resistance in [lo, hi] Ω (Bode's series R, MATH ÷ R): the value, or the note refusing it.
 export function parseR(text: string, lo: number, hi: number): number | string {
   const v = parseSI(text, 'Ω'), ohm = (x: number) => fmtStable(x, 'Ω', 1).text;
-  if (v === null) return `"${text.trim()}" is not a resistance: try 100, 4.7k or 1 kΩ.`;
-  return v < lo || v > hi ? `R must be ${ohm(lo)} to ${ohm(hi)}.` : v;
+  if (v === null) return t('"{text}" is not a resistance: try 100, 4.7k or 1 kΩ.', { text: text.trim() });
+  return v < lo || v > hi ? t('R must be {min} to {max}.', { min: ohm(lo), max: ohm(hi) }) : v;
 }
 
 // Typed number: "50us", "50 µs", "1.2ms", "2e-6", "10 kHz", "-1.5 V". The unit is optional and

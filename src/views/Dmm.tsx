@@ -11,6 +11,7 @@ import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, REC_MAX, type Trace } from '../recording';
 import { useDev, type Cond, type SaveOff, type State } from '../store';
 import { colors } from '../theme';
+import { t } from '../i18n';
 import { Btn, Panel, Refusal, Row, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from '../ui';
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
@@ -96,10 +97,10 @@ function Readout({ sc }: { sc: Scale }) {
       </div>
       <Warnings />
       <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
-        <Meta label="Range" value={rangeText(dmm, ranges)} />
-        <Meta label="Secondary" value={secondaryText(reading?.sec ?? null, dmm.func, tc)} />
-        <Meta label="Resolution" value={`${(10 ** -sc.dp).toFixed(sc.dp)} ${sc.unit}`} />
-        <Meta label="Samples" value={n.toLocaleString('en')} />
+        <Meta label={t('Range')} value={rangeText(dmm, ranges)} />
+        <Meta label={t('Secondary')} value={secondaryText(reading?.sec ?? null, dmm.func, tc)} />
+        <Meta label={t('Resolution')} value={`${(10 ** -sc.dp).toFixed(sc.dp)} ${sc.unit}`} />
+        <Meta label={t('Samples')} value={n.toLocaleString('en')} />
       </div>
     </Panel>
   );
@@ -110,11 +111,11 @@ function ReadoutBadges({ live }: { live: boolean }) {
   const ranged = useDev((s) => s.ranges.length > 0);
   return (
     <div className="flex gap-1.5 text-xs font-semibold">
-      {dmm.auto && ranged && <Badge tone="muted">AUTO</Badge>}
+      {dmm.auto && ranged && <Badge tone="muted">{t('AUTO')}</Badge>}
       {dmm.rel && <Badge tone="accent">REL Δ</Badge>}
-      {dmm.hold && <Badge tone="amber">HOLD</Badge>}
+      {dmm.hold && <Badge tone="amber">{t('HOLD')}</Badge>}
       <LogBadge />
-      {!dmm.hold && live && <Badge tone="success">LIVE</Badge>}
+      {!dmm.hold && live && <Badge tone="success">{t('LIVE')}</Badge>}
     </div>
   );
 }
@@ -123,7 +124,8 @@ function ReadoutBadges({ live }: { live: boolean }) {
 function rangeText(dmm: State['dmm'], ranges: number[]): string {
   if (!ranges.length) return '—';
   const r = ranges[dmm.range];
-  return `${dmm.auto ? 'Auto · ' : ''}${r !== undefined ? siLabel(r, funcInfo(dmm.func).base) : '?'}`;
+  const text = r !== undefined ? siLabel(r, funcInfo(dmm.func).base) : '?';
+  return dmm.auto ? t('Auto · {range}', { range: text }) : text;
 }
 
 // AC: the frequency; an app thermocouple type: the DC mV it was converted from.
@@ -139,14 +141,14 @@ function HoldPanel() {
   const dmm = useDev((s) => s.dmm);
   const patch = useDev((s) => s.patch);
   return (
-    <Panel title="Hold & Relative">
+    <Panel title={t('Hold & Relative')}>
       <div className="space-y-3">
-        <Seg size="xs" className="w-full" value={dmm.holdMode} options={HOLD_MODES.map((h) => ({ id: h, label: HOLD_LABEL[h] }))} onChange={(holdMode) => patch('dmm', { holdMode })} />
+        <Seg size="xs" className="w-full" value={dmm.holdMode} options={HOLD_MODES.map((h) => ({ id: h, label: t(HOLD_LABEL[h]) }))} onChange={(holdMode) => patch('dmm', { holdMode })} />
         <div className="grid grid-cols-2 gap-2">
-          <Btn tone="amber" active={dmm.hold} onClick={() => patch('dmm', { hold: !dmm.hold })}>HOLD</Btn>
+          <Btn tone="amber" active={dmm.hold} onClick={() => patch('dmm', { hold: !dmm.hold })}>{t('HOLD')}</Btn>
           <Btn tone="neutral" active={dmm.rel} onClick={() => patch('dmm', { rel: !dmm.rel })}>REL Δ</Btn>
         </div>
-        {dmm.holdMode !== 'MAN' && <p className="text-[11px] text-muted">Device arms and captures by itself ({dmm.holdMode === 'STAB' ? 'when the reading settles' : dmm.holdMode === 'DEL' ? 'after a delay' : 'on each new stable value'}).</p>}
+        {dmm.holdMode !== 'MAN' && <p className="text-[11px] text-muted">{dmm.holdMode === 'STAB' ? t('Device arms and captures by itself (when the reading settles).') : dmm.holdMode === 'DEL' ? t('Device arms and captures by itself (after a delay).') : t('Device arms and captures by itself (on each new stable value).')}</p>}
       </div>
     </Panel>
   );
@@ -165,18 +167,18 @@ function ThermocouplePanel() {
   const setView = useDev((s) => s.set);
   if (!shown) return null;
   return (
-    <Panel title="Thermocouple">
+    <Panel title={t('Thermocouple')}>
       <div className="space-y-2">
         <Seg size="xs" className="w-full" value={tc ?? 'K'} options={TC_TYPES.map((id) => ({ id, label: id }))} onChange={io.setThermocouple} />
         {tc && !native ? (
           <>
-            <JunctionField label="Junction °C" value={tcCj} onCommit={(v) => setView({ tcCj: v })} />
-            <p className="text-[11px] text-muted">The meter measures DC mV; the panel converts it (NIST ITS-90) with this junction temperature, which stays in the panel.</p>
+            <JunctionField label={t('Junction °C')} value={tcCj} onCommit={(v) => setView({ tcCj: v })} />
+            <p className="text-[11px] text-muted">{t('The meter measures DC mV; the panel converts it (NIST ITS-90) with this junction temperature, which stays in the panel.')}</p>
           </>
         ) : (
           <>
-            <JunctionField label="Manual junction °C" value={cj} onCommit={(v) => patch('dmm', { cj: v })} />
-            <p className="text-[11px] text-muted">Entering a value switches the meter to this manual junction. Back to the built-in sensor: MENU → Measurement → Junction source on the meter.</p>
+            <JunctionField label={t('Manual junction °C')} value={cj} onCommit={(v) => patch('dmm', { cj: v })} />
+            <p className="text-[11px] text-muted">{t('Entering a value switches the meter to this manual junction. Back to the built-in sensor: MENU → Measurement → Junction source on the meter.')}</p>
           </>
         )}
         {noTemp && <p role="alert" className="text-[11px] text-amber">{noTempHint(tc ?? 'K')}</p>}
@@ -187,10 +189,10 @@ function ThermocouplePanel() {
 
 // The meter gives no temperature: the panel can't tell which junction it uses (manual or its own sensor;
 // no SCPI for the source), so it names the window, not a value.
-function noTempHint(t: 'K' | TcType): string {
-  const w = junctionWindow(t);
-  if (!w) return 'No temperature: the meter needs a cold junction, a manual one or its own sensor.';
-  return `No temperature: for type ${t} the meter's cold junction, manual or its own sensor, must be from ${w[0]} to ${w[1]} °C.`;
+function noTempHint(type: 'K' | TcType): string {
+  const w = junctionWindow(type);
+  if (!w) return t('No temperature: the meter needs a cold junction, a manual one or its own sensor.');
+  return t("No temperature: for type {type} the meter's cold junction, manual or its own sensor, must be from {from} to {to} °C.", { type, from: w[0], to: w[1] });
 }
 
 // The firmware's junction range and step, −50.0 … 100.0 °C in 0.1 °C (TemperatureSettings, else -222);
@@ -215,8 +217,8 @@ function JunctionField({ label, value, onCommit }: { label: string; value: numbe
             const v = e.target.value.trim() === '' ? NaN : +e.target.value;
             const inRange = v >= -50 && v <= 100; // false for NaN
             const next = inRange ? Math.round(v * 10) / 10 : value;
-            setNote(e.target.validity.badInput ? 'Not a number: the junction is unchanged.'
-              : Number.isFinite(v) && !inRange ? `${v} °C is outside the junction range −50 … 100 °C: unchanged.` : null);
+            setNote(e.target.validity.badInput ? t('Not a number: the junction is unchanged.')
+              : Number.isFinite(v) && !inRange ? t('{v} °C is outside the junction range −50 … 100 °C: unchanged.', { v }) : null);
             if (next !== null && next !== value) onCommit(next);
             e.target.value = next === null ? '' : String(next);
           }}
@@ -246,7 +248,7 @@ export function Warnings() {
   return (
     <>
       {danger && <p role="alert" className={clsx(banner, 'border-danger/50 text-danger')}><TriangleAlert size={16} /> {danger}</p>}
-      {probes && <p role="status" className={clsx(banner, 'border-amber/50 text-amber')}><TriangleAlert size={16} /> Check the probes: move the red lead out of the A / mA jack.</p>}
+      {probes && <p role="status" className={clsx(banner, 'border-amber/50 text-amber')}><TriangleAlert size={16} /> {t('Check the probes: move the red lead out of the A / mA jack.')}</p>}
     </>
   );
 }
@@ -294,16 +296,16 @@ function Statistics({ sc }: { sc: Scale }) {
   // Average and σ resolve below one display count, so they get two extra decimals.
   const fmt = (x: number, extra = 0) => (n ? Object.values(format(x, sc, extra)).join(' ') : '—');
   return (
-    <Panel title="Statistics">
+    <Panel title={t('Statistics')}>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-6">
-        <Stat label="Average" value={fmt(dstats.mean, 2)} />
-        <Stat label="Minimum" value={fmt(dstats.min)} tone="text-success" />
-        <Stat label="Maximum" value={fmt(dstats.max)} tone="text-danger" />
-        <Stat label="Peak to peak" value={fmt(dstats.max - dstats.min)} />
-        <Stat label="Std dev σ" value={fmt(stdDev(dstats), 2)} />
-        <Stat label="Count" value={n ? n.toLocaleString('en') : '—'} />
+        <Stat label={t('Average')} value={fmt(dstats.mean, 2)} />
+        <Stat label={t('Minimum')} value={fmt(dstats.min)} tone="text-success" />
+        <Stat label={t('Maximum')} value={fmt(dstats.max)} tone="text-danger" />
+        <Stat label={t('Peak to peak')} value={fmt(dstats.max - dstats.min)} />
+        <Stat label={t('Std dev σ')} value={fmt(stdDev(dstats), 2)} />
+        <Stat label={t('Count')} value={n ? n.toLocaleString('en') : '—'} />
         {/* `dstats` moves with every recorded reading, so this re-renders with the recording. */}
-        {charged && <Stat label="Charge" value={fmtCharge(io.dmmRec.coulombs / 3600)} />}
+        {charged && <Stat label={t('Charge')} value={fmtCharge(io.dmmRec.coulombs / 3600)} />}
       </div>
     </Panel>
   );
@@ -345,19 +347,19 @@ function Trend({ sc }: { sc: Scale }) {
   const setY = (x: number, lo: number, hi: number) => {
     const why = unreadable(x, chartFunc(useDev.getState()));
     if (why) return why;
-    if (lo >= hi) return 'Min must be below Max';
+    if (lo >= hi) return t('Min must be below Max');
     setManual({ lo, hi });
     return null;
   };
   return (
     <Panel
-      title={kind === 'line' ? 'Trend' : 'Distribution'}
+      title={kind === 'line' ? t('Trend') : t('Distribution')}
       right={
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           {/* One trace: clicking the legend must not hide it. */}
           <div ref={legend} className="head-legend dmm-legend pointer-events-none font-mono text-xs" />
-          <Seg size="xs" value={kind} options={KINDS} onChange={setKind} />
-          {kind === 'line' && <Seg size="xs" value={win} options={WINDOWS} onChange={(trendWin) => useDev.getState().set({ trendWin })} />}
+          <Seg size="xs" value={kind} options={KINDS.map((k) => ({ ...k, label: t(k.label) }))} onChange={setKind} />
+          {kind === 'line' && <Seg size="xs" value={win} options={WINDOWS.map((w) => ({ ...w, label: w.id === 0 ? t(w.label) : w.label }))} onChange={(trendWin) => useDev.getState().set({ trendWin })} />}
         </div>
       }
     >
@@ -367,16 +369,16 @@ function Trend({ sc }: { sc: Scale }) {
       </div>
       {kind === 'line' ? (
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div className="w-36"><Toggle label="Auto Y" on={!manual} onChange={(auto) => {
+          <div className="w-36"><Toggle label={t("Auto Y")} on={!manual} onChange={(auto) => {
             if (auto) return setManual(null);
             const [lo, hi] = yAuto(...windowExtent(trace.t, trace.v, x0, x1), sc.lsd);
             setManual({ lo, hi });
           }} /></div>
-          {manual && <YInput label="Min" v={manual.lo} sc={sc} onCommit={(lo) => setY(lo, lo, manual.hi)} />}
-          {manual && <YInput label="Max" v={manual.hi} sc={sc} onCommit={(hi) => setY(hi, manual.lo, hi)} />}
+          {manual && <YInput label={t("Min")} v={manual.lo} sc={sc} onCommit={(lo) => setY(lo, lo, manual.hi)} />}
+          {manual && <YInput label={t("Max")} v={manual.hi} sc={sc} onCommit={(hi) => setY(hi, manual.lo, hi)} />}
         </div>
       ) : (
-        <p className="mt-3 text-[11px] text-muted">{dstats.n.toLocaleString('en')} readings recorded, one bar per display count{bins.some((b) => b.kind !== 'in') ? ' · amber: beyond ±100 counts' : ''}.</p>
+        <p className="mt-3 text-[11px] text-muted">{bins.some((b) => b.kind !== 'in') ? t('{n} readings recorded, one bar per display count · amber: beyond ±100 counts.', { n: dstats.n.toLocaleString('en') }) : t('{n} readings recorded, one bar per display count.', { n: dstats.n.toLocaleString('en') })}</p>
       )}
     </Panel>
   );
@@ -422,8 +424,8 @@ function ChartNotes({ manual, trace, x0, x1, sc }: { manual: { lo: number; hi: n
   const label = 'pointer-events-none absolute right-2 z-10 rounded border border-amber/50 bg-panel px-2 py-0.5 font-mono text-[11px] text-amber';
   return (
     <>
-      {hi > manual.hi && <span className={clsx(label, 'top-1')}>▲ above range: {value(hi)}</span>}
-      {lo < manual.lo && <span className={clsx(label, 'bottom-14')}>▼ below range: {value(lo)}</span>}
+      {hi > manual.hi && <span className={clsx(label, 'top-1')}>{t('▲ above range: {value}', { value: value(hi) })}</span>}
+      {lo < manual.lo && <span className={clsx(label, 'bottom-14')}>{t('▼ below range: {value}', { value: value(lo) })}</span>}
     </>
   );
 }
@@ -437,8 +439,8 @@ function EmptyNote({ sc }: { sc: Scale }) {
   const start = useDev((s) => io.liveTrig(s).start);
   if (logging) return null;
   const text = armed && start
-    ? `Waiting for the start condition: ${start.above ? 'above' : 'below'} ${fmtIn(start.v, sc)}`
-    : `Press "${start ? 'Arm' : 'Start logging'}" to chart readings and collect statistics`;
+    ? (start.above ? t('Waiting for the start condition: above {value}', { value: fmtIn(start.v, sc) }) : t('Waiting for the start condition: below {value}', { value: fmtIn(start.v, sc) }))
+    : start ? t('Press "Arm" to chart readings and collect statistics') : t('Press "Start logging" to chart readings and collect statistics');
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center pr-3 pb-6 pl-18">
       <p className="rounded-md border border-border bg-panel px-3 py-2 text-center text-sm text-muted">{text}</p>
@@ -455,7 +457,7 @@ function unreadable(x: number, { func, tc }: { func: DmmFunc; tc: TcType | null 
   if (x >= lo && x <= hi) return null;
   const unit = dmmBase(func, s.fahrenheit);
   const f = (v: number) => (unit.startsWith('°') ? `${Math.round(v)} ${unit}` : fmtStable(v, unit, 4).text);
-  return `${dmmLabel(func, tc)} reads ${f(lo)} … ${f(hi)}${s.dmm.rel ? ' (REL)' : ''}`;
+  return s.dmm.rel ? t('{func} reads {lo} … {hi} (REL)', { func: dmmLabel(func, tc), lo: f(lo), hi: f(hi) }) : t('{func} reads {lo} … {hi}', { func: dmmLabel(func, tc), lo: f(lo), hi: f(hi) });
 }
 
 // The function the chart shows: the recording's, else the live one.
@@ -490,9 +492,9 @@ function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: { lo: number; hi: n
       { ...axis(), size: 56 },
     ],
     series: [
-      { label: 'Value', value: (u, v) => (v == null ? '—' : `${bin(u, v)} ${sc.unit}`) },
-      { label: 'Count', value: legendValue(String), stroke: c.accent, fill: `${c.accent}99`, paths: BARS, points: { show: false } },
-      { label: 'Beyond', value: legendValue(String), stroke: c.amber, fill: `${c.amber}b3`, paths: BARS, points: { show: false } },
+      { label: t('Value'), value: (u, v) => (v == null ? '—' : `${bin(u, v)} ${sc.unit}`) },
+      { label: t('Count'), value: legendValue(String), stroke: c.accent, fill: `${c.accent}99`, paths: BARS, points: { show: false } },
+      { label: t('Beyond'), value: legendValue(String), stroke: c.amber, fill: `${c.amber}b3`, paths: BARS, points: { show: false } },
     ],
   };
   return {
@@ -507,8 +509,8 @@ function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: { lo: number; hi: n
       { ...axis(), size: 70, values: (_u, t) => t.map((v) => (v == null ? '' : (v / sc.div).toFixed(sc.dp))) },
     ],
     series: [
-      { label: 'Time', value: legendValue((t) => CLOCK(new Date(t * 1000))) },
-      { label: 'Value', value: legendValue((v) => `${(v / sc.div).toFixed(sc.dp)} ${sc.unit}`), stroke: c.accent, width: 1.5, fill: `${c.accent}14`, paths: STEPPED, points: { show: false } },
+      { label: t('Time'), value: legendValue((t) => CLOCK(new Date(t * 1000))) },
+      { label: t('Value'), value: legendValue((v) => `${(v / sc.div).toFixed(sc.dp)} ${sc.unit}`), stroke: c.accent, width: 1.5, fill: `${c.accent}14`, paths: STEPPED, points: { show: false } },
     ],
   };
 }
@@ -531,7 +533,7 @@ function YInput({ label, v, sc, onCommit, disabled }: { label: string; v: number
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
         onBlur={(e) => {
           const x = e.target.value.trim() === '' ? NaN : +e.target.value * sc.div;
-          if (e.target.validity.badInput) setNote('Not a number');
+          if (e.target.validity.badInput) setNote(t('Not a number'));
           else if (e.target.value !== shown && Number.isFinite(x)) setNote(onCommit(x));
           else setNote(null);
           e.target.value = shown;
@@ -548,7 +550,7 @@ function FunctionPanel() {
   const func = useDev((s) => io.shownFunc(s).func); // °C lights up for an app thermocouple type too
   const junctionNeeded = useDev((s) => s.junctionNeeded);
   return (
-    <Panel title="Function">
+    <Panel title={t('Function')}>
       <div className="grid grid-cols-3 gap-1.5">
         {GROUPS.map((g) => {
           const active = g.includes(func);
@@ -557,7 +559,7 @@ function FunctionPanel() {
           return (
             <button
               key={g[0]}
-              title={g.length > 1 ? `${cur.label} · click again for ${funcInfo(g[1 - g.indexOf(cur.id)]).label}` : cur.label}
+              title={g.length > 1 ? t('{label} · click again for {next}', { label: cur.label, next: funcInfo(g[1 - g.indexOf(cur.id)]).label }) : cur.label}
               onClick={() => io.setDmmFunc(next)}
               className={clsx(
                 'flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-md border font-mono text-sm font-semibold transition-colors',
@@ -575,7 +577,7 @@ function FunctionPanel() {
         })}
       </div>
       {junctionNeeded && (
-        <p className="mt-2 text-[11px] text-amber">Type K needs a cold junction: enter a manual junction below, or pick MCU in MENU → Measurement → Junction source on the meter. Then press °C again.</p>
+        <p className="mt-2 text-[11px] text-amber">{t('Type K needs a cold junction: enter a manual junction below, or pick MCU in MENU → Measurement → Junction source on the meter. Then press °C again.')}</p>
       )}
     </Panel>
   );
@@ -588,9 +590,9 @@ function RangePanel() {
   const base = funcInfo(dmm.func).base;
   if (!ranges.length) return null; // RANG:LIST? is empty for continuity, diode and Type K: nothing to choose
   return (
-    <Panel title="Range">
+    <Panel title={t('Range')}>
       <div className="space-y-3">
-        <Toggle label="Auto range" on={dmm.auto} onChange={(auto) => patch('dmm', { auto })} />
+        <Toggle label={t('Auto range')} on={dmm.auto} onChange={(auto) => patch('dmm', { auto })} />
         <div className="flex flex-wrap gap-1">
           {ranges.map((r, i) => (
             <button
@@ -618,8 +620,8 @@ const shownArmed = (s: State) => s.armed && io.liveTrig(s) === s.trig;
 function LogBadge() {
   const logging = useDev((s) => s.logging);
   const armed = useDev(shownArmed);
-  if (logging) return <Badge tone="danger" pulse>REC</Badge>;
-  return armed ? <Badge tone="amber">ARM</Badge> : null;
+  if (logging) return <Badge tone="danger" pulse>{t('REC')}</Badge>;
+  return armed ? <Badge tone="amber">{t('ARM')}</Badge> : null;
 }
 
 function LogPanel({ sc }: { sc: Scale }) {
@@ -635,21 +637,21 @@ function LogPanel({ sc }: { sc: Scale }) {
   // Data of another function or unit stays until cleared: nothing can be added to it.
   const other = !logging && logged > 0 && !io.logMatches(recorded, func, fahrenheit, tc) ? recorded : null;
   const blocked = offered
-    ? 'Restore or discard the saved recording first.'
+    ? t('Restore or discard the saved recording first.')
     : full
-    ? `The limit of ${REC_MAX.toLocaleString('en')} readings is reached. Export the CSV, then press "Clear data" to start a new recording.`
-    : other && `The data is from ${funcName(other.func, other.fahrenheit, other.tc)}. Switch back to it, or press "Clear data" to record something else.`;
+    ? t('The limit of {n} readings is reached. Export the CSV, then press "Clear data" to start a new recording.', { n: REC_MAX.toLocaleString('en') })
+    : other && t('The data is from {name}. Switch back to it, or press "Clear data" to record something else.', { name: funcName(other.func, other.fahrenheit, other.tc) });
   return (
-    <Panel title="Logging">
+    <Panel title={t('Logging')}>
       <div className="space-y-2">
-        <Row label="Logged rows"><span className="font-mono">{logged.toLocaleString('en')}</span></Row>
+        <Row label={t('Logged rows')}><span className="font-mono">{logged.toLocaleString('en')}</span></Row>
         <SaveStatus />
         <TriggerRows sc={sc} />
         <StartButton blocked={blocked || null} />
         <div className="grid grid-cols-2 gap-2">
           <Btn disabled={!logged} onClick={io.exportDmmLog}><Download size={13} /> CSV</Btn>
           {/* Also resets the meter's own statistics, so it works with nothing recorded. */}
-          <Btn tone="danger" disabled={link !== 'connected' && !logged} onClick={() => void io.clearDmmData()}><Trash2 size={13} /> Clear data</Btn>
+          <Btn tone="danger" disabled={link !== 'connected' && !logged} onClick={() => void io.clearDmmData()}><Trash2 size={13} /> {t('Clear data')}</Btn>
         </div>
       </div>
     </Panel>
@@ -662,11 +664,11 @@ function StartButton({ blocked }: { blocked: string | null }) {
   const armed = useDev(shownArmed);
   const arms = useDev((s) => io.liveTrig(s).start !== null);
   if (logging || armed) {
-    return <Btn tone={logging ? 'danger' : 'amber'} className="w-full" onClick={io.stopDmmLog}><Pause size={13} /> {logging ? 'Stop logging' : 'Disarm'}</Btn>;
+    return <Btn tone={logging ? 'danger' : 'amber'} className="w-full" onClick={io.stopDmmLog}><Pause size={13} /> {logging ? t('Stop logging') : t('Disarm')}</Btn>;
   }
   return (
     <>
-      <Btn tone="success" className="w-full" disabled={!!blocked} onClick={io.startDmmLog}><Play size={13} /> {arms ? 'Arm' : 'Start logging'}</Btn>
+      <Btn tone="success" className="w-full" disabled={!!blocked} onClick={io.startDmmLog}><Play size={13} /> {arms ? t('Arm') : t('Start logging')}</Btn>
       {blocked && <p className="text-[11px] text-amber">{blocked}</p>}
     </>
   );
@@ -678,9 +680,9 @@ function TriggerRows({ sc }: { sc: Scale }) {
   const locked = useDev((s) => s.armed || s.logging);
   return (
     <div className="space-y-2 border-t border-border pt-2">
-      <CondRow label="Start when" c={trig.start} sc={sc} disabled={locked} onChange={(start) => io.setTrig({ start })} />
-      <CondRow label="Stop when" c={trig.stop} sc={sc} onChange={(stop) => io.setTrig({ stop })} />
-      {trig.start && <Toggle label="Repeat (arm again after each stop)" on={trig.repeat} onChange={(repeat) => io.setTrig({ repeat })} />}
+      <CondRow label={t('Start when')} c={trig.start} sc={sc} disabled={locked} onChange={(start) => io.setTrig({ start })} />
+      <CondRow label={t('Stop when')} c={trig.stop} sc={sc} onChange={(stop) => io.setTrig({ stop })} />
+      {trig.start && <Toggle label={t('Repeat (arm again after each stop)')} on={trig.repeat} onChange={(repeat) => io.setTrig({ repeat })} />}
     </div>
   );
 }
@@ -695,7 +697,7 @@ function CondRow({ label, c, sc, disabled, onChange }: { label: string; c: Cond 
       <Toggle label={label} on={c !== null} disabled={disabled} onChange={(on) => (on ? turnOn() : onChange(null))} />
       {c && (
         <div className="flex items-center justify-between gap-2">
-          <Seg size="xs" value={c.above ? 'above' : 'below'} options={DIRS.map((d) => ({ ...d, disabled }))} onChange={(d) => onChange({ ...c, above: d === 'above' })} />
+          <Seg size="xs" value={c.above ? 'above' : 'below'} options={DIRS.map((d) => ({ ...d, label: t(d.label), disabled }))} onChange={(d) => onChange({ ...c, above: d === 'above' })} />
           <YInput label="" v={c.v} sc={sc} disabled={disabled} onCommit={(v) => {
             const why = unreadable(v, io.shownFunc(useDev.getState()));
             if (!why) onChange({ ...c, v });
@@ -712,8 +714,8 @@ const NOT_SAVED: Record<SaveOff, string> = { unavailable: 'storage unavailable',
 // Whether the recording would survive a reload.
 function SaveStatus() {
   const st = useDev((s) => s.saveState);
-  if (st.kind !== 'off') return <Row label="Saved"><span className="font-mono">{st.kind === 'saved' ? CLOCK(new Date(st.at)) : '—'}</span></Row>;
-  return <p className="text-[11px] text-amber">Not saved: {NOT_SAVED[st.why]}. A reload loses this recording.</p>;
+  if (st.kind !== 'off') return <Row label={t('Saved')}><span className="font-mono">{st.kind === 'saved' ? CLOCK(new Date(st.at)) : '—'}</span></Row>;
+  return <p className="text-[11px] text-amber">{t('Not saved: {reason}. A reload loses this recording.', { reason: t(NOT_SAVED[st.why]) })}</p>;
 }
 
 // A recording found in storage when the page opened: nothing comes back without a choice.
@@ -726,12 +728,12 @@ function SavedNotice() {
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-accent/50 bg-panel px-4 py-3 text-sm">
       <p className="min-w-0 flex-1">
         {offer.known
-          ? <>Saved recording: <b>{funcName(offer.func, offer.fahrenheit, offer.tc)}</b>, {offer.valid.toLocaleString('en')} readings, last at {new Date(offer.last * 1000).toLocaleString()}.</>
-          : 'A recording saved by another version of the app cannot be restored.'}
+          ? t('Saved recording: {name}, {n} readings, last at {time}.', { name: funcName(offer.func, offer.fahrenheit, offer.tc), n: offer.valid.toLocaleString('en'), time: new Date(offer.last * 1000).toLocaleString() })
+          : t('A recording saved by another version of the app cannot be restored.')}
       </p>
       <div className="flex gap-2">
-        {offer.known && <Btn tone="success" disabled={busy} onClick={run(io.restoreSaved)}>{busy ? 'Restoring…' : 'Restore'}</Btn>}
-        <Btn tone="danger" disabled={busy} onClick={run(io.discardSaved)}>Discard</Btn>
+        {offer.known && <Btn tone="success" disabled={busy} onClick={run(io.restoreSaved)}>{busy ? t('Restoring…') : t('Restore')}</Btn>}
+        <Btn tone="danger" disabled={busy} onClick={run(io.discardSaved)}>{t('Discard')}</Btn>
       </div>
     </div>
   );
@@ -739,7 +741,7 @@ function SavedNotice() {
 
 // A function as the message names it; temperature with its unit, which also has to match.
 const funcName = (func: DmmFunc, fahrenheit: boolean, tc?: TcType) =>
-  dmmLabel(func, tc) + (func === 'TEMP' ? ` in ${dmmBase(func, fahrenheit)}` : '');
+  func === 'TEMP' ? t('{name} in {unit}', { name: dmmLabel(func, tc), unit: dmmBase(func, fahrenheit) }) : dmmLabel(func, tc);
 
 function Badge({ tone, pulse, children }: { tone: 'muted' | 'accent' | 'amber' | 'danger' | 'success'; pulse?: boolean; children: React.ReactNode }) {
   const c = { muted: 'border-border text-muted', accent: 'border-accent/50 text-accent', amber: 'border-amber/50 text-amber', danger: 'border-danger/50 text-danger', success: 'border-success/40 text-success' }[tone];

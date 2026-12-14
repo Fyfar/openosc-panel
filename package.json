@@ -47,6 +47,7 @@
     "check:scope": "node --import ./scripts/ts-resolve.mjs scripts/check-scope.mts",
     "check:srzip": "node --import ./scripts/ts-resolve.mjs scripts/check-srzip.mts",
     "build:bundle": "vite build --mode bundle && node scripts/bundle.mjs",
+    "check:i18n": "node --import ./scripts/ts-resolve.mjs scripts/check-i18n.mts",
     "check:transports": "node --import ./scripts/ts-resolve.mjs scripts/check-transports.mts"
   },
   "dependencies": {

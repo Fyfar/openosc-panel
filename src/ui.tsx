@@ -1,5 +1,6 @@
 import { clsx } from 'clsx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { t } from './i18n';
 import { Children, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { IMP_R } from './dsp';
 import { parseR } from './format';
@@ -225,11 +226,11 @@ export function Stepper({ label, value, display, count, onChange, color }: {
     <div className="flex items-center justify-between gap-2 text-xs">
       <span className="text-muted">{label}</span>
       <div className="flex items-center rounded-md border border-border bg-canvas">
-        <button aria-label={`${label} down`} disabled={value <= 0} onClick={() => onChange(value - 1)} className="px-1.5 py-1 text-muted hover:text-fg disabled:opacity-30">
+        <button aria-label={t('{label} down', { label })} disabled={value <= 0} onClick={() => onChange(value - 1)} className="px-1.5 py-1 text-muted hover:text-fg disabled:opacity-30">
           <ChevronLeft size={13} />
         </button>
         <span className="min-w-19.5 text-center font-mono font-semibold tabular-nums" style={{ color }}>{display}</span>
-        <button aria-label={`${label} up`} disabled={value >= count - 1} onClick={() => onChange(value + 1)} className="px-1.5 py-1 text-muted hover:text-fg disabled:opacity-30">
+        <button aria-label={t('{label} up', { label })} disabled={value >= count - 1} onClick={() => onChange(value + 1)} className="px-1.5 py-1 text-muted hover:text-fg disabled:opacity-30">
           <ChevronRight size={13} />
         </button>
       </div>

@@ -1,4 +1,5 @@
 // Bode: host-side sweep. Generator sine → DUT; CH1 = DUT input, CH2 = DUT output.
+import { t } from '../i18n';
 import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, fwHas, genMaxHz, MEM_DEPTHS, reconnectMs, TRIG_READ_TYPES, VDIV_MV, type Model } from '../device';
 import { bodeTone, extent, type Frame } from '../dsp';
 import { sleep } from '../link';
@@ -107,7 +108,7 @@ const wait = () => (link.kind === 'usb' ? 3000 : 8000);
 // One of the sweep's command batches: a refusal throws `what` and the device's error, a lost reply as itself.
 async function send(cmds: string[], what: string) {
   const err = await ctl(cmds, wait(), true);
-  if (err) throw new Error(lost(err) ? err : `${what}: ${err}`);
+  if (err) throw new Error(lost(err) ? err : t('{what}: {err}', { what, err }));
 }
 
 // After a drop: true once the same meter is connected again. The sweep then holds that connection (the
@@ -173,7 +174,7 @@ async function freshPair(recordMs: number) {
   for (;;) {
     let a: Frame | null = null;
     while (!a || a.seq < s0 + 2) {
-      a = await untilRecord(until, (t) => fetchChannel(0, bodePts(), t, true));
+      a = await untilRecord(until, (ms) => fetchChannel(0, bodePts(), ms, true));
       if (!a) return null;
     }
     const c = await fetchChannel(1, bodePts(), Math.max(1500, until - performance.now()), true);
@@ -191,7 +192,7 @@ async function measurePoint(f: number, tb: number, vdiv: number[], probe: number
     const next = rerange(pair, vdiv, probe);
     const fix = next.flatMap((v, i) => (v !== vdiv[i] ? [`CHAN${i + 1}:SCAL ${v}`] : []));
     if (!fix.length) return bodeTone(pair[0], pair[1], f);
-    await send(fix, 'range change refused');
+    await send(fix, t('range change refused'));
     next.forEach((v, i) => (vdiv[i] = v));
   }
   return null;
@@ -201,14 +202,14 @@ async function measurePoint(f: number, tb: number, vdiv: number[], probe: number
 // the firmware halts the output on a DAC underrun (-240) and the pin then carries something else.
 async function sweepPoint(f: number, vdiv: number[], probe: number[], prevF?: number) {
   const tb = bodeTimebase(f);
-  await send(pointCmds(f, tb, prevF && bodeTimebase(prevF)), `refused at ${Math.round(f)} Hz`);
+  await send(pointCmds(f, tb, prevF && bodeTimebase(prevF)), t('refused at {f} Hz', { f: Math.round(f) }));
   await sleep(Math.max(80, 5000 / f)); // settle: ≥ 5 periods
   if (!ours()) throw new Error('disconnected');
   const p = await measurePoint(f, tb, vdiv, probe);
   // ponytail: from the firmware source (output.cpp halt() clears what OUTP? reports); no underrun was seen
   // on 0.21.14 to confirm it on hardware.
   const [out] = await link.texts(['OUTP?'], wait());
-  if (!on(out)) throw new Error('the generator output turned off (DAC underrun?)');
+  if (!on(out)) throw new Error(t('the generator output turned off (DAC underrun?)'));
   return p;
 }
 
@@ -218,7 +219,7 @@ async function steadyPoint(f: number, vdiv: number[], probe: number[], prevF: nu
   let resend = false;
   for (let tries = 1; ; tries++) {
     try {
-      if (resend) await send(setup(), 'setup refused after reconnecting');
+      if (resend) await send(setup(), t('setup refused after reconnecting'));
       return await sweepPoint(f, vdiv, probe, tries === 1 ? prevF : undefined);
     } catch (e) {
       const dropped = !ours();
@@ -253,11 +254,11 @@ async function readSaved(qual: boolean): Promise<Saved> {
 // Why a sweep can't start now, or null.
 function startError(max: number): string | null {
   const { lease, bode: b } = get();
-  if (!serves('DS1052')) return 'Bode needs the scope profile.';
-  if (b.running) return 'Bode: a sweep is already running.'; // also after a lost link, until it has wound down
-  if (lease) return 'Bode: close the Files dialog first.';
+  if (!serves('DS1052')) return t('Bode needs the scope profile.');
+  if (b.running) return t('Bode: a sweep is already running.'); // also after a lost link, until it has wound down
+  if (lease) return t('Bode: close the Files dialog first.');
   const bad = bodeRangeError(b.start, Math.min(b.stop, max));
-  return bad && `Bode: ${bad}`;
+  return bad && t('Bode: {problem}', { problem: bad });
 }
 
 // The result a sweep fills: the workspace's it starts on (store bode: points Sweep's, zPoints Impedance's).
@@ -290,7 +291,7 @@ export async function bodeSweep() {
     // From AWG a first SOUR:FREQ would set AWG's rate (-221 with no table): toSine leaves it first.
     const sine = toSine(g0.shape, model, freqs[0]);
     const setup = () => [...sine, 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`];
-    await send(setup(), 'setup refused');
+    await send(setup(), t('setup refused'));
     for (let k = 0; k < freqs.length && sweeping(); k++) {
       get().patch('bode', { at: freqs[k] });
       const p = await steadyPoint(freqs[k], vdiv, probe, freqs[k - 1], setup, serial);
@@ -299,11 +300,11 @@ export async function bodeSweep() {
       get().patch('bode', { progress: (k + 1) / freqs.length });
     }
   } catch (e) {
-    if (ours()) fail(`Bode sweep stopped: ${errText(e)}`);
+    if (ours()) fail(t('Bode sweep stopped: {err}', { err: errText(e) }));
   } finally {
     await endSweep(g0, model, restore, serial);
   }
-  if (skipped && ours()) fail(`Bode: ${skipped} point(s) skipped: no clean CH1/CH2 frame pair, or the range never settled.`);
+  if (skipped && ours()) fail(t('Bode: {n} point(s) skipped: no clean CH1/CH2 frame pair, or the range never settled.', { n: skipped }));
 }
 
 // Puts the device back (on the sweep's connection, or after a drop the same meter's next one), then lets go
@@ -319,7 +320,7 @@ async function endSweep(g0: State['gen'], model: Model, restore: string[], seria
     const at = restore.findIndex((c) => c.startsWith('TRIG:EDGE:LEV '));
     const level = at < 0 ? [] : [restore[at]], rest = at < 0 ? [] : restore.slice(at + 1);
     await ctl([...genRestore(g0, model), ...(at < 0 ? restore : restore.slice(0, at))], wait());
-    if (level.length && (await ctl(level, wait(), true))) fail(`Bode: trigger level ${level[0].split(' ')[1]} V not restored: the meter refuses it at the restored V/div and offset.`);
+    if (level.length && (await ctl(level, wait(), true))) fail(t('Bode: trigger level {level} V not restored: the meter refuses it at the restored V/div and offset.', { level: level[0].split(' ')[1] }));
     if (rest.length) await ctl(rest, wait());
     await readGen(true);
   }

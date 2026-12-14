@@ -1,6 +1,7 @@
 // The Wireless Module's byte pipes for `link.openTransport` (OpenOSC ≥ 0.22.5, ESP32-C3 companion).
 // Firmware: src/esp32c3/main/scpi_websocket.cpp, bluetooth.cpp (v0.22.18).
 import type { LinkKind } from './device';
+import { t } from './i18n';
 import type { Transport } from './link';
 
 const enc = new TextEncoder();
@@ -79,7 +80,7 @@ export async function wsPipe(url: string): Promise<Transport> {
   }
   const writable = new WritableStream<Uint8Array>({
     write(chunk) {
-      if (ws.readyState !== WebSocket.OPEN) throw new Error('Wi-Fi link closed');
+      if (ws.readyState !== WebSocket.OPEN) throw new Error(t('Wi-Fi link closed'));
       for (let i = 0; i < chunk.length; i += WS_FRAME) ws.send(chunk.slice(i, i + WS_FRAME));
     },
   });
@@ -97,8 +98,8 @@ function opened(ws: WebSocket) {
       if (error) reject(error); else resolve();
     };
     const ok = () => done();
-    const refused = () => done(new Error('the Wireless Module refused Wi-Fi SCPI. Turn on Wi-Fi SCPI in Settings → Wireless Module and close any other wireless client'));
-    const silent = () => done(new Error('no answer from the Wireless Module. Wake it in Settings → Wireless Module → Power (it sleeps when idle) and check it is on this network'));
+    const refused = () => done(new Error(t('the Wireless Module refused Wi-Fi SCPI. Turn on Wi-Fi SCPI in Settings → Wireless Module and close any other wireless client')));
+    const silent = () => done(new Error(t('no answer from the Wireless Module. Wake it in Settings → Wireless Module → Power (it sleeps when idle) and check it is on this network')));
     const timer = setTimeout(silent, WS_OPEN_MS);
     ws.addEventListener('open', ok);
     ws.addEventListener('close', refused);
@@ -117,7 +118,7 @@ export const pickBle = () => navigator.bluetooth!.requestDevice({ filters: [{ se
 // The module notifies only on an encrypted, authenticated link: the browser asks for the PIN the meter shows.
 export async function blePipe(device: BluetoothDevice): Promise<Transport> {
   const gatt = device.gatt;
-  if (!gatt) throw new Error('the chosen device has no Bluetooth GATT server');
+  if (!gatt) throw new Error(t('the chosen device has no Bluetooth GATT server'));
   const box = inbox();
   let tx: BluetoothRemoteGATTCharacteristic | null = null;
   // Web Bluetooth hides the MTU; the module notifies up to min(244, MTU − 3) bytes, so the largest

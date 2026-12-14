@@ -4,6 +4,7 @@ import { mathScaleNear } from '../dsp';
 import type { State } from '../store';
 import { arbBlock, codesOf } from '../arb';
 import { ctl, fail, finite, get, link, on, onOff, remote, set } from './core';
+import { t } from '../i18n';
 
 type Gen = State['gen'];
 const PROF = { DED: 'DEDicated', LOW: 'LOW', HIGH: 'HIGH', CUST: 'CUSTom' } as const;
@@ -105,7 +106,7 @@ export async function readArb() {
 // table the ZT703S can't play at the current rate is refused (-221). A refused table leaves the old one, which
 // the read after shows. Returns the meter's error, or null.
 export async function uploadArb(codes: Uint16Array): Promise<string | null> {
-  if (get().lease) { fail('Close the Files dialog first.'); return 'busy'; }
+  if (get().lease) { fail(t('Close the Files dialog first.')); return 'busy'; }
   const err = await ctl(['OUTP OFF', `SOUR:ARB:SRAT ${get().gen.arbRate}`, { head: 'SOUR:ARB:DATA', block: arbBlock(codes) }, 'SOUR:FUNC ARBitrary']);
   await readGen(true);
   await readArb();

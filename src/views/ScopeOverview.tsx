@@ -8,6 +8,7 @@ import { useDev, type Channel } from '../store';
 import { colors } from '../theme';
 import { fitCanvas, useChangedDraw } from '../ui';
 import { useFrameTick } from './ScopeMeas';
+import { t } from '../i18n';
 
 type Box = { start: number; len: number };
 type Drag = { mode: 'pan' | 'lo' | 'hi'; x: number; box: Box };
@@ -48,7 +49,7 @@ export function ScopeOverview() {
     <canvas
       ref={ref} onPointerDown={onPointer} onPointerMove={onPointer} onPointerUp={onPointer} onPointerCancel={() => { drag.current = null; }}
       className="block h-12 w-full cursor-pointer touch-pan-y rounded-md border border-border bg-plot"
-      title="The whole record: drag the box to pan, its edges to resize, press elsewhere to jump"
+      title={t("The whole record: drag the box to pan, its edges to resize, press elsewhere to jump")}
     />
   );
 }
@@ -70,7 +71,7 @@ function drawOverview(c: HTMLCanvasElement, s: ReturnType<typeof useDev.getState
   if (!mine || !o.frames.length) {
     g.fillStyle = col.muted;
     g.font = `${11 * dpr}px "Geist Variable", sans-serif`;
-    g.fillText(mine ? 'No overview of this record' : 'Reading the whole record…', 8 * dpr, H / 2 + 4 * dpr);
+    g.fillText(mine ? t('No overview of this record') : t('Reading the whole record…'), 8 * dpr, H / 2 + 4 * dpr);
     return;
   }
   for (const f of o.frames) if (s.ch[f.ch].on) envelope(g, W, H, f, s.ch[f.ch], col.ch[f.ch], dpr);

@@ -6,6 +6,7 @@ import { emptyStats } from '../dsp';
 import { sleep } from '../link';
 import type { State } from '../store';
 import { tcCelsius, tcOf, type TcType } from '../thermocouple';
+import { t } from '../i18n';
 import { alive, ctl, download, get, lastSent, link, now, num, on, onOff, remote, set } from './core';
 
 type Dmm = State['dmm'];
@@ -140,7 +141,7 @@ export async function dmmLoop(id: number) {
       p.cfgDue = 0; // a query timed out (Link has resynced): re-read the config, keep polling
     }
     if (now() - p.winT > 2000) {
-      set({ stats: `${LINK_LABEL[link.kind]} · ${((p.n * 1000) / (now() - p.winT)).toFixed(1)} readings/s · errors ${get().errors}` });
+      set({ stats: t('{link} · {rate} readings/s · errors {errors}', { link: LINK_LABEL[link.kind], rate: ((p.n * 1000) / (now() - p.winT)).toFixed(1), errors: get().errors }) });
       p.n = 0; p.winT = now();
     }
     if (!waited) await sleep(100); // DMM queries cost ~0.5 ms; the meter chip gives ~3 readings/s

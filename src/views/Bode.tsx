@@ -6,6 +6,7 @@ import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeEta, bodeMaxHz, bodeRangeError,
 import { fmtHz, parseHz } from '../format';
 import { bodeResults, spanAtLeast, unwrapPhase, wrap180, type BodePt, type BodeResults } from '../dsp';
 import * as io from '../io';
+import { N_, t } from '../i18n';
 import { axis, Plot, legendIn, legendValue } from '../Plot';
 import { useDev, type Theme } from '../store';
 import { colors } from '../theme';
@@ -57,11 +58,11 @@ export function BodeView({ spec, results, limits, wiring, field, onExport }: {
   // over the ceiling is capped to it.
   const commitEnd = (end: 'start' | 'stop', text: string) => {
     const typed = parseHz(text);
-    if (typed === null) return setNote(`"${text.trim()}" is not a frequency: try 25, 2.5k or 150 kHz.`);
+    if (typed === null) return setNote(t('"{text}" is not a frequency: try 25, 2.5k or 150 kHz.', { text: text.trim() }));
     const f = end === 'stop' ? Math.min(typed, sineMax) : typed;
     const next = { start: b.start, stop: b.stop, [end]: f };
     const bad = bodeRangeError(next.start, Math.min(next.stop, sineMax));
-    setNote(bad ?? (f < typed ? `Stop is limited to ${fmtHz(sineMax)}, the sine ceiling.` : null));
+    setNote(bad ?? (f < typed ? t('Stop is limited to {max}, the sine ceiling.', { max: fmtHz(sineMax) }) : null));
     if (!bad) set({ [end]: f });
   };
   // Back to presets: the preset at or under Start and the stop at or over Stop, so the span only widens.
@@ -80,43 +81,43 @@ export function BodeView({ spec, results, limits, wiring, field, onExport }: {
       </div>
 
       <aside className={`space-y-4 ${SIDE}`}>
-        <Panel title="Sweep">
+        <Panel title={t("Sweep")}>
           <div className="space-y-3">
             {/* A sweep runs the plan it started with: Stop it to change the plan. */}
             <fieldset disabled={b.running} className="space-y-3 disabled:opacity-40">
-              <Row label="Range"><Seg size="xs" value={b.custom ? 'CUSTOM' : 'PRESET'} options={[{ id: 'PRESET', label: 'Presets' }, { id: 'CUSTOM', label: 'Custom' }]} onChange={(v) => pickRange(v === 'CUSTOM')} /></Row>
+              <Row label={t('Range')}><Seg size="xs" value={b.custom ? 'CUSTOM' : 'PRESET'} options={[{ id: 'PRESET', label: t('Presets') }, { id: 'CUSTOM', label: t('Custom') }]} onChange={(v) => pickRange(v === 'CUSTOM')} /></Row>
               {b.custom ? (
                 <>
-                  <Row label="Start"><SiField label="Start frequency" value={b.start} fmt={fmtHz} onCommit={(t) => commitEnd('start', t)} className={FIELD} /></Row>
-                  <Row label="Stop"><SiField label="Stop frequency" value={b.stop} fmt={fmtHz} onCommit={(t) => commitEnd('stop', t)} className={FIELD} /></Row>
+                  <Row label={t("Start")}><SiField label={t("Start frequency")} value={b.start} fmt={fmtHz} onCommit={(t) => commitEnd('start', t)} className={FIELD} /></Row>
+                  <Row label={t("Stop")}><SiField label={t("Stop frequency")} value={b.stop} fmt={fmtHz} onCommit={(t) => commitEnd('stop', t)} className={FIELD} /></Row>
                 </>
               ) : (
                 <>
-                  <Row label="Start"><Select label="Start frequency" value={b.start} options={startOpts} onChange={(start) => set({ start })} /></Row>
-                  <Row label="Stop"><Select label="Stop frequency" value={b.stop} options={stopOpts} onChange={(stop) => set({ stop })} /></Row>
+                  <Row label={t('Start')}><Select label={t('Start frequency')} value={b.start} options={startOpts} onChange={(start) => set({ start })} /></Row>
+                  <Row label={t('Stop')}><Select label={t('Stop frequency')} value={b.stop} options={stopOpts} onChange={(stop) => set({ stop })} /></Row>
                 </>
               )}
               <Refusal text={note ?? rangeError} />
               {b.custom
-                ? <Row label="Points"><Select label="Points in the range" value={b.count} options={BODE_COUNTS.map((n) => ({ id: n, label: String(n) }))} onChange={(count) => set({ count })} /></Row>
-                : <Row label="Points / decade"><Select label="Points per decade" value={b.ppd} options={BODE_PPD.map((n) => ({ id: n, label: String(n) }))} onChange={(ppd) => set({ ppd })} /></Row>}
+                ? <Row label={t("Points")}><Select label={t("Points in the range")} value={b.count} options={BODE_COUNTS.map((n) => ({ id: n, label: String(n) }))} onChange={(count) => set({ count })} /></Row>
+                : <Row label={t("Points / decade")}><Select label={t("Points per decade")} value={b.ppd} options={BODE_PPD.map((n) => ({ id: n, label: String(n) }))} onChange={(ppd) => set({ ppd })} /></Row>}
               {field}
             </fieldset>
-            <Row label="Est. time"><span className="font-mono">~{etaText(bodeEta(plan, model, via))}</span></Row>
+            <Row label={t('Est. time')}><span className="font-mono">~{etaText(bodeEta(plan, model, via))}</span></Row>
             <RunButton running={b.running} stopping={b.stopping} blocked={rangeError !== null} />
-            <Btn className="w-full" disabled={!spec.data[0].length || b.running} onClick={onExport}><Download size={13} /> Export CSV</Btn>
+            <Btn className="w-full" disabled={!spec.data[0].length || b.running} onClick={onExport}><Download size={13} /> {t('Export CSV')}</Btn>
           </div>
         </Panel>
 
-        <Panel title="Accuracy and limits">
+        <Panel title={t('Accuracy and limits')}>
           <ul className="list-disc space-y-1 pl-4 text-[11px] text-muted">
-            {[`Sine, up to ${fmtHz(sineMax, true)}${model === 'ZT706S' ? ` at ${amp.toFixed(1)} V` : ''}.`, ...limits].map((t) => <li key={t}>{t}</li>)}
+            {[model === 'ZT706S' ? t('Sine, up to {top} at {amp} V.', { top: fmtHz(sineMax, true), amp: amp.toFixed(1) }) : t('Sine, up to {top}.', { top: fmtHz(sineMax, true) }), ...limits.map((l) => t(l))].map((line) => <li key={line}>{line}</li>)}
           </ul>
         </Panel>
 
-        <Panel title="Wiring">{wiring}</Panel>
+        <Panel title={t("Wiring")}>{wiring}</Panel>
 
-        <p className="px-1 text-[11px] text-muted">The device's own Bode analyzer can't run in Remote; this sweep drives the generator and scope from the browser.</p>
+        <p className="px-1 text-[11px] text-muted">{t("The device's own Bode analyzer can't run in Remote; this sweep drives the generator and scope from the browser.")}</p>
       </aside>
     </div>
   );
@@ -137,17 +138,17 @@ function SweepWiring() {
       <circle cx="96" cy="60" r="3" fill="currentColor" />
       <text x="250" y="24" className="fill-ch1" stroke="none" fontSize="11">CH1</text>
       <text x="250" y="64" className="fill-ch2" stroke="none" fontSize="11">CH2</text>
-      <text x="8" y="108" fill="currentColor" stroke="none" fontSize="10">CH1 = DUT input · CH2 = DUT output</text>
+      <text x="8" y="108" fill="currentColor" stroke="none" fontSize="10">{t('CH1 = DUT input · CH2 = DUT output')}</text>
     </svg>
   );
 }
 
 // Stopping takes a moment: the point in progress ends, then the generator and scope are restored.
 function RunButton({ running, stopping, blocked }: { running: boolean; stopping: boolean; blocked: boolean }) {
-  if (!running) return <Btn tone="accent" className="w-full py-2" disabled={blocked} onClick={() => void io.bodeSweep()}><Play size={13} /> Run sweep</Btn>;
+  if (!running) return <Btn tone="accent" className="w-full py-2" disabled={blocked} onClick={() => void io.bodeSweep()}><Play size={13} /> {t('Run sweep')}</Btn>;
   return (
     <Btn tone="danger" className="w-full py-2" disabled={stopping} onClick={io.bodeStop}>
-      <Square size={13} /> {stopping ? 'Stopping…' : 'Stop sweep'}
+      <Square size={13} /> {stopping ? t('Stopping…') : t('Stop sweep')}
     </Btn>
   );
 }
@@ -203,11 +204,11 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
   const right = (
     <div className="flex items-center gap-3">
       <div ref={legend} className="head-legend font-mono text-xs" />
-      <Seg size="xs" value={cursors ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: 'No cursors' }, { id: 'ON', label: 'Cursors A B' }]} onChange={(v) => toggle(v === 'ON')} />
+      <Seg size="xs" value={cursors ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: t('No cursors') }, { id: 'ON', label: t('Cursors A B') }]} onChange={(v) => toggle(v === 'ON')} />
     </div>
   );
   return (
-    <Panel title={spec.title} right={right}>
+    <Panel title={t(spec.title)} right={right}>
       <Plot opts={opts} data={spec.data} className={clsx('h-[clamp(300px,52vh,620px)]', cursors && 'cursor-ew-resize')} />
       {cursors && <CursorReadout spec={spec} cur={cur} onMove={onMove} />}
       {!cursors && spec.hover && <div ref={hover} className="mt-2 font-mono text-xs tabular-nums text-muted">{spec.hover}</div>}
@@ -230,7 +231,7 @@ function SlowPoint({ f }: { f: number }) {
   return (
     <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
       <Loader2 size={12} className="animate-spin" />
-      Measuring {fmtHz(f, true)} · slow signal: {Math.floor(now - t0)} s of ~{etaText(bodeEta([f], model, via))}
+      {t('Measuring {f} · slow signal: {s} s of ~{eta}', { f: fmtHz(f, true), s: Math.floor(now - t0), eta: etaText(bodeEta([f], model, via)) })}
     </p>
   );
 }
@@ -238,18 +239,18 @@ function SlowPoint({ f }: { f: number }) {
 // The meter's result set, f1/f2 labelled with what they are 3 dB under, then roll-off and progress.
 // '—': not crossed.
 function Results({ pts, res, planned }: { pts: Point[]; res: BodeResults; planned: number }) {
-  const notch = res.centre?.notch, under = notch ? 'notch −3 dB' : `−3 dB vs ${res.ref}`;
+  const notch = res.centre?.notch, under = notch ? t('notch −3 dB') : res.ref === 'passband' ? t('−3 dB vs passband') : t('−3 dB vs peak');
   const atHz = (v: string, f: number) => `${v} @ ${fmtHz(f, true)}`;
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-      <Stat label={notch ? 'Notch (f0)' : 'Peak (f0)'} value={res.centre ? atHz(`${res.centre.db.toFixed(2)} dB`, res.centre.f) : '—'} tone="text-ch1" />
-      <Stat label={`f1 (${under})`} value={hzOrDash(res.f1)} />
-      <Stat label={`f2 (${under})`} value={hzOrDash(res.f2)} />
-      <Stat label={notch ? 'Notch width' : 'Bandwidth'} value={hzOrDash(res.bw)} />
-      <Stat label="Gain margin" value={res.gm ? atHz(`${res.gm.v.toFixed(1)} dB`, res.gm.f) : '—'} />
-      <Stat label="Phase margin" value={res.pm ? atHz(`${res.pm.v.toFixed(1)}°`, res.pm.f) : '—'} tone="text-ch2" />
-      <Stat label="Roll-off (last decade)" value={res.slope !== null ? `${res.slope.toFixed(1)} dB/dec` : '—'} />
-      <Stat label="Points" value={`${pts.length} / ${planned}`} />
+      <Stat label={notch ? t('Notch (f0)') : t('Peak (f0)')} value={res.centre ? atHz(`${res.centre.db.toFixed(2)} dB`, res.centre.f) : '—'} tone="text-ch1" />
+      <Stat label={t('f1 ({under})', { under })} value={hzOrDash(res.f1)} />
+      <Stat label={t('f2 ({under})', { under })} value={hzOrDash(res.f2)} />
+      <Stat label={notch ? t('Notch width') : t('Bandwidth')} value={hzOrDash(res.bw)} />
+      <Stat label={t('Gain margin')} value={res.gm ? atHz(`${res.gm.v.toFixed(1)} dB`, res.gm.f) : '—'} />
+      <Stat label={t('Phase margin')} value={res.pm ? atHz(`${res.pm.v.toFixed(1)}°`, res.pm.f) : '—'} tone="text-ch2" />
+      <Stat label={t('Roll-off (last decade)')} value={res.slope !== null ? `${res.slope.toFixed(1)} dB/dec` : '—'} />
+      <Stat label={t('Points')} value={`${pts.length} / ${planned}`} />
     </div>
   );
 }
@@ -327,16 +328,16 @@ const hzOrDash = (f: number | null) => (f === null ? '—' : fmtHz(f, true));
 export const PHASE = {
   scales: { ph: { range: (_u, mn, mx) => spanAtLeast(mn, mx, 90) } } satisfies uPlot.Scales,
   axis: (): uPlot.Axis => ({ ...axis(), scale: 'ph', side: 1, size: 48, grid: { show: false }, values: (_u, t) => t.map((v) => (v == null ? '' : `${v}°`)) }),
-  series: (): uPlot.Series => ({ label: 'Phase', scale: 'ph', stroke: colors().ch[1], width: 1.5, dash: [6, 4], points: { size: 3 }, value: legendValue((v) => `${v.toFixed(1)}°`) }),
+  series: (): uPlot.Series => ({ label: t('Phase'), scale: 'ph', stroke: colors().ch[1], width: 1.5, dash: [6, 4], points: { size: 3 }, value: legendValue((v) => `${v.toFixed(1)}°`) }),
 };
 
 // Gain and phase; f0/f1/f2 marked; the B − A difference is the meter's BodeDelta (phase difference wrapped).
 const sweepSpec = (pts: Point[], res: BodeResults): ChartSpec => ({
-  id: 'sweep', title: 'Frequency response',
+  id: 'sweep', title: N_('Frequency response'),
   scales: { db: { range: (_u, mn, mx) => spanAtLeast(mn, mx, 6) }, ...PHASE.scales },
   axes: () => [{ ...axis(), scale: 'db', size: 64, values: (_u, t) => t.map((v) => (v == null ? '' : `${v} dB`)) }, PHASE.axis()],
   series: () => [
-    { label: 'Gain CH2/CH1', scale: 'db', stroke: colors().ch[0], width: 2, points: { size: 4 }, value: legendValue((v) => `${v.toFixed(2)} dB`) },
+    { label: t('Gain CH2/CH1'), scale: 'db', stroke: colors().ch[0], width: 2, points: { size: 4 }, value: legendValue((v) => `${v.toFixed(2)} dB`) },
     PHASE.series(),
   ],
   data: [pts.map((p) => p.f), pts.map((p) => p.db), pts.map((p) => p.ph)],
@@ -350,7 +351,7 @@ const sweepSpec = (pts: Point[], res: BodeResults): ChartSpec => ({
 
 // Round stops below the sine ceiling, then the ceiling itself, so the highest frequency is selectable.
 const stopList = (max: number) =>
-  [...[1000, 10_000, 100_000, 300_000, 1e6, 3e6].filter((f) => f < max), max].map((f) => ({ id: f, label: `${fmtHz(f, true)}${f === max ? ' (max)' : ''}` }));
+  [...[1000, 10_000, 100_000, 300_000, 1e6, 3e6].filter((f) => f < max), max].map((f) => ({ id: f, label: f === max ? t('{f} (max)', { f: fmtHz(f, true) }) : fmtHz(f, true) }));
 
 const etaText = (s: number) => (s < 90 ? `${Math.ceil(s)} s` : `${Math.ceil(s / 60)} min`);
 
@@ -365,10 +366,10 @@ export function continuous(points: Point[]): Point[] {
 
 // Measured on a ZT703S (0.21.14) with both probes on the generator and on an RC low-pass.
 const SWEEP_LIMITS = [
-  'About ±0.5 dB and ±1° down to −40 dB; the device\'s Scope calibration → Gain → Match to other channel improves it.',
-  'AC coupled: no DC gain. 1 Hz takes about 20 s per point.',
-  'Margins assume CH2/CH1 is an open-loop gain: meaningless for a filter.',
-  'A narrow peak can fall between points: raise points / decade.',
+  N_('About ±0.5 dB and ±1° down to −40 dB; the device\'s Scope calibration → Gain → Match to other channel improves it.'),
+  N_('AC coupled: no DC gain. 1 Hz takes about 20 s per point.'),
+  N_('Margins assume CH2/CH1 is an open-loop gain: meaningless for a filter.'),
+  N_('A narrow peak can fall between points: raise points / decade.'),
 ];
 
 function exportCsv(pts: Point[]) {

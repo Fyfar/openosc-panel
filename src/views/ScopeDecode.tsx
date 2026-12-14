@@ -10,10 +10,11 @@ import * as io from '../io';
 import { useDev, type DecRes, type State } from '../store';
 import { Btn, CH_COLOR, Panel, Refusal, Row, Seg, Select, SIDE, SiField, SPLIT, Toggle } from '../ui';
 import { CAPTURE_KEYS_HELP, CaptureButtons, ChannelSwitch, Coupling, HorizontalFold, TriggerFold, useScopeKeys } from './ScopeCapture';
+import { t } from '../i18n';
 
 export function ScopeDecoder() {
   const [toast, setToast] = useState<string | null>(null);
-  const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), ms); };
+  const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((prev) => (prev === m ? null : prev)), ms); };
   useScopeKeys(say, false);
   const connected = useDev((s) => s.link === 'connected');
   return (
@@ -22,13 +23,13 @@ export function ScopeDecoder() {
         <div className="flex flex-wrap items-center gap-2">
           <CaptureButtons />
           {toast && <span className="text-xs text-muted">{toast}</span>}
-          <span role="img" aria-label={CAPTURE_KEYS_HELP} title={CAPTURE_KEYS_HELP} className="ml-auto text-muted"><Keyboard size={15} /></span>
+          <span role="img" aria-label={t(CAPTURE_KEYS_HELP)} title={t(CAPTURE_KEYS_HELP)} className="ml-auto text-muted"><Keyboard size={15} /></span>
         </div>
         {connected ? <>
           <Setup />
           {/* A later lane (events on a time axis, high/low edges) goes here, between the setup and the table. */}
           <Events />
-        </> : <Panel title="Decoder"><p className="text-sm text-muted">Not connected: connect a meter to read its decoder.</p></Panel>}
+        </> : <Panel title={t('Decoder')}><p className="text-sm text-muted">{t('Not connected: connect a meter to read its decoder.')}</p></Panel>}
       </div>
       <aside className={`space-y-2 ${SIDE}`}>
         {([0, 1] as const).map((i) => (
@@ -59,20 +60,20 @@ function Setup() {
   if (!fwHas(fw, 'v022')) return null;
   return (
     <Panel
-      title="Protocol"
-      right={(prot !== 'OFF' || on) && <Btn onClick={() => pick('OFF')} title="Switch the meter's decoder off (DEC:PROT OFF); it keeps the protocol and its settings">Off</Btn>}
+      title={t('Protocol')}
+      right={(prot !== 'OFF' || on) && <Btn onClick={() => pick('OFF')} title={t("Switch the meter's decoder off (DEC:PROT OFF); it keeps the protocol and its settings")}>{t('Off')}</Btn>}
     >
-      {!known ? <p className="text-sm text-muted">Reading the decoder…</p> : (
+      {!known ? <p className="text-sm text-muted">{t('Reading the decoder…')}</p> : (
         <div className="space-y-3">
-          {offAtMeter && prot === 'OFF' && <p role="status" className="text-sm text-amber">The decoder was turned off at the meter. Choose a protocol to decode again.</p>}
+          {offAtMeter && prot === 'OFF' && <p role="status" className="text-sm text-amber">{t('The decoder was turned off at the meter. Choose a protocol to decode again.')}</p>}
           <div className="flex flex-wrap gap-1.5">
             {decProtocols(fw).map((p) => {
               const off = p.lines === 'both' && oneInput(model);
-              return <Btn key={p.id} active={prot === p.id} disabled={off} title={off ? ONE_INPUT : undefined} onClick={() => pick(p.id)}>{p.label}</Btn>;
+              return <Btn key={p.id} active={prot === p.id} disabled={off} title={off ? t(ONE_INPUT) : undefined} onClick={() => pick(p.id)}>{p.label}</Btn>;
             })}
           </div>
           {prot === 'OFF'
-            ? !on && <p className="text-xs text-muted">Nothing is decoded until you choose a protocol: that switches the meter's decoder on. Leaving the Decoder switches it off.</p>
+            ? !on && <p className="text-xs text-muted">{t("Nothing is decoded until you choose a protocol: that switches the meter's decoder on. Leaving the Decoder switches it off.")}</p>
             : <Settings />}
         </div>
       )}
@@ -95,7 +96,7 @@ function Settings() {
   const set = (k: DecKey, v: string | number) => { setNote(null); useDev.getState().patch('dec', { [k]: v }); };
   const commit = (k: DecKey, f: DecField) => (text: string) => {
     const v = parseSI(text, unitOf(k, f));
-    const why = v === null ? `"${text.trim()}" is not a number` : decRefusal(k, v, useDev.getState().dec);
+    const why = v === null ? t('"{text}" is not a number', { text: text.trim() }) : decRefusal(k, v, useDev.getState().dec);
     if (why) setNote(why);
     else set(k, v!);
   };
@@ -104,7 +105,7 @@ function Settings() {
       {decFields(dec.prot, dec).map((k) => {
         const f: DecField = DEC_FIELDS[k], label = p?.labels?.[k] ?? f.label;
         return (
-          <Row key={k} label={label}>
+          <Row key={k} label={t(label)}>
             {f.kind === 'choice'
               ? f.options.length <= 5
                 ? <Seg size="xs" value={String(dec[k])} options={[...decOptions(f, model)]} onChange={(v) => set(k, v)} />
@@ -133,19 +134,19 @@ const STATUS: Record<string, string> = {
 };
 
 function message(d: State['decoder'], setup: boolean): string | null {
-  if (!d) return setup ? null : 'Reading the decoder…';
-  if (!d.on) return setup ? null : `The decoder is off at the meter: turn it on there under Analyze → Decoder (setting it up here needs OpenOSC ${FW.v022}).`;
-  if (!d.res) return 'Waiting for a decoded capture.';
-  if (d.res.status !== 'done') return STATUS[d.res.status] ?? `Decoder status: ${d.res.status}`;
-  if (!d.table) return 'Reading the events…';
-  return d.table.events.length ? null : 'No events in this capture.';
+  if (!d) return setup ? null : t('Reading the decoder…');
+  if (!d.on) return setup ? null : t('The decoder is off at the meter: turn it on there under Analyze → Decoder (setting it up here needs OpenOSC {fw}).', { fw: FW.v022 });
+  if (!d.res) return t('Waiting for a decoded capture.');
+  if (d.res.status !== 'done') return STATUS[d.res.status] ? t(STATUS[d.res.status]) : t('Decoder status: {status}', { status: d.res.status });
+  if (!d.table) return t('Reading the events…');
+  return d.table.events.length ? null : t('No events in this capture.');
 }
 
 // shown: rows passing the filter, null when no filter is in force.
 function EventsTitle({ r, shown, total }: { r: DecRes | null | undefined; shown: number | null; total: number }) {
-  const counts = r && [r.lost && `${r.lost} lost (the meter keeps 512)`, r.dropped && `${r.dropped} dropped`].filter(Boolean).join(' · ');
-  const n = shown === null ? `${r?.events} events` : `${shown} of ${total} events shown`;
-  return <>Events{r && <span className="ml-2 font-mono text-xs font-normal text-muted">{r.protocol} · {n}{counts && <span className="text-amber"> · {counts}</span>}</span>}</>;
+  const counts = r && [r.lost && t('{n} lost (the meter keeps 512)', { n: r.lost }), r.dropped && t('{n} dropped', { n: r.dropped })].filter(Boolean).join(' · ');
+  const n = shown === null ? t('{n} events', { n: String(r?.events) }) : t('{shown} of {total} events shown', { shown, total });
+  return <>{t('Events')}{r && <span className="ml-2 font-mono text-xs font-normal text-muted">{r.protocol} · {n}{counts && <span className="text-amber"> · {counts}</span>}</span>}</>;
 }
 
 function Events() {
@@ -163,7 +164,7 @@ function Events() {
   return (
     <Panel
       title={<EventsTitle r={r} shown={filtering ? rows.length : null} total={events.length} />}
-      right={!msg && <Btn title="Save these events as the meter's CSV" onClick={io.exportDecCsv}><Download size={13} /> CSV</Btn>}
+      right={!msg && <Btn title={t("Save these events as the meter's CSV")} onClick={io.exportDecCsv}><Download size={13} /> CSV</Btn>}
     >
       {msg ? <p className="text-sm text-muted">{msg}</p> : <>
         <div className="mb-2 flex flex-wrap items-center gap-4">
@@ -171,20 +172,20 @@ function Events() {
             type="search"
             value={text}
             onChange={(ev) => setText(ev.target.value)}
-            placeholder="Filter: byte, text, ID, kind, flag…"
-            aria-label="Filter events"
+            placeholder={t('Filter: byte, text, ID, kind, flag…')}
+            aria-label={t('Filter events')}
             className="w-64 rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-fg"
           />
-          <Toggle on={flagged} onChange={setFlagged} label="Flagged only" />
+          <Toggle on={flagged} onChange={setFlagged} label={t('Flagged only')} />
         </div>
-        {!rows.length ? <p className="text-sm text-muted">No event matches the filter.</p> : (
+        {!rows.length ? <p className="text-sm text-muted">{t('No event matches the filter.')}</p> : (
         <div className="max-h-96 overflow-auto">
           <table className="font-mono text-xs">
             <thead className="sticky top-0 bg-panel text-left text-muted">
               <tr>
-                <th className="pr-3 font-normal">#</th><th className="pr-3 font-normal">Start</th><th className="pr-3 font-normal">Kind</th>
+                <th className="pr-3 font-normal">#</th><th className="pr-3 font-normal">{t('Start')}</th><th className="pr-3 font-normal">{t('Kind')}</th>
                 {ids && <th className="pr-3 font-normal">ID</th>}<th className="pr-3 font-normal">Hex</th><th className="pr-3 font-normal">ASCII</th>
-                <th className="pr-3 font-normal">Flags</th>{more && <th className="font-normal">Details</th>}
+                <th className="pr-3 font-normal">{t('Flags')}</th>{more && <th className="font-normal">{t('Details')}</th>}
               </tr>
             </thead>
             <tbody>
@@ -193,9 +194,9 @@ function Events() {
                   <td className="pr-3 text-muted">{i}</td>
                   <td className="whitespace-nowrap pr-3">{Number.isFinite(e.start) ? fmtTime(e.start) : ''}</td>
                   <td className="pr-3">{e.kind}</td>
-                  {ids && <td className="pr-3" title={ws ? 'LED number' : undefined}>{ws ? ws.led : e.id}</td>}
+                  {ids && <td className="pr-3" title={ws ? t('LED number') : undefined}>{ws ? ws.led : e.id}</td>}
                   {ws ? (
-                    <td className="whitespace-nowrap pr-3" title={`G R B as sent: ${e.hex}`}>
+                    <td className="whitespace-nowrap pr-3" title={t('G R B as sent: {hex}', { hex: e.hex })}>
                       <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm border border-border align-[-1px]" style={{ background: ws.rgb }} />{ws.rgb}
                     </td>
                   ) : <td className={clsx('pr-3', e.hex.length > HEX_LINE ? 'min-w-[47ch]' : 'whitespace-nowrap')} title={sbus ? `Channels 1–16 in decimal; as sent: ${e.hex}` : undefined}>{sbus ?? e.hex}</td>}

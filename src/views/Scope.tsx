@@ -5,6 +5,7 @@ import { genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, MODELS, ONE
 import { approxFreq, timeWindow, type Interp, type Refs } from '../dsp';
 import { clamp, fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
+import { N_, t } from '../i18n';
 import { mathShown, useDev, type Channel, type CursorMode, type State } from '../store';
 import { colors } from '../theme';
 import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, SegOrSelect, Select, Slider, Stepper, Toggle, SIDE, SPLIT, useChangedDraw } from '../ui';
@@ -20,7 +21,7 @@ import { PersistChip, persistPngText, PersistSection } from './ScopePersist';
 import { useShown, useXyGuard, useXyPointer, XyBelow, XyControls, xyLabels, xyReadout, type XyPointer } from './ScopeXy';
 import { draw, hasT, hasV, type Cur, type CurLine } from './scopeCanvas';
 
-const CURSOR_OPTS: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: 'Off' }, { id: 'T', label: 'Time' }, { id: 'V', label: 'Level' }, { id: 'TV', label: 'Both' }];
+const CURSOR_OPTS: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: N_('Off') }, { id: 'T', label: N_('Time') }, { id: 'V', label: N_('Level') }, { id: 'TV', label: N_('Both') }];
 // touch-*: a finger drag the plot uses must not scroll the page. Horizontal-only ones leave vertical swipes to it.
 const SIDEWAYS = 'touch-pan-y touch-pinch-zoom';
 const CURSOR_CLASS: Record<CursorMode, string | false> = { OFF: false, T: `cursor-ew-resize ${SIDEWAYS}`, V: 'cursor-ns-resize touch-none', TV: 'cursor-crosshair touch-none' };
@@ -57,8 +58,8 @@ export function Scope() {
     ch[i] = { ...ch[i], ...p };
     set({ ch });
   };
-  const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), ms); };
-  const auto = async () => { setToast('Auto setup… (frame reads paused)'); say(await io.scopeAuto(), 4000); };
+  const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((prev) => (prev === m ? null : prev)), ms); };
+  const auto = async () => { setToast(t('Auto setup… (frame reads paused)')); say(await io.scopeAuto(), 4000); };
   const closePicker = useCallback(() => setPicking(false), []);
   const save = async (fmt: ExportFmt) => {
     if (fmt === 'png') return savePng(canvas.current!, showFft ? fftCanvas.current : null, cur.current, shownCursors);
@@ -99,8 +100,8 @@ export function Scope() {
         <div className="@container/bar">
           <div className="flex flex-wrap items-center gap-2 @max-[46rem]/bar:gap-1">
             <CaptureButtons>
-              <Btn onClick={() => void io.scopeForce()} disabled={stat !== 'WAIT'} title="Force a trigger (TFORce)"><Zap size={13} /> <span className="@max-6xl/bar:sr-only">Force</span></Btn>
-              <Btn onClick={() => void auto()} title="Auto setup"><Sparkles size={13} /> <span className="@max-6xl/bar:sr-only">Auto</span></Btn>
+              <Btn onClick={() => void io.scopeForce()} disabled={stat !== 'WAIT'} title={t('Force a trigger (TFORce)')}><Zap size={13} /> <span className="@max-6xl/bar:sr-only">{t('Force')}</span></Btn>
+              <Btn onClick={() => void auto()} title={t('Auto setup')}><Sparkles size={13} /> <span className="@max-6xl/bar:sr-only">{t('Auto')}</span></Btn>
             </CaptureButtons>
             <PlotTools onExport={(fmt) => void save(fmt)} refs={refs} onRefs={() => setRefs(io.scopeData.refs)} say={say} />
           </div>
@@ -149,9 +150,9 @@ function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; ha
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-3 py-1.5 font-mono text-[11px] text-muted">
       <span>
-        <span className={clsx(zoomed && 'text-accent')}>{tdiv}</span> · {fmtSps(srate)}{halved && <span className="text-amber" title={HALVED_NOTE}> (GEN: max /2)</span>} · {(s.mdepth / 1024).toFixed(0)}K pts
+        <span className={clsx(zoomed && 'text-accent')}>{tdiv}</span> · {fmtSps(srate)}{halved && <span className="text-amber" title={t(HALVED_NOTE)}> {t('(GEN: max /2)')}</span>} · {t('{n}K pts', { n: (s.mdepth / 1024).toFixed(0) })}
         {!back && !isRolling(s) && s.mdepth / srate > 1 && <CaptureAge />}
-        {back > 0 && <span className="text-accent"> · history −{back}</span>}
+        {back > 0 && <span className="text-accent"> · {t('history −{n}', { n: back })}</span>}
       </span>
       <span>T {trigText(s.trig)}</span>
     </div>
@@ -174,7 +175,7 @@ function ChannelLabels({ s, xy, refs }: { s: State['scope']; xy: boolean; refs: 
         <span key={i} style={{ color: CH_COLOR[i] }}>CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}</span>
       ))}
       {!xy && math && <span style={{ color: MATH_COLOR }}>{mathLabel(math, r)}</span>}
-      {!xy && refs.map((r, i) => r && <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={`Reference on CH${i + 1}'s scale`}>R{i + 1}</span>)}
+      {!xy && refs.map((r, i) => r && <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={t("Reference on CH{n}'s scale", { n: i + 1 })}>R{i + 1}</span>)}
       {!xy && <PersistChip />}
     </div>
   );
@@ -191,7 +192,7 @@ function PlotTools({ onExport, refs, onRefs, say }: { onExport: (fmt: ExportFmt)
       <XyControls />
       <MathControls />
       {!xy && <>
-        <span className="flex items-center gap-1.5 text-xs text-muted" title="Cursors"><Crosshair size={13} /><SegOrSelect label="Cursors" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
+        <span className="flex items-center gap-1.5 text-xs text-muted" title={t('Cursors')}><Crosshair size={13} /><SegOrSelect label={t('Cursors')} value={cursors} options={CURSOR_OPTS.map((o) => ({ ...o, label: t(o.label) }))} onChange={(c) => setView({ cursors: c })} /></span>
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
         <HistoryMenu refs={refs} onChange={onRefs} say={say} />
       </>}
@@ -221,10 +222,10 @@ function ZoomButtons() {
   return (
     <span className="absolute right-12 bottom-7 z-10 flex items-center gap-1">
       <ZoomIn size={13} className="text-muted" />
-      <Btn onClick={() => step(1)} title="Zoom out (wheel)">−</Btn>
-      <Btn onClick={() => step(-1)} title="Zoom in (wheel over the plot)">+</Btn>
-      <Btn onClick={() => io.zoomScope({ fit: true })} title="The whole record">Fit</Btn>
-      <Btn onClick={io.resetZoom} disabled={!zoomed} title={zoomed ? 'The normal 10-division screen (Esc)' : undefined}>Reset</Btn>
+      <Btn onClick={() => step(1)} title={t("Zoom out (wheel)")}>−</Btn>
+      <Btn onClick={() => step(-1)} title={t("Zoom in (wheel over the plot)")}>+</Btn>
+      <Btn onClick={() => io.zoomScope({ fit: true })} title={t("The whole record")}>{t('Fit')}</Btn>
+      <Btn onClick={io.resetZoom} disabled={!zoomed} title={zoomed ? t('The normal 10-division screen (Esc)') : undefined}>{t('Reset')}</Btn>
     </span>
   );
 }
@@ -236,21 +237,21 @@ function HistoryButtons() {
   if (!on) return null;
   const n = io.scopeData.history.length, oldest = back >= n - 1;
   return (
-    <span className="absolute bottom-7 left-12 z-10 flex items-center gap-1" title="The frames the panel fetched, not every capture of the meter">
-      <Btn onClick={() => io.showHistory(Infinity)} disabled={oldest} title="The oldest frame kept (Home)"><ChevronFirst size={13} /></Btn>
-      <Btn onClick={() => io.stepHistory(1)} disabled={oldest} title="An older frame (,)"><ChevronLeft size={13} /></Btn>
+    <span className="absolute bottom-7 left-12 z-10 flex items-center gap-1" title={t('The frames the panel fetched, not every capture of the meter')}>
+      <Btn onClick={() => io.showHistory(Infinity)} disabled={oldest} title={t('The oldest frame kept (Home)')}><ChevronFirst size={13} /></Btn>
+      <Btn onClick={() => io.stepHistory(1)} disabled={oldest} title={t('An older frame (,)')}><ChevronLeft size={13} /></Btn>
       <span className={clsx('min-w-[7ch] text-center font-mono text-[11px]', back ? 'text-accent' : 'text-muted')}>{back ? `−${back}` : 0} / {n}</span>
-      <Btn onClick={() => io.stepHistory(-1)} disabled={!back} title="A newer frame (.)"><ChevronRight size={13} /></Btn>
-      <Btn onClick={() => io.showHistory(0)} disabled={!back} title="The held record (End)"><ChevronLast size={13} /></Btn>
+      <Btn onClick={() => io.stepHistory(-1)} disabled={!back} title={t('A newer frame (.)')}><ChevronRight size={13} /></Btn>
+      <Btn onClick={() => io.showHistory(0)} disabled={!back} title={t('The held record (End)')}><ChevronLast size={13} /></Btn>
     </span>
   );
 }
 
 type ExportFmt = 'csv' | 'png' | 'sr';
 const EXPORTS: { fmt: ExportFmt; Icon: LucideIcon; label: string; hint: string }[] = [
-  { fmt: 'csv', Icon: FileSpreadsheet, label: 'CSV', hint: 'Full record, for a spreadsheet' },
-  { fmt: 'png', Icon: ImageDown, label: 'PNG', hint: 'Plot image, as shown' },
-  { fmt: 'sr', Icon: AudioWaveform, label: 'PulseView (.sr)', hint: 'Full record, for PulseView or sigrok-cli' },
+  { fmt: 'csv', Icon: FileSpreadsheet, label: 'CSV', hint: N_('Full record, for a spreadsheet') },
+  { fmt: 'png', Icon: ImageDown, label: 'PNG', hint: N_('Plot image, as shown') },
+  { fmt: 'sr', Icon: AudioWaveform, label: 'PulseView (.sr)', hint: N_('Full record, for PulseView or sigrok-cli') },
 ];
 
 // A native popover like the theme menu: Escape or a click outside closes it, and so does a pick.
@@ -258,8 +259,8 @@ function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
   const menu = useRef<HTMLDivElement>(null), onHistory = useDev(io.onHistory);
   return (
     <>
-      <Btn popoverTarget="scope-export" title="Save the full record or the plot" className="[anchor-name:--export]">
-        <Download size={13} /> <span className="@max-6xl/bar:sr-only">Export</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" />
+      <Btn popoverTarget="scope-export" title={t("Save the full record or the plot")} className="[anchor-name:--export]">
+        <Download size={13} /> <span className="@max-6xl/bar:sr-only">{t('Export')}</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" />
       </Btn>
       <div ref={menu} id="scope-export" popover="auto" className="inset-auto mt-1 mr-0 w-64 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--export] [position-area:bottom_span-left]">
         {EXPORTS.map(({ fmt, Icon, label, hint }) => (
@@ -293,33 +294,33 @@ function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void
   const load = async (f: File) => {
     const r = io.loadRefCsv(await f.text());
     onChange();
-    say('error' in r ? `${f.name}: ${r.error}` : `${f.name} loaded${r.skipped ? ` (CH2 skipped: ${ONE_INPUT})` : ''}`);
+    say('error' in r ? `${f.name}: ${r.error}` : r.skipped ? t('{name} loaded (CH2 skipped: {why})', { name: f.name, why: t(ONE_INPUT) }) : t('{name} loaded', { name: f.name }));
   };
   const items: { Icon: LucideIcon; label: string; hint: string; off: boolean; act: () => void }[] = [
     ...chans.map((i) => ({
-      Icon: Snowflake, label: `Freeze CH${i + 1} as R${i + 1}`, hint: `The CH${i + 1} trace on screen`, off: !ch[i].on,
-      act: () => pick(() => (io.freezeRef(i) ? null : `No CH${i + 1} trace to freeze yet`)),
+      Icon: Snowflake, label: t('Freeze CH{n} as R{n}', { n: i + 1 }), hint: t('The CH{n} trace on screen', { n: i + 1 }), off: !ch[i].on,
+      act: () => pick(() => (io.freezeRef(i) ? null : t('No CH{n} trace to freeze yet', { n: i + 1 }))),
     })),
-    { Icon: FileUp, label: 'Load CSV…', hint: `A CSV exported here: ${chans.map((i) => `CH${i + 1} → R${i + 1}`).join(', ')}`, off: false, act: () => { menu.current?.hidePopover(); file.current?.click(); } },
-    ...chans.map((i) => ({ Icon: Eraser, label: `Clear R${i + 1}`, hint: '', off: !refs[i], act: () => pick(() => io.clearRef(i)) })),
+    { Icon: FileUp, label: t('Load CSV…'), hint: t('A CSV exported here: {list}', { list: chans.map((i) => `CH${i + 1} → R${i + 1}`).join(', ') }), off: false, act: () => { menu.current?.hidePopover(); file.current?.click(); } },
+    ...chans.map((i) => ({ Icon: Eraser, label: t('Clear R{n}', { n: i + 1 }), hint: '', off: !refs[i], act: () => pick(() => io.clearRef(i)) })),
   ];
   return (
     <>
-      <Btn popoverTarget="scope-refs" title="Persistence and reference waveforms" className="[anchor-name:--refs]">
-        <History size={13} /> <span className="@max-6xl/bar:sr-only">History</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" />
+      <Btn popoverTarget="scope-refs" title={t('Persistence and reference waveforms')} className="[anchor-name:--refs]">
+        <History size={13} /> <span className="@max-6xl/bar:sr-only">{t('History')}</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" />
       </Btn>
       <div ref={menu} id="scope-refs" popover="auto" className="inset-auto mt-1 mr-0 w-72 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--refs] [position-area:bottom_span-left]">
         <PersistSection />
         <div className="mx-2 my-1 border-t border-border" />
-        <button onClick={() => pick(() => { io.clearHistory(); return 'Frame history cleared'; })} className={MENU_ITEM}>
+        <button onClick={() => pick(() => { io.clearHistory(); return t('Frame history cleared'); })} className={MENU_ITEM}>
           <Eraser size={15} className="shrink-0 text-muted" />
           <span className="flex flex-col">
-            <span className="font-semibold">Clear frame history</span>
-            <span className="text-[11px] text-muted">The frames kept to step back through when stopped: those the panel fetched, not every capture</span>
+            <span className="font-semibold">{t('Clear frame history')}</span>
+            <span className="text-[11px] text-muted">{t('The frames kept to step back through when stopped: those the panel fetched, not every capture')}</span>
           </span>
         </button>
         <div className="mx-2 my-1 border-t border-border" />
-        <div className="px-2 pt-1 font-semibold">References</div>
+        <div className="px-2 pt-1 font-semibold">{t('References')}</div>
         {items.map(({ Icon, label, hint, off, act }) => (
           <button key={label} disabled={off} onClick={act} className={MENU_ITEM}>
             <Icon size={15} className="shrink-0 text-muted" />
@@ -339,26 +340,26 @@ function CaptureAge() {
   const capture = useDev((st) => st.scopeStatus.capture);
   const waiting = useDev((st) => st.scopeStatus.stat === 'WAIT');
   if (!capture.active) return null;
-  return <span className="text-amber"> · {waiting ? 'waiting' : 'capturing'} {Math.round((performance.now() - capture.since) / 1000)} s</span>;
+  return <span className="text-amber"> · {waiting ? t('waiting {n} s', { n: Math.round((performance.now() - capture.since) / 1000) }) : t('capturing {n} s', { n: Math.round((performance.now() - capture.since) / 1000) })}</span>;
 }
 
 function InterleaveState({ requested, state }: { requested: State['scope']['interleave']; state: State['scopeStatus']['interleave'] }) {
   if (requested === 'OFF' || !state) return null;
-  if (state.active) return <p className="text-[11px] text-success">Interleave in force</p>;
+  if (state.active) return <p className="text-[11px] text-success">{t('Interleave in force')}</p>;
   const why = interleaveBlockers(state.blockers);
-  return <p className="text-[11px] text-amber">Not in force{why.length ? `: ${why.join(', ')}` : ''}</p>;
+  return <p className="text-[11px] text-amber">{why.length ? t('Not in force: {why}', { why: why.join(', ') }) : t('Not in force')}</p>;
 }
 
 function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: Partial<Channel>) => void }) {
   const color = CH_COLOR[i], probes = useDev((s) => probesFor(s.idn?.fw));
   return (
     <div className={clsx('space-y-3', !c.on && 'pointer-events-none opacity-40')}>
-      <Stepper label="Volts/div" value={VDIV_MV.indexOf(c.vdivMv)} count={VDIV_MV.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: VDIV_MV[k] })} />
+      <Stepper label={t("Volts/div")} value={VDIV_MV.indexOf(c.vdivMv)} count={VDIV_MV.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: VDIV_MV[k] })} />
       {/* Screen position; the meter takes ±4 div of analog offset around its own view shift (shiftDiv). */}
-      <Slider label={c.shiftDiv ? `Position (meter view ${c.shiftDiv > 0 ? '+' : ''}${c.shiftDiv.toFixed(2)})` : 'Position'} value={c.offsetDiv}
+      <Slider label={c.shiftDiv ? t('Position (meter view {shift})', { shift: `${c.shiftDiv > 0 ? '+' : ''}${c.shiftDiv.toFixed(2)}` }) : t('Position')} value={c.offsetDiv}
         {...offsetRange(c)} step={OFFSET_STEP} reset={c.shiftDiv} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
-      <Row label="Probe">
-        <Select label={`CH${i + 1} probe`} value={c.probe} options={probes.map((p) => ({ id: p, label: `×${p}` }))} onChange={(probe) => onChange({ probe })} />
+      <Row label={t("Probe")}>
+        <Select label={t('CH{n} probe', { n: i + 1 })} value={c.probe} options={probes.map((p) => ({ id: p, label: `×${p}` }))} onChange={(probe) => onChange({ probe })} />
       </Row>
     </div>
   );
@@ -375,7 +376,7 @@ function Sidebar({ s, set, setCh, say }: {
     <aside className={`space-y-2 ${SIDE}`}>
       {([0, 1] as const).map((i) => {
         const c = s.ch[i];
-        const summary = c.on ? `${fmtVolt(vdiv(c))}/div · ${c.coup} · ×${c.probe} · ${c.offsetDiv.toFixed(2)} div` : 'off';
+        const summary = c.on ? `${fmtVolt(vdiv(c))}/div · ${c.coup} · ×${c.probe} · ${c.offsetDiv.toFixed(2)} div` : t('off');
         return (
           <Fold key={i} title={`CH${i + 1}`} color={CH_COLOR[i]} lead={<ChannelSwitch i={i} />} tail={<Coupling i={i} />} summary={summary} {...folds[i]}>
             <ChannelBody i={i} c={c} onChange={(p) => setCh(i, p)} />
@@ -385,7 +386,7 @@ function Sidebar({ s, set, setCh, say }: {
       <MathFold />
       <HorizontalFold />
       <TriggerFold say={say} />
-      <Fold title="Acquisition" summary={`${(s.mdepth / 1024).toFixed(0)}K · ${fmtSps(srate)}${s.roll ? ' · roll' : ''}${interp === 'sinc' ? '' : ` · ${interp}`}`} {...acq}>
+      <Fold title={t("Acquisition")} summary={`${(s.mdepth / 1024).toFixed(0)}K · ${fmtSps(srate)}${s.roll ? ' · ' + t('roll') : ''}${interp === 'sinc' ? '' : ` · ${t(INTERP_LABEL[interp])}`}`} {...acq}>
         <AcquisitionBody s={s} set={set} />
       </Fold>
     </aside>
@@ -398,38 +399,39 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
   const halved = genHalvesScope(model, useDev((st) => st.gen));
   const { depths: memory, interleave } = MODELS[model];
   const depths = memory.map((d) => (s.ch[0].on && s.ch[1].on ? d / 2 : d));
-  const why = interleave ? undefined : ONE_INPUT; // INTL=NONE
+  const why = interleave ? undefined : t(ONE_INPUT); // INTL=NONE
   return (
     <div className="space-y-3">
-      <Row label="Points / channel">
-        <Select label="Memory depth" value={depths.reduce((b, d) => (Math.abs(d - s.mdepth) < Math.abs(b - s.mdepth) ? d : b))} options={depths.map((d) => ({ id: d, label: `${d / 1024}K` }))} onChange={(mdepth) => set({ mdepth })} />
+      <Row label={t('Points / channel')}>
+        <Select label={t('Memory depth')} value={depths.reduce((b, d) => (Math.abs(d - s.mdepth) < Math.abs(b - s.mdepth) ? d : b))} options={depths.map((d) => ({ id: d, label: `${d / 1024}K` }))} onChange={(mdepth) => set({ mdepth })} />
       </Row>
-      <Row label="Sample rate"><span className="font-mono">{fmtSps(status.srate)}</span></Row>
-      {halved && <p className="flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {HALVED_NOTE}</p>}
-      <Toggle label="Roll mode (slow timebases)" on={s.roll} onChange={(roll) => set({ roll })} />
+      <Row label={t('Sample rate')}><span className="font-mono">{fmtSps(status.srate)}</span></Row>
+      {halved && <p className="flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {t(HALVED_NOTE)}</p>}
+      <Toggle label={t("Roll mode (slow timebases)")} on={s.roll} onChange={(roll) => set({ roll })} />
       <Interpolation />
-      <Row label="CH1 interleave">
+      <Row label={t("CH1 interleave")}>
         <Seg
           size="xs" value={interleave ? s.interleave : 'OFF'} onChange={(interleave) => set({ interleave })}
-          options={[{ id: 'OFF', label: 'Off', disabled: !interleave, title: why }, { id: 'ON', label: 'On', disabled: !interleave || s.ch[1].on, title: why }, { id: 'AUTO', label: 'Auto', disabled: !interleave, title: why }]}
+          options={[{ id: 'OFF', label: t('Off'), disabled: !interleave, title: why }, { id: 'ON', label: t('On'), disabled: !interleave || s.ch[1].on, title: why }, { id: 'AUTO', label: t('Auto'), disabled: !interleave, title: why }]}
         />
       </Row>
       {interleave ? <>
         <InterleaveState requested={s.interleave} state={status.interleave} />
-        <p className="text-[11px] text-muted">On: CH1 at 200 MSa/s with CH2 off{model === 'ZT703S' ? ' (experimental on the ZT703S)' : ''}. Auto: CH1 alone at 10 or 25 ns/div.</p>
-      </> : <p className="text-[11px] text-muted">{ONE_INPUT}: no interleave.</p>}
+        <p className="text-[11px] text-muted">{model === 'ZT703S' ? t('On: CH1 at 200 MSa/s with CH2 off (experimental on the ZT703S). Auto: CH1 alone at 10 or 25 ns/div.') : t('On: CH1 at 200 MSa/s with CH2 off. Auto: CH1 alone at 10 or 25 ns/div.')}</p>
+      </> : <p className="text-[11px] text-muted">{t('{why}: no interleave.', { why: t(ONE_INPUT) })}</p>}
     </div>
   );
 }
 
-const INTERP_OPTS: { id: Interp; label: string }[] = [{ id: 'linear', label: 'Linear' }, { id: 'sinc', label: 'Sinc' }, { id: 'spline', label: 'Spline' }];
+const INTERP_OPTS: { id: Interp; label: string }[] = [{ id: 'linear', label: N_('Linear') }, { id: 'sinc', label: N_('Sinc') }, { id: 'spline', label: N_('Spline') }];
+const INTERP_LABEL = { linear: N_('Linear'), sinc: N_('Sinc'), spline: N_('Spline') };
 
 // App-only (never sent): the meter's own choice has no SCPI.
 function Interpolation() {
   const interp = useDev((st) => st.scopeInterp);
   return <>
-    <Row label="Interpolation"><Seg size="xs" value={interp} options={INTERP_OPTS} onChange={(scopeInterp) => useDev.getState().set({ scopeInterp })} /></Row>
-    <p className="text-[11px] text-muted">Between samples on fast timebases or zoomed in. Meter default: Sinc.</p>
+    <Row label={t('Interpolation')}><Seg size="xs" value={interp} options={INTERP_OPTS.map((o) => ({ ...o, label: t(o.label) }))} onChange={(scopeInterp) => useDev.getState().set({ scopeInterp })} /></Row>
+    <p className="text-[11px] text-muted">{t('Between samples on fast timebases or zoomed in. Meter default: Sinc.')}</p>
   </>;
 }
 
@@ -449,7 +451,7 @@ function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDr
   const { cursors, fft } = useShown();
   useFrameTick(); // ΔT follows the frame's span
   const [, setDragTick] = useState(0);
-  useEffect(() => { onDrag.current = () => setDragTick((t) => t + 1); }, [onDrag]);
+  useEffect(() => { onDrag.current = () => setDragTick((n) => n + 1); }, [onDrag]);
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per readout (fmtStable)
   const fmt = (key: string, v: number, unit: string, digits: number) => {
     const r = fmtStable(v, unit, digits, exps.current.get(key));
@@ -461,12 +463,12 @@ function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDr
       <div className="grid gap-y-2.5 font-mono text-xs">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1"><MeasTable /></div>
-          <Btn onClick={onPick} title="Choose the readouts shown here (all of them, with their current values)"><ListChecks size={13} /> Measure</Btn>
-          <Btn onClick={io.resetMeasStats} title="Restart min, max, mean, σ and n (a setting change does it too)"><RotateCcw size={13} /> Reset</Btn>
+          <Btn onClick={onPick} title={t('Choose the readouts shown here (all of them, with their current values)')}><ListChecks size={13} /> {t('Measure')}</Btn>
+          <Btn onClick={io.resetMeasStats} title={t('Restart min, max, mean, σ and n (a setting change does it too)')}><RotateCcw size={13} /> {t('Reset')}</Btn>
         </div>
         {fft && <SpectrumReadout />}
         {cursors !== 'OFF' && (
-          <Columns className="border-t border-border pt-1.5 text-accent" head={<span className="font-bold" title="drag the lines on the plot">CUR</span>}>
+          <Columns className="border-t border-border pt-1.5 text-accent" head={<span className="font-bold" title={t("drag the lines on the plot")}>{t('CUR')}</span>}>
             {cursorCells(cursors, cur.current, s, zoom).map((m) => <M key={m.key} l={m.l} v={fmt(m.key, m.v, m.unit, 4)} />)}
           </Columns>
         )}
@@ -558,8 +560,8 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, 
   const lines: { text: string; color: string }[] = [], notes: string[] = [];
   const add = (parts: string[], sep: string, color: string) => { for (const text of wrap(g, parts, sep, width)) lines.push({ text, color }); };
   add([
-    tdivText(useDev.getState()), fmtSps(scopeStatus.srate), `${(s.mdepth / 1024).toFixed(0)}K pts`,
-    `trigger ${trigText(s.trig)}`,
+    tdivText(useDev.getState()), fmtSps(scopeStatus.srate), t('{n}K pts', { n: (s.mdepth / 1024).toFixed(0) }),
+    t('trigger {trig}', { trig: trigText(s.trig) }),
   ], ' · ', colors().muted);
   const st = useDev.getState(), xyText = xy ? xyLabels(st, mathShown(st)) : [];
   s.ch.forEach((c, i) => {
@@ -567,15 +569,15 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, 
     const m = io.shownMeas()[i];
     const parts = [xyText.find((l) => l.ch === i)?.text ?? `CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`];
     if (m) {
-      parts.push(`Freq ${approxFreq(m.src) ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}`, `Vpp ${fmtStable(m.vpp, 'V', 4).text}`);
-      if (m.clipped) notes.push(`CH${i + 1} clipped: Vpp reads low. Raise volts/div or move the trace.`);
+      parts.push(t('Freq {value}', { value: `${approxFreq(m.src) ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}` }), t('Vpp {value}', { value: fmtStable(m.vpp, 'V', 4).text }));
+      if (m.clipped) notes.push(t('CH{n} clipped: Vpp reads low. Raise volts/div or move the trace.', { n: i + 1 }));
     }
     add(parts, '   ', colors().ch[i]);
   });
   const mathText = xy ? xyText.find((l) => l.ch === 'math')?.text : mathShown(st) && mathLabel(st.math, st.mathR);
   if (mathText) add([mathText], ' ', colors().math);
-  if (!xy) io.scopeData.refs.forEach((r, i) => r && add([`R${i + 1} (dashed): reference on CH${i + 1}'s scale`], ' ', colors().ch[i]));
-  if (st.scopeHistory) add([`history −${st.scopeHistory} / ${io.scopeData.history.length}: an earlier frame the panel fetched, readouts from its points`], ' ', colors().accent);
+  if (!xy) io.scopeData.refs.forEach((r, i) => r && add([t("R{n} (dashed): reference on CH{n}'s scale", { n: i + 1 })], ' ', colors().ch[i]));
+  if (st.scopeHistory) add([t('history −{back} / {n}: an earlier frame the panel fetched, readouts from its points', { back: st.scopeHistory, n: io.scopeData.history.length })], ' ', colors().accent);
   const persist = !xy && persistShown(st) ? persistPngText() : null;
   if (persist) add([persist], ' ', colors().muted);
   const cells = cursorCells(cursors, cur, s, io.heldZoom(st));

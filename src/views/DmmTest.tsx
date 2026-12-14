@@ -11,6 +11,7 @@ import {
 import { fmtStable } from '../format';
 import * as io from '../io';
 import { useDev } from '../store';
+import { t } from '../i18n';
 import { Btn, Panel, Seg } from '../ui';
 import { Warnings } from './Dmm';
 import { tone, unlockTone } from './tone';
@@ -30,10 +31,9 @@ export function DmmTest() {
 
 function Unsupported({ func }: { func: DmmFunc }) {
   return (
-    <Panel title="Test">
+    <Panel title={t('Test')}>
       <p className="text-sm">
-        Pass/Fail judges resistance, diode and capacitance parts. {dmmLabel(func)} isn't offered: voltage and current read 0
-        both without a signal and without anything connected, so a part can't be told from open probes.
+        {t("Pass/Fail judges resistance, diode and capacitance parts. {name} isn't offered: voltage and current read 0 both without a signal and without anything connected, so a part can't be told from open probes.", { name: dmmLabel(func) })}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         {TEST_FUNCS.map((f) => <Btn key={f} onClick={() => io.setDmmFunc(f)}>{dmmLabel(f)}</Btn>)}
@@ -71,11 +71,11 @@ function Verdict({ func, entry: { ref, band } }: { func: TestFunc; entry: Entry 
     <Panel title={dmmLabel(func)}>
       <div className="flex flex-col items-center gap-2 py-4">
         <span role="status" className={clsx('font-mono text-5xl font-bold', VERDICT_COLOR[judged?.verdict ?? 'none'])}>
-          {judged?.verdict ?? waitWord(phase, band)}
+          {judged ? (judged.verdict === 'PASS' ? t('PASS') : t('FAIL')) : waitWord(phase, band)}
         </span>
         <span className="font-mono text-2xl tabular-nums">{shown ? `${shown.text} ${shown.unit}` : '—'}</span>
-        {judged && <span className="font-mono text-sm text-muted">deviation {fmtSigned(judged.dev, TEST_UNIT[func])}</span>}
-        {band === null && <span className="text-sm text-muted">Enter a reference and tolerance below.</span>}
+        {judged && <span className="font-mono text-sm text-muted">{t('deviation {value}', { value: fmtSigned(judged.dev, TEST_UNIT[func]) })}</span>}
+        {band === null && <span className="text-sm text-muted">{t('Enter a reference and tolerance below.')}</span>}
       </div>
     </Panel>
   );
@@ -84,7 +84,7 @@ function Verdict({ func, entry: { ref, band } }: { func: TestFunc; entry: Entry 
 const judgedOf = (v: number | null, ref: number | null, band: number | null) =>
   v !== null && ref !== null && band !== null ? { verdict: judge(v, ref, band), dev: v - ref } : null;
 const VERDICT_COLOR = { PASS: 'text-success', FAIL: 'text-danger', none: 'text-muted' };
-const waitWord = (phase: string, band: number | null) => (phase === 'none' ? 'PLACE PART' : band === null ? 'NO REFERENCE' : 'MEASURING');
+const waitWord = (phase: string, band: number | null) => (phase === 'none' ? t('PLACE PART') : band === null ? t('NO REFERENCE') : t('MEASURING'));
 
 const fmtSigned = (d: number, unit: string) => (d > 0 ? '+' : '') + fmtStable(d, unit, 4).text;
 
@@ -94,14 +94,14 @@ function Reference({ func, e, entry: { ref, tol, refOk, tolOk }, max }: { func: 
   const sound = useDev((s) => s.test.sound);
   const tolMax = e.mode === 'percent' ? '100 %' : refOk && ref !== null ? fmtEntry(ref, unit) : null;
   return (
-    <Panel title="Reference" right={<label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={sound} onChange={(ev) => { if (ev.target.checked) unlockTone(); setSound(ev.target.checked); }} /> Sound</label>}>
+    <Panel title={t('Reference')} right={<label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={sound} onChange={(ev) => { if (ev.target.checked) unlockTone(); setSound(ev.target.checked); }} /> {t('Sound')}</label>}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <EntryField label={`Reference (${unit})`} text={e.ref} onCommit={(r) => put({ ref: r })}
-          note={fieldNote(e.ref, ref, refOk, ref !== null ? fmtEntry(ref, unit) : '', Number.isFinite(max) ? `up to ${fmtEntry(max, unit)}` : null) ?? { bad: false, text: 'e.g. 4k7, 100n, 0.65' }} />
+        <EntryField label={t('Reference ({unit})', { unit })} text={e.ref} onCommit={(r) => put({ ref: r })}
+          note={fieldNote(e.ref, ref, refOk, ref !== null ? fmtEntry(ref, unit) : '', Number.isFinite(max) ? t('up to {max}', { max: fmtEntry(max, unit) }) : null) ?? { bad: false, text: t('e.g. 4k7, 100n, 0.65') }} />
         <div>
-          <EntryField label="Tolerance" text={e.tol} onCommit={(t) => put({ tol: t })}
-            note={fieldNote(e.tol, tol, tolOk, tol === null ? '' : e.mode === 'percent' ? `± ${tol} %` : `± ${fmtEntry(tol, unit)}`, tolMax && `under ${tolMax}`) ?? { bad: false, text: '' }} />
-          <div role="group" aria-label="Tolerance in" className="mt-1.5">
+          <EntryField label={t('Tolerance')} text={e.tol} onCommit={(text) => put({ tol: text })}
+            note={fieldNote(e.tol, tol, tolOk, tol === null ? '' : e.mode === 'percent' ? `± ${tol} %` : `± ${fmtEntry(tol, unit)}`, tolMax && t('under {max}', { max: tolMax })) ?? { bad: false, text: '' }} />
+          <div role="group" aria-label={t('Tolerance in')} className="mt-1.5">
             <Seg<TolMode> size="xs" value={e.mode} onChange={(mode) => put({ mode })}
               options={[{ id: 'percent', label: '%' }, { id: 'absolute', label: unit }]} />
           </div>
@@ -114,8 +114,8 @@ function Reference({ func, e, entry: { ref, tol, refOk, tolOk }, max }: { func: 
 // Under a field: nothing typed → null (the caller's hint), unreadable, outside its limits (above 0, `upper`), or the echo.
 function fieldNote(text: string, value: number | null, ok: boolean, echo: string, upper: string | null) {
   if (!text.trim()) return null;
-  if (value === null) return { bad: true, text: 'not a value' };
-  return ok ? { bad: false, text: echo } : { bad: true, text: `allowed: above 0${upper ? `, ${upper}` : ''}` };
+  if (value === null) return { bad: true, text: t('not a value') };
+  return ok ? { bad: false, text: echo } : { bad: true, text: upper ? t('allowed: above 0, {upper}', { upper }) : t('allowed: above 0') };
 }
 
 // Committed on blur, Enter, or after a pause in typing, so the field isn't marked invalid mid-word.
@@ -164,23 +164,23 @@ function Batch({ func }: { func: TestFunc }) {
   const unit = TEST_UNIT[func], f = (v: number) => fmtStable(v, unit, 5).text;
   return (
     <Panel
-      title="Batch"
+      title={t('Batch')}
       right={<div className="flex items-center gap-2">
-        {dropped > 0 && <span className="text-xs text-amber">{dropped.toLocaleString('en')} oldest rows dropped (limit 10 000)</span>}
-        <Btn onClick={clearBatch} disabled={!rows.length} title="Empty the table and summary (nothing is sent to the meter)"><Trash2 size={13} /> Clear batch</Btn>
-        <Btn onClick={io.exportTestCsv} disabled={!rows.length} title="Download the batch as CSV"><Download size={13} /> CSV</Btn>
+        {dropped > 0 && <span className="text-xs text-amber">{t('{n} oldest rows dropped (limit 10 000)', { n: dropped.toLocaleString('en') })}</span>}
+        <Btn onClick={clearBatch} disabled={!rows.length} title={t('Empty the table and summary (nothing is sent to the meter)')}><Trash2 size={13} /> {t('Clear batch')}</Btn>
+        <Btn onClick={io.exportTestCsv} disabled={!rows.length} title={t('Download the batch as CSV')}><Download size={13} /> CSV</Btn>
       </div>}
     >
-      {!sum ? <p className="text-sm text-muted">No parts yet. Each settled part adds one row; lift the probes between parts.</p> : (
+      {!sum ? <p className="text-sm text-muted">{t('No parts yet. Each settled part adds one row; lift the probes between parts.')}</p> : (
         <>
           <p className="font-mono text-sm">
-            <span className="text-success">{sum.passed} pass</span> · <span className="text-danger">{sum.failed} fail</span> · yield {sum.yieldPct.toFixed(1)} %
-            {sum.n > 0 && <span className="text-muted"> · mean {f(sum.mean)} · σ {f(sum.sd)} · min {f(sum.min)} · max {f(sum.max)} ({sum.n} {dmmLabel(func).toLowerCase()})</span>}
+            <span className="text-success">{t('{n} pass', { n: sum.passed })}</span> · <span className="text-danger">{t('{n} fail', { n: sum.failed })}</span> · {t('yield {value} %', { value: sum.yieldPct.toFixed(1) })}
+            {sum.n > 0 && <span className="text-muted"> · {t('mean {mean} · σ {sd} · min {min} · max {max} ({n} {func})', { mean: f(sum.mean), sd: f(sum.sd), min: f(sum.min), max: f(sum.max), n: sum.n, func: dmmLabel(func).toLowerCase() })}</span>}
           </p>
           <div className="mt-3 max-h-96 overflow-auto">
             <table className="w-full font-mono text-xs">
               <thead className="sticky top-0 bg-panel text-left text-muted">
-                <tr><th className="pr-3 font-normal">Time</th><th className="pr-3 font-normal">Measured</th><th className="pr-3 font-normal">Reference</th><th className="pr-3 font-normal">Deviation</th><th className="font-normal">Verdict</th></tr>
+                <tr><th className="pr-3 font-normal">{t('Time')}</th><th className="pr-3 font-normal">{t('Measured')}</th><th className="pr-3 font-normal">{t('Reference')}</th><th className="pr-3 font-normal">{t('Deviation')}</th><th className="font-normal">{t('Verdict')}</th></tr>
               </thead>
               <tbody>
                 {latest.map((r) => (
@@ -189,7 +189,7 @@ function Batch({ func }: { func: TestFunc }) {
                     <td className="pr-3">{fmtStable(r.v, TEST_UNIT[r.func], 5).text}</td>
                     <td className="pr-3">{fmtEntry(r.ref, TEST_UNIT[r.func])} ± {r.tol}</td>
                     <td className="pr-3">{fmtSigned(r.dev, TEST_UNIT[r.func])}</td>
-                    <td className={r.verdict === 'PASS' ? 'text-success' : 'text-danger'}>{r.verdict}</td>
+                    <td className={r.verdict === 'PASS' ? 'text-success' : 'text-danger'}>{r.verdict === 'PASS' ? t('PASS') : t('FAIL')}</td>
                   </tr>
                 ))}
               </tbody>

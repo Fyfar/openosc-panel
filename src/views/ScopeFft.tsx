@@ -10,11 +10,12 @@ import {
 import * as io from '../io';
 import { useDev, type FftScale } from '../store';
 import { colors } from '../theme';
+import { N_, t } from '../i18n';
 import { Columns, fitCanvas, M, Seg, strokeGrid } from '../ui';
 
 const SNAP_PX = 6; // a placed marker takes the highest point this close to the pointer
 const WINDOW_LABEL: Record<FftWindow, string> = { RECT: 'Rect', HANN: 'Hann', HAMM: 'Hamming', BLACK: 'Blackman' };
-const SCALES: { id: FftScale; label: string }[] = [{ id: 'DBV', label: 'dBV' }, { id: 'DBFS', label: 'dBFS' }, { id: 'LIN', label: 'Linear' }];
+const SCALES: { id: FftScale; label: string }[] = [{ id: 'DBV', label: 'dBV' }, { id: 'DBFS', label: 'dBFS' }, { id: 'LIN', label: N_('Linear') }];
 
 // Per level scale: a bin's peak volts → the shown value, the plot's range and its gridlines.
 // fs: full scale in volts (±4 div).
@@ -135,15 +136,15 @@ const WITHHELD = { none: '—', low: 'too low', limit: 'at limit' };
 
 function peakCells({ peak, sp, spanHz, level, vd }: Model): Cell[] {
   const shown = peak?.withheld === null ? peak : null;
-  const why = peak?.withheld ? WITHHELD[peak.withheld] : '—';
+  const why = peak?.withheld ? t(WITHHELD[peak.withheld]) : '—';
   const beyond = shown !== null && shown.hz > spanHz;
   return [
     {
-      l: beyond ? 'Off view' : 'Peak', v: shown ? approx(shown.approxHz, hzText('peak', shown.hz)) : why,
-      hint: beyond ? 'strongest component, above the displayed span' : 'strongest component above DC',
+      l: beyond ? t('Off view') : t('Peak'), v: shown ? approx(shown.approxHz, hzText('peak', shown.hz)) : why,
+      hint: beyond ? t('strongest component, above the displayed span') : t('strongest component above DC'),
     },
-    { l: 'Level', v: shown ? approx(shown.approxLevel, level.text(level.value(shown.amp, 4 * vd))) : why },
-    { l: 'Resolution', v: hzText('res', sp?.resHz ?? NaN), hint: '1 / the time analysed: closer peaks merge' },
+    { l: t('Level'), v: shown ? approx(shown.approxLevel, level.text(level.value(shown.amp, 4 * vd))) : why },
+    { l: t('Resolution'), v: hzText('res', sp?.resHz ?? NaN), hint: t('1 / the time analysed: closer peaks merge') },
   ];
 }
 
@@ -157,22 +158,22 @@ function markerCells({ a, b, win, level, vd }: Model): Cell[] {
     { l: 'A', v: freq('a', a) },
     { l: 'B', v: freq('b', b) },
     { l: 'ΔF', v: both ? approx(rough, hzText('df', b.hz - a.hz)) : '—', hint: 'B − A' },
-    { l: 'A level', v: lvl(a) },
-    { l: 'B level', v: lvl(b) },
+    { l: t('A level'), v: lvl(a) },
+    { l: t('B level'), v: lvl(b) },
     { l: 'ΔL', v: both ? approx(rough, level.delta(value(b) - value(a))) : '—', hint: 'B − A' },
   ];
 }
 
-const THD_WHY: Record<NonNullable<Thd['why']>, string> = { periods: 'too low', limit: 'at limit', clipped: 'clipped', small: 'too small', aperiodic: 'not periodic' };
+const THD_WHY: Record<NonNullable<Thd['why']>, string> = { periods: N_('too low'), limit: N_('at limit'), clipped: N_('clipped'), small: N_('too small'), aperiodic: N_('not periodic') };
 const pctText = (p: number) => `${p.toFixed(p < 10 ? 2 : 1)} %`;
 function thdText(thd: Thd | null) {
   if (!thd) return '—';
-  if (thd.why) return THD_WHY[thd.why];
+  if (thd.why) return t(THD_WHY[thd.why]);
   return thd.pct < THD_FLOOR_PCT ? `< ${THD_FLOOR_PCT} %` : pctText(thd.pct);
 }
 function thdCell({ thd }: Model): Cell {
   const top = thd && thd.top >= 2 ? thd.top : THD_MAX_H;
-  return { l: `THD H2–H${top}`, v: thdText(thd), hint: `RMS of harmonics 2–${top} over the fundamental; under ${THD_FLOOR_PCT} % the scope's own` };
+  return { l: `THD H2–H${top}`, v: thdText(thd), hint: t("RMS of harmonics 2–{top} over the fundamental; under {floor} % the scope's own", { top, floor: THD_FLOOR_PCT }) };
 }
 
 const cells = (m: Model) => [...peakCells(m), thdCell(m), ...(m.markers ? markerCells(m) : [])];
@@ -180,7 +181,7 @@ const cells = (m: Model) => [...peakCells(m), thdCell(m), ...(m.markers ? marker
 export const SpectrumReadout = memo(function SpectrumReadout() {
   const m = useSpectrum(), onHistory = useDev(io.onHistory); // a history frame shown: still the held record's
   return (
-    <Columns className="border-t border-border pt-1.5" head={<span className="font-bold text-fft">FFT{onHistory && ' (held record)'}</span>}>
+    <Columns className="border-t border-border pt-1.5" head={<span className="font-bold text-fft">FFT{onHistory && ` (${t('held record')})`}</span>}>
       {cells(m).map((c) => <M key={c.l} {...c} />)}
     </Columns>
   );
@@ -302,7 +303,7 @@ function drawMarkerLines({ g, W, top, h, dpr }: Plot, { a, b, spanHz }: Model) {
 
 function caption({ ch, f, sp, win, level }: Model) {
   if (!f || !sp) return [`CH${ch + 1}`];
-  return [`CH${ch + 1}`, `${count(f.volts.length)} samples`, `resolution ${fmtHz(sp.resHz, true)}`, WINDOW_LABEL[win], level.name];
+  return [`CH${ch + 1}`, t('{n} samples', { n: count(f.volts.length) }), t('resolution {res}', { res: fmtHz(sp.resHz, true) }), WINDOW_LABEL[win], t(level.name)];
 }
 
 function drawSpectrum(c: HTMLCanvasElement, m: Model) {
@@ -317,7 +318,7 @@ function drawSpectrum(c: HTMLCanvasElement, m: Model) {
   if (!m.sp) {
     g.fillStyle = colors().muted;
     g.textAlign = 'center';
-    g.fillText(m.f ? NOTE.few : 'Waiting for spectrum data…', c.width / 2, c.height / 2);
+    g.fillText(m.f ? t(NOTE.few) : t('Waiting for spectrum data…'), c.width / 2, c.height / 2);
     return;
   }
   drawLevels(p, m);
@@ -347,12 +348,12 @@ function Controls({ shown }: { shown: 0 | 1 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-panel px-2 py-1">
       <span className="font-mono text-[11px] font-semibold text-fft">FFT</span>
-      <Seg size="xs" value={shown} options={([0, 1] as const).map((i) => ({ id: i, label: `CH${i + 1}`, disabled: !ch[i].on, title: i && one ? ONE_INPUT : undefined }))} onChange={(fftSrc) => setView({ fftSrc })} />
+      <Seg size="xs" value={shown} options={([0, 1] as const).map((i) => ({ id: i, label: `CH${i + 1}`, disabled: !ch[i].on, title: i && one ? t(ONE_INPUT) : undefined }))} onChange={(fftSrc) => setView({ fftSrc })} />
       <Seg size="xs" value={win} options={FFT_WINDOWS.map((id) => ({ id, label: WINDOW_LABEL[id] }))} onChange={(fftWin) => setView({ fftWin })} />
-      <Seg size="xs" value={scale} options={SCALES} onChange={(fftScale) => setView({ fftScale })} />
-      <Seg size="xs" value={span} options={[{ id: 'AUTO', label: 'Auto span' }, { id: 'FULL', label: 'Full' }]} onChange={(fftSpan) => setView({ fftSpan })} />
-      <Seg size="xs" value={markers ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: 'No markers' }, { id: 'ON', label: 'Markers A B' }]} onChange={(v) => setView({ fftMarkers: v === 'ON' })} />
-      <Seg size="xs" value={harm ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: 'No table' }, { id: 'ON', label: 'Harmonics' }]} onChange={(v) => setView({ fftHarm: v === 'ON' })} />
+      <Seg size="xs" value={scale} options={SCALES.map((o) => ({ ...o, label: t(o.label) }))} onChange={(fftScale) => setView({ fftScale })} />
+      <Seg size="xs" value={span} options={[{ id: 'AUTO', label: t('Auto span') }, { id: 'FULL', label: t('Full') }]} onChange={(fftSpan) => setView({ fftSpan })} />
+      <Seg size="xs" value={markers ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: t('No markers') }, { id: 'ON', label: t('Markers A B') }]} onChange={(v) => setView({ fftMarkers: v === 'ON' })} />
+      <Seg size="xs" value={harm ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: t('No table') }, { id: 'ON', label: t('Harmonics') }]} onChange={(v) => setView({ fftHarm: v === 'ON' })} />
     </div>
   );
 }
@@ -429,9 +430,9 @@ export const SpectrumPanel = memo(function SpectrumPanel({ canvas }: { canvas: R
       />
       {m.harm && <HarmonicsTable thd={m.thd} />}
       <details className="border-t border-border px-3 py-1.5 text-[11px] text-muted">
-        <summary className="cursor-pointer select-none">About this FFT</summary>
+        <summary className="cursor-pointer select-none">{t('About this FFT')}</summary>
         <ul className="mt-1 list-disc space-y-1 pl-4">
-          {HELP.map(([head, text]) => <li key={text}>{head && <b className="text-fg">{head} </b>}{text}</li>)}
+          {HELP.map(([head, text]) => <li key={text}>{head && <b className="text-fg">{t(head)} </b>}{t(text)}</li>)}
         </ul>
       </details>
     </div>

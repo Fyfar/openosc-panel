@@ -4,6 +4,7 @@
 // goes through one FIFO chain. Replies are text lines or IEEE 488.2 `#<n><len>` blocks.
 
 import type { LinkKind } from './device';
+import { t } from './i18n';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -109,20 +110,20 @@ export class Link {
     this.port = port;
   }
 
-  openTransport(t: Transport) {
-    this.attach(t);
+  openTransport(transport: Transport) {
+    this.attach(transport);
     this.port = null;
   }
 
-  private attach(t: Transport) {
-    this.transport = t;
-    this.kind = t.kind;
-    this.writer = t.writable.getWriter();
+  private attach(transport: Transport) {
+    this.transport = transport;
+    this.kind = transport.kind;
+    this.writer = transport.writable.getWriter();
     this.head = this.tail = 0;
     this.failedSyncs = 0;
     this.closed = false;
     this.opens++;
-    this.pumpDone = this.pump(t.readable);
+    this.pumpDone = this.pump(transport.readable);
   }
 
   private async pump(readable: ReadableStream<Uint8Array>) {
@@ -203,13 +204,13 @@ export class Link {
   private next(timeout: number) {
     return new Promise<Reply>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout>;
-      const arm = () => { timer = setTimeout(() => { this.waiter = null; reject(new Error('timeout')); }, timeout); };
+      const arm = () => { timer = setTimeout(() => { this.waiter = null; reject(new Error(t('timeout'))); }, timeout); };
       let seen = this.received;
       arm();
       this.waiter = () => {
         const r = this.take();
         if (r) { clearTimeout(timer); this.waiter = null; resolve(r); }
-        else if (this.closed) { clearTimeout(timer); this.waiter = null; reject(new Error('disconnected')); }
+        else if (this.closed) { clearTimeout(timer); this.waiter = null; reject(new Error(t('disconnected'))); }
         else if (this.received !== seen) { seen = this.received; clearTimeout(timer); arm(); }
       };
       this.waiter();
@@ -230,7 +231,7 @@ export class Link {
   tx<T>(fn: (run: Run) => Promise<T>): Promise<T> {
     const opens = this.opens;
     const job = this.chain.then(() => {
-      if (this.closed || this.opens !== opens) throw new Error('not connected');
+      if (this.closed || this.opens !== opens) throw new Error(t('not connected'));
       return fn((lines, timeout, each) => this.batch(lines, timeout, each));
     });
     this.chain = job.catch(() => {});
@@ -247,7 +248,7 @@ export class Link {
   // IN_FLIGHT lines go out past the last answered query: they all fit its 4-command parser queue, so no
   // line is ever left half-received behind a blocking command (3 s of that resets the parser: -102).
   private async batch(lines: Line[], timeout = 3000, each?: (r: Reply) => void): Promise<Reply[]> {
-    if (lines.some((l) => blockedHeader(headOf(l)))) throw new Error('blocked: firmware commands are disabled in this panel');
+    if (lines.some((l) => blockedHeader(headOf(l)))) throw new Error(t('blocked: firmware commands are disabled in this panel'));
     if (this.swapped) lines = lines.map((l) => (typeof l === 'string' ? swapChan(l) : { ...l, head: swapChan(l.head) }));
     if (this.failedSyncs) await this.resync();
     try {
@@ -292,7 +293,7 @@ export class Link {
       console.warn(`[openosc] no answer through ${DEAD_SYNCS} resyncs: closing the link to reconnect`);
       void this.close();
     }
-    throw new Error('timeout');
+    throw new Error(t('timeout'));
   }
 
   // A reply that arrives after its query timed out would answer the next query, and every later

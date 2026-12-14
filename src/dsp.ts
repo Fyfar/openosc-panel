@@ -1,3 +1,4 @@
+import { t } from './i18n';
 // Waveform maths on captured frames: Bode tone measurement, the scope's browser-side
 // measurements (the fallback before firmware 0.21.9's WAV:MEAS?) and FFT, plus DMM statistics and
 // the trend's Y floor. Pure, no device access.
@@ -866,12 +867,12 @@ export function refsFromCsv(text: string): { refs: Refs } | { error: string } {
   const lines = text.split(/\r?\n/);
   while (lines.length && !lines.at(-1)) lines.pop();
   const head = lines[0]?.split(',') ?? [], chs = refColumns(head), n = lines.length - 1;
-  if (!chs) return { error: 'not a scope CSV exported by this app (time_s, CH1_V, CH2_V)' };
-  if (n < 2) return { error: 'the file has fewer than two rows' };
+  if (!chs) return { error: t('not a scope CSV exported by this app (time_s, CH1_V, CH2_V)') };
+  if (n < 2) return { error: t('the file has fewer than two rows') };
   const times = new Float64Array(n), cols = chs.map(() => new Float32Array(n));
   for (let r = 0; r < n; r++) {
     const bad = readRow(lines[r + 1], r, head.length, times, cols);
-    if (bad) return { error: `row ${r + 2}: ${bad}` };
+    if (bad) return { error: t('row {row}: {problem}', { row: r + 2, problem: bad }) };
   }
   const xinc = (times[n - 1] - times[0]) / (n - 1); // the 7-digit times make one row-to-row difference inexact
   const refs: [Frame | null, Frame | null] = [null, null];
@@ -888,10 +889,10 @@ function refColumns(head: string[]) {
 
 function readRow(line: string, r: number, width: number, times: Float64Array, cols: Float32Array[]): string | null {
   const cells = line.split(',');
-  if (cells.length !== width) return `${cells.length} cells, not ${width}`;
+  if (cells.length !== width) return t('{n} cells, not {width}', { n: cells.length, width });
   for (let c = 0; c < width; c++) {
     const v = Number(cells[c]);
-    if (cells[c] === '' || !Number.isFinite(v)) return `"${cells[c]}" is not a number`;
+    if (cells[c] === '' || !Number.isFinite(v)) return t('"{value}" is not a number', { value: cells[c] });
     if (c) cols[c - 1][r] = v;
     else times[r] = v;
   }

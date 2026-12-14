@@ -2,6 +2,7 @@
 // loop is stopped (io.openFiles, before it opens); Close restarts it once every file read has finished (io.closeFiles).
 import { Download, Loader2, RefreshCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { t } from '../i18n';
 import * as io from '../io';
 import { Btn, Seg } from '../ui';
 
@@ -40,7 +41,7 @@ export function FilesDialog() {
     try {
       await io.downloadFile(folder, f);
     } catch (e) {
-      setNote(`${f.name}: ${message(e)}`);
+      setNote(t('{name}: {error}', { name: f.name, error: message(e) }));
     } finally {
       setBusy(null);
     }
@@ -51,18 +52,18 @@ export function FilesDialog() {
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 p-4" onClick={close}>
       <div className="flex max-h-full w-xl max-w-full flex-col rounded-lg border border-border bg-panel p-4" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold">Device files <span className="font-normal text-muted">· read-only · live view paused</span></h2>
-          <button aria-label="Close" onClick={close} className="text-muted hover:text-fg"><X size={16} /></button>
+          <h2 className="text-sm font-semibold">{t('Device files')} <span className="font-normal text-muted">{t('· read-only · live view paused')}</span></h2>
+          <button aria-label={t('Close')} onClick={close} className="text-muted hover:text-fg"><X size={16} /></button>
         </div>
         <div className="mb-3 flex items-center gap-2">
           <Seg size="xs" className="min-w-0 flex-1 overflow-x-auto" value={folder} onChange={setFolder} options={io.FOLDERS.map((id) => ({ id, label: id }))} />
-          <Btn onClick={() => void load(folder)} disabled={!ready || busy !== null} title="Read the folder again"><RefreshCw size={13} /></Btn>
+          <Btn onClick={() => void load(folder)} disabled={!ready || busy !== null} title={t('Read the folder again')}><RefreshCw size={13} /></Btn>
         </div>
         <div className="min-h-32 overflow-y-auto rounded border border-border">
           <FileRows list={list} busy={busy} onDownload={(f) => void fetchFile(f)} />
         </div>
         {list && 'files' in list && list.skipped > 0 && (
-          <p className="mt-2 text-xs text-amber">{list.skipped} file{list.skipped > 1 ? 's' : ''} with a name too long to list skipped.</p>
+          <p className="mt-2 text-xs text-amber">{list.skipped > 1 ? t('{n} files with a name too long to list skipped.', { n: list.skipped }) : t('1 file with a name too long to list skipped.')}</p>
         )}
         {note && <p className="mt-2 text-xs text-danger">{note}</p>}
       </div>
@@ -72,8 +73,8 @@ export function FilesDialog() {
 
 function FileRows({ list, busy, onDownload }: { list: Listing; busy: string | null; onDownload: (f: io.DeviceFile) => void }) {
   if (!list) return <div className="flex h-32 items-center justify-center"><Loader2 className="animate-spin text-muted" /></div>;
-  if ('error' in list) return <p className="p-3 text-xs text-danger">Listing failed: {list.error}</p>;
-  if (!list.files.length) return <p className="p-3 text-xs text-muted">This folder is empty.</p>;
+  if ('error' in list) return <p className="p-3 text-xs text-danger">{t('Listing failed: {error}', { error: list.error })}</p>;
+  if (!list.files.length) return <p className="p-3 text-xs text-muted">{t('This folder is empty.')}</p>;
   return (
     <table className="w-full text-xs">
       <tbody>
@@ -82,7 +83,7 @@ function FileRows({ list, busy, onDownload }: { list: Listing; busy: string | nu
             <td className="px-3 py-1.5 font-mono break-all">{f.name}</td>
             <td className="px-2 py-1.5 text-right whitespace-nowrap text-muted tabular-nums">{size(f.bytes)}</td>
             <td className="w-0 px-2 py-1">
-              <Btn onClick={() => onDownload(f)} disabled={busy !== null} title={/\.gz$/i.test(f.name) ? 'Download, unpacked' : 'Download'}>
+              <Btn onClick={() => onDownload(f)} disabled={busy !== null} title={/\.gz$/i.test(f.name) ? t('Download, unpacked') : t('Download')}>
                 {busy === f.name ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
               </Btn>
             </td>
