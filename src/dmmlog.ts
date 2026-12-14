@@ -1,7 +1,7 @@
 // DMM logging rules, apart from SCPI: which function the panel shows, which readings join the
 // recording, and the start/stop trigger. io/dmm.ts parses each reading and hands it to logReading.
 import { dmmBase, dmmLabel, dmmScale, fwHas, type DmmFunc } from './device';
-import { addStat } from './dsp';
+import { addStat } from './stats';
 import { Recording, REC_MAX } from './recording';
 import { NO_TRIG, set, useDev, type Cond, type State, type Trig } from './store';
 import type { TcType } from './thermocouple';

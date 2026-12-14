@@ -1,7 +1,8 @@
 // Bode: host-side sweep. Generator sine → DUT; CH1 = DUT input, CH2 = DUT output.
 import { t } from '../i18n';
 import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, fwHas, genMaxHz, MEM_DEPTHS, reconnectMs, TRIG_READ_TYPES, VDIV_MV, type Model } from '../device';
-import { bodeTone, extent, type Frame } from '../dsp';
+import { bodeTone } from '../bodeMath';
+import { extent, type Frame } from '../frame';
 import { sleep } from '../link';
 import type { State } from '../store';
 import { ctl, errText, fail, get, link, nearest, num, on, onOff, serves, set } from './core';

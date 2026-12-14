@@ -1,7 +1,7 @@
 // The scope trigger panel: Edge and the qualified types (Pulse width, Runt, Rise/fall time, FW.qualTrig).
 import { decidesHigh, FW, fwHas, isBand, TRIG_TIME, TRIG_TYPES, type TrigType, type TrigWhen } from '../device';
 import { fmtTime, fmtVolt, parseSI } from '../format';
-import { extent } from '../dsp';
+import { extent } from '../frame';
 import * as io from '../io';
 import { useDev, type ScopeTrig, type State } from '../store';
 import { Btn, CH_COLOR, Row, Seg, SiField, Slider, Toggle } from '../ui';

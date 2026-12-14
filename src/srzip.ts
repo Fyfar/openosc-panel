@@ -1,7 +1,7 @@
 // sigrok session file (.sr, format 2) that PulseView and sigrok-cli open directly: a ZIP of `version`,
 // `metadata` (INI) and one float32 volts entry per analog channel, as libsigrok's session reader expects
 // (session_file.c, session_driver.c; 0.5.2 = PulseView 0.4.2, and master). Pure.
-import type { Frame } from './dsp';
+import type { Frame } from './frame';
 
 const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
   let c = n;

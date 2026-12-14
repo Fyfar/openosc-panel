@@ -5,7 +5,7 @@ import uPlot from 'uplot';
 import { dmmBase, dmmLabel, dmmFormatter, dmmLimits, dmmScale, funcInfo, fwHas, hazard, HOLD_MODES, MODELS, scaleFor, type DmmFunc } from '../device';
 import { dmmRangeText, fmtCharge, fmtStable, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
-import { heldIdx, histogram, spanAtLeast, stdDev, windowExtent } from '../dsp';
+import { heldIdx, histogram, spanAtLeast, stdDev, windowExtent } from '../stats';
 import * as io from '../io';
 import { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 import { axis, legendIn, legendValue, Plot } from '../Plot';

@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 as zlibCrc } from 'node:zlib';
-import type { Frame } from '../src/dsp.ts';
+import type { Frame } from '../src/frame.ts';
 import { crc32, sigrokSession } from '../src/srzip.ts';
 
 

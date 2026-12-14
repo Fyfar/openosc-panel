@@ -2,7 +2,7 @@
 import { fwHas, HOLD_MODES, LINK_LABEL, type DmmFunc, type VoltWarn } from '../device';
 import { dmmCsvParts, dmmRec, logReading, measuredAs, nativeTc, recChanged, shownFunc } from '../dmmlog';
 import { TEST_CSV_HEADER, testCsvLine, testReading } from '../dmmtest';
-import { emptyStats } from '../dsp';
+import { emptyStats } from '../stats';
 import { sleep } from '../link';
 import type { State } from '../store';
 import { tcCelsius, tcOf, type TcType } from '../thermocouple';

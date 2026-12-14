@@ -1,6 +1,7 @@
 // Oscilloscope: settings read/write, windowed frame fetch, the live loop, run control, CSV.
 import { fwHas, isBand, isRolling, LINK_LABEL, oneInput, PERSIST_INFINITE, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
-import { addMeas, mathFrame, type MathOp, measure, phaseDelay, pretrigIdx, trigShift, xyPair, type Frame, type Meas, type MeasStat, type RecordWindow, type Refs } from '../dsp';
+import { addMeas, measure, phaseDelay, type Meas, type MeasStat } from '../meas';
+import { mathFrame, type MathOp, pretrigIdx, trigShift, xyPair, type Frame, type RecordWindow, type Refs } from '../frame';
 import { refsFromCsv, scopeCsvParts } from '../scopeCsv';
 import { t } from '../i18n';
 import { sleep, swapChan, type Reply, type Run } from '../link';
@@ -15,7 +16,7 @@ type Scope = State['scope'];
 type Status = State['scopeStatus'];
 
 // meas: the readouts per channel (null: off), the device's own (WAV:MEAS?, firmware ≥ 0.21.9) with the
-// browser's rise time and pulse widths, all the browser's before that. stats: theirs since the last reset (dsp addMeas).
+// browser's rise time and pulse widths, all the browser's before that. stats: theirs since the last reset (meas.ts addMeas).
 // fft: every sample of one channel's screen window, for the spectrum; null with FFT off.
 // math: CH1 op CH2 of `frames` (null: MATH not shown, or this pass's frames don't pair); its readouts are meas[2].
 // refs: the reference waveforms R1/R2 (view-only, never sent), kept for the page session, across reconnects.

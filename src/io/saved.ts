@@ -2,7 +2,7 @@
 // (an empty recording clears it), so no other code calls in here except Restore and Discard. One tab
 // owns it (Web Lock); a failure only changes `saveState`, the recording in memory never depends on it.
 import { dmmRec, recChanged } from '../dmmlog';
-import type { DmmStats } from '../dsp';
+import type { DmmStats } from '../stats';
 import { flushPlan, type SavedChunk } from '../recording';
 import { useDev, type SaveOff, type State } from '../store';
 import { t } from '../i18n';

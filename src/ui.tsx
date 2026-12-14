@@ -2,7 +2,7 @@ import { clsx } from 'clsx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { t } from './i18n';
 import { Children, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { IMP_R } from './dsp';
+import { IMP_R } from './bodeMath';
 import { parseR } from './format';
 import { colors } from './theme';
 

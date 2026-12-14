@@ -3,7 +3,7 @@
 import { useRef } from 'react';
 import { fwHas, vdiv } from '../device';
 import * as io from '../io';
-import type { Frame } from '../dsp';
+import type { Frame } from '../frame';
 import { useDev, type Channel } from '../store';
 import { colors } from '../theme';
 import { fitCanvas, useChangedDraw } from '../ui';

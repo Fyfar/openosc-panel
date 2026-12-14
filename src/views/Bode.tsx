@@ -4,7 +4,8 @@ import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type 
 import uPlot from 'uplot';
 import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeEta, bodeMaxHz, bodeRangeError, bodeSlow, bodeSweepPlan } from '../device';
 import { fmtHz, parseHz } from '../format';
-import { bodeResults, spanAtLeast, unwrapPhase, wrap180, type BodePt, type BodeResults } from '../dsp';
+import { bodeResults, unwrapPhase, wrap180, type BodePt, type BodeResults } from '../bodeMath';
+import { spanAtLeast } from '../stats';
 import * as io from '../io';
 import { N_, t } from '../i18n';
 import { axis, bindPair, drawMarks, legendIn, legendValue, Plot, type Mark } from '../Plot';

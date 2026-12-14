@@ -1,8 +1,8 @@
 // Bode's Impedance workspace: the same sweep through a known series R, each point's H = CH2/CH1 turned into the
-// part's impedance (dsp impedance). The shared layout, chart and sweep settings are Bode.tsx's.
+// part's impedance (bodeMath.ts impedance). The shared layout, chart and sweep settings are Bode.tsx's.
 import { useMemo } from 'react';
 import { fmtHz, fmtStable } from '../format';
-import { impedance, rHint, zResonance, type ZPt } from '../dsp';
+import { impedance, rHint, zResonance, type ZPt } from '../bodeMath';
 import * as io from '../io';
 import { axis, legendValue } from '../Plot';
 import { useDev } from '../store';
@@ -36,7 +36,7 @@ function RField({ r }: { r: number }) {
   );
 }
 
-// |Z| (log) and its phase; the points a ratio can't measure well (dsp `ok`) as a second, dimmed |Z| series that
+// |Z| (log) and its phase; the points a ratio can't measure well (bodeMath `ok`) as a second, dimmed |Z| series that
 // shares each boundary point so the line joins. The cursors read the series model.
 function impedanceSpec(zs: ZPt[], res: { f: number; z: number } | null): ChartSpec {
   const bad = (i: number) => zs[i] !== undefined && !zs[i].ok;
@@ -57,7 +57,7 @@ function impedanceSpec(zs: ZPt[], res: { f: number; z: number } | null): ChartSp
   };
 }
 
-// The series model: C and D for a capacitive point, L and Q for an inductive one. Loss under the floor (dsp
+// The series model: C and D for a capacitive point, L and Q for an inductive one. Loss under the floor (bodeMath
 // `lossOk`) reads as bounds: the value there is the channels' error, not the part's.
 function pointText(p: ZPt) {
   const ax = Math.abs(p.x), two = (v: number) => +v.toPrecision(2);
