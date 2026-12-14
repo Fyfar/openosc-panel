@@ -1,8 +1,8 @@
 # OpenOSC Panel
 
 **Your ZOYI ZT703S, ZT702S or ZT706S on OpenOSC firmware, driven from the browser.** Oscilloscope, signal
-generator, Bode plotter and multimeter on a big screen, over USB or Wi-Fi. No drivers, no
-install, no backend. Your data never leaves your machine.
+generator, Bode plotter and multimeter on a big screen, over USB or Wi-Fi, in English or German. No
+drivers, no install, no backend. Your data never leaves your machine.
 
 [![Build](https://img.shields.io/github/actions/workflow/status/Fyfar/openosc-panel/ci.yml?branch=main&label=build)](https://github.com/Fyfar/openosc-panel/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/github/package-json/v/Fyfar/openosc-panel?label=version&color=3b82f6)](https://github.com/Fyfar/openosc-panel/blob/main/package.json)
@@ -152,7 +152,7 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
   Recovery, and refuses those commands in any spelling, from the console or from a script or AI
   agent driving the panel, so nobody can brick a device by accident.
 - Dark and light colour themes. By default the panel follows your system's setting.
-- **Languages:** English and German so far (globe button next to the theme button; the browser's
+- **Languages:** English and German (globe button next to the theme button; the browser's
   language is the default). The text of commands (SCPI), units, file exports and the device-style
   readouts stay English. On the Wireless Module's page the language file is fetched from GitHub
   Pages once and kept in the browser, so it works offline afterwards; without it that page stays English.
@@ -231,16 +231,6 @@ Then open [http://localhost:5173](http://localhost:5173).
 To host your own copy, run `npm run build` and serve `dist/` from any static host with HTTPS.
 On GitHub: fork the repo, set *Settings → Pages → Source* to **GitHub Actions**, then run
 *Actions → Deploy to GitHub Pages → Run workflow*.
-
-### Adding a language
-
-The English text in the code is the key: `t('Connect')` shows it unchanged unless the chosen
-language has an entry. A language is one file, `src/i18n/lang/<id>.json` (English text → translation,
-same format as the Wireless Module pages), plus one line in `LANGUAGES` in `src/i18n/index.ts`
-and the "offline" note next to it. Keep the `{placeholders}` as they are. `npm run check:i18n`
-fails on a wrong placeholder and only warns about missing or stale entries, so a new feature
-never waits for translations: `node --import ./scripts/ts-resolve.mjs scripts/check-i18n.mts --missing de`
-lists what a language still lacks. A text in a table is marked `N_('Text')` and translated where it is shown: `t(item.label)`.
 
 ## Contributing
 
