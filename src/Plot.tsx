@@ -37,16 +37,18 @@ export const axis = () => {
   return { stroke: c.muted, grid: line, ticks: line, font: '11px "Geist Mono Variable", monospace' };
 };
 
-// Vertical lines across the plot area at x values, labelled: dotted on the top row, solid (cursors) on
+// Vertical lines across the plot area at x values, labelled: dotted on the top row, solid (cursors, larger) on
 // the second. Canvas pixels throughout (valToPos with `true`, bbox, pxRatio).
 export type Mark = { x: number | null | undefined; label: string; solid?: boolean };
 export function drawMarks(u: uPlot, marks: Mark[]) {
   const { ctx, bbox } = u, px = uPlot.pxRatio, right = bbox.left + bbox.width;
   ctx.save();
-  ctx.font = `${10 * px}px "Geist Mono Variable", monospace`;
+  ctx.textAlign = 'left'; // uPlot leaves the last axis' alignment (right for a left axis)
+  ctx.textBaseline = 'alphabetic';
   ctx.lineWidth = px;
   for (const m of marks) {
     if (m.x == null) continue;
+    ctx.font = m.solid ? `600 ${12 * px}px "Geist Mono Variable", monospace` : `${10 * px}px "Geist Mono Variable", monospace`;
     const x = Math.round(u.valToPos(m.x, 'x', true)), w = ctx.measureText(m.label).width;
     if (x < bbox.left || x > right) continue;
     ctx.strokeStyle = ctx.fillStyle = m.solid ? colors().accent : colors().muted;
@@ -55,7 +57,7 @@ export function drawMarks(u: uPlot, marks: Mark[]) {
     ctx.moveTo(x, bbox.top);
     ctx.lineTo(x, bbox.top + bbox.height);
     ctx.stroke();
-    ctx.fillText(m.label, x + 3 * px + w > right ? x - 3 * px - w : x + 3 * px, bbox.top + (m.solid ? 24 : 12) * px);
+    ctx.fillText(m.label, x + 3 * px + w > right ? x - 3 * px - w : x + 3 * px, bbox.top + (m.solid ? 28 : 12) * px);
   }
   ctx.restore();
 }

@@ -214,6 +214,8 @@ function drawPeakTag(u: uPlot, { peak, spanHz, level, vd }: Model) {
   const x = u.valToPos(peak.hz, 'x', true), y = clamp(u.valToPos(level.value(peak.amp, 4 * vd), 'y', true) - 3 * px, bbox.top + 14 * px, bbox.top + bbox.height);
   g.save();
   g.font = `${11 * px}px "Geist Mono Variable", monospace`;
+  g.textAlign = 'left';
+  g.textBaseline = 'alphabetic';
   g.fillStyle = colors().fft;
   g.beginPath();
   g.moveTo(x, y); g.lineTo(x - 4 * px, y - 6 * px); g.lineTo(x + 4 * px, y - 6 * px);
