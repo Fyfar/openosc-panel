@@ -84,7 +84,6 @@ export function useToast() {
   return { toast, say, hold };
 }
 
-// A typed value refused, and why.
 export const Refusal = ({ text, className = 'text-xs' }: { text: string | null; className?: string }) =>
   text && <p role="alert" className={`${className} text-danger`}>{text}</p>;
 

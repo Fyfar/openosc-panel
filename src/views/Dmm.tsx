@@ -461,7 +461,6 @@ function unreadable(x: number, { func, tc }: { func: DmmFunc; tc: TcType | null 
   return s.dmm.rel ? t('{func} reads {lo} … {hi} (REL)', { func: dmmLabel(func, tc), lo: f(lo), hi: f(hi) }) : t('{func} reads {lo} … {hi}', { func: dmmLabel(func, tc), lo: f(lo), hi: f(hi) });
 }
 
-// The function the chart shows: the recording's, else the live one.
 const chartFunc = (s: State) => (s.recorded ? { func: s.recorded.func, tc: s.recorded.tc ?? null } : shownFunc(s));
 
 // The manual Y range is in one unit: a chart of another function or unit drops back to auto.
@@ -617,7 +616,6 @@ function RangePanel() {
 // Armed as the panel shows it: not for conditions of another function, cleared by its first reading.
 const shownArmed = (s: State) => s.armed && liveTrig(s) === s.trig;
 
-// REC while logging, ARM while waiting for the start condition.
 function LogBadge() {
   const logging = useDev((s) => s.logging);
   const armed = useDev(shownArmed);

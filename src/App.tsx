@@ -87,9 +87,7 @@ export function App() {
 }
 
 function Header() {
-  const { mode, remote, set, link, profile, idn, model, console: con, lease } = useDev(useShallow((s) => ({
-    mode: s.mode, remote: s.remote, set: s.set, link: s.link, profile: s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile, idn: s.idn, model: s.model, console: s.console, lease: s.lease,
-  })));
+  const { mode, remote, set, console: con } = useDev(useShallow((s) => ({ mode: s.mode, remote: s.remote, set: s.set, console: s.console })));
   const gen = useDev((s) => s.gen);
 
   return (
@@ -99,28 +97,7 @@ function Header() {
         <span>OpenOSC Panel</span>
       </div>
 
-      <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t("Instrument")}>
-        {TABS.map((tab) => {
-          const none = tab.id === 'bode' && !MODELS[model].bode;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => void io.setMode(tab.id)}
-              disabled={lease !== null || none}
-              title={none ? NO_BODE : undefined}
-              aria-current={mode === tab.id}
-              aria-label={t(tab.label)}
-              className={clsx(
-                'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                mode === tab.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg',
-              )}
-            >
-              {tab.icon}
-              <span className="max-sm:hidden">{t(tab.label)}</span>
-            </button>
-          );
-        })}
-      </nav>
+      <ModeTabs />
 
       <RecButton />
 
@@ -135,11 +112,7 @@ function Header() {
         <span className="flex items-center gap-1.5 rounded border border-amber/40 px-2 py-0.5 text-xs font-medium text-amber" title={t('USB ground is tied to probe ground. Never measure mains while tethered.')}>
           <ShieldAlert size={13} /> <span className="whitespace-nowrap max-sm:hidden">{t('Not isolated')}</span>
         </span>
-        <span className="flex items-center gap-1.5 text-xs">
-          <span className={clsx('h-2 w-2 rounded-full', link === 'connected' ? 'bg-success' : 'animate-pulse bg-amber')} />
-          <span className={link === 'connected' ? 'text-success' : 'text-amber'}>{link === 'connected' ? t('Connected') : t('Re-enumerating…')}</span>
-          <span className="text-muted max-md:hidden" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>{model} · OpenOSC {idn?.fw ?? '?'} · {profile}</span>
-        </span>
+        <LinkStatus />
         <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={t('SYST:REM — lock the device keys')}>
           {remote ? <Lock size={13} /> : <LockOpen size={13} />} {remote ? t('Remote') : t('Local')}
         </Btn>
@@ -147,15 +120,64 @@ function Header() {
         <Btn active={con} onClick={() => set({ console: !con })} title={t('SCPI console')}><SquareTerminal size={14} /></Btn>
         <LanguagePicker />
         <ThemePicker />
-        <Menu id="more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-60 text-sm">
-          <MenuItem onClick={() => void io.deviceInfo()}><Info size={14} /> {t('Device info & diagnostics')}</MenuItem>
-          {fwHas(idn?.fw, 'desktop')
-            ? <MenuItem disabled={lease !== null} onClick={() => void io.openFiles()}><FolderOpen size={14} /> {t('Files (screenshots, logs…)')}</MenuItem>
-            : <MenuItem disabled><FolderOpen size={14} /> {t('Files: needs firmware {fw}', { fw: FW.desktop })}</MenuItem>}
-          <MenuItem danger onClick={() => void io.disconnect()}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
-        </Menu>
+        <MoreMenu />
       </div>
     </header>
+  );
+}
+
+function ModeTabs() {
+  const { mode, model, lease } = useDev(useShallow((s) => ({ mode: s.mode, model: s.model, lease: s.lease })));
+  return (
+    <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t('Instrument')}>
+      {TABS.map((tab) => {
+        const none = tab.id === 'bode' && !MODELS[model].bode;
+        return (
+          <button
+            key={tab.id}
+            onClick={() => void io.setMode(tab.id)}
+            disabled={lease !== null || none}
+            title={none ? NO_BODE : undefined}
+            aria-current={mode === tab.id}
+            aria-label={t(tab.label)}
+            className={clsx(
+              'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+              mode === tab.id ? 'bg-accent text-on-accent' : 'text-muted hover:text-fg',
+            )}
+          >
+            {tab.icon}
+            <span className="max-sm:hidden">{t(tab.label)}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+function LinkStatus() {
+  const { link, idn, model, profile } = useDev(useShallow((s) => ({
+    link: s.link, idn: s.idn, model: s.model, profile: s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile,
+  })));
+  const up = link === 'connected';
+  return (
+    <span className="flex items-center gap-1.5 text-xs">
+      <span className={clsx('h-2 w-2 rounded-full', up ? 'bg-success' : 'animate-pulse bg-amber')} />
+      <span className={up ? 'text-success' : 'text-amber'}>{up ? t('Connected') : t('Re-enumerating…')}</span>
+      <span className="text-muted max-md:hidden" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>{model} · OpenOSC {idn?.fw ?? '?'} · {profile}</span>
+    </span>
+  );
+}
+
+function MoreMenu() {
+  const fw = useDev((s) => s.idn?.fw), lease = useDev((s) => s.lease);
+  return (
+    <Menu id="more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-60 text-sm">
+      <MenuItem onClick={() => void io.deviceInfo()}><Info size={14} /> {t('Device info & diagnostics')}</MenuItem>
+      {fwHas(fw, 'desktop')
+        ? <MenuItem disabled={lease !== null} onClick={() => void io.openFiles()}><FolderOpen size={14} /> {t('Files (screenshots, logs…)')}</MenuItem>
+        : <MenuItem disabled><FolderOpen size={14} /> {t('Files: needs firmware {fw}', { fw: FW.desktop })}</MenuItem>}
+      <MenuItem danger onClick={() => void io.disconnect()}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
+    </Menu>
   );
 }
 

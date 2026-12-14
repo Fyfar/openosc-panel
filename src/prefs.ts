@@ -18,7 +18,6 @@ const pick = (s: State): Prefs => {
 };
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-// The value if this build offers it, else undefined.
 const oneOf = <T,>(list: readonly T[]) => (v: unknown) => (list.includes(v as T) ? (v as T) : undefined);
 type Obj = Record<string, unknown>;
 
