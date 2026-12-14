@@ -100,7 +100,6 @@ export function showHistory(k: number) {
 export const historyOn = (st: State) => st.scopeStatus.stat === 'STOP' && !st.xy && !isRolling(st.scope) && scopeData.history.length > 1;
 export const onHistory = (st: State) => st.scopeHistory > 0;
 export const stepHistory = (d: number) => showHistory(get().scopeHistory + d);
-// The readouts on screen: a history frame's while one is shown.
 export const shownMeas = () => scopeData.hist?.meas ?? scopeData.meas;
 
 export const clearRef = (ch: 0 | 1) => { scopeData.refs = withRef(ch, null); };

@@ -251,7 +251,6 @@ async function readSaved(qual: boolean): Promise<Saved> {
   return { ...byKey(SAVE_Q, vals), mode: qual ? vals[save.length] : '' };
 }
 
-// Why a sweep can't start now, or null.
 function startError(max: number): string | null {
   const { lease, bode: b } = get();
   if (!serves('DS1052')) return t('Bode needs the scope profile.');
