@@ -8,13 +8,12 @@ import { DEC_FIELDS, decFields, decOptions, decProtocol, decProtocols, decRefusa
 import { fmtTime, parseSI } from '../format';
 import * as io from '../io';
 import { useDev, type DecRes, type State } from '../store';
-import { Btn, CH_COLOR, Panel, Refusal, Row, Seg, Select, SIDE, SiField, SPLIT, Toggle } from '../ui';
+import { Btn, CH_COLOR, Panel, Refusal, Row, Seg, Select, SIDE, SiField, SPLIT, Toggle, useToast } from '../ui';
 import { CAPTURE_KEYS_HELP, CaptureButtons, ChannelSwitch, Coupling, HorizontalFold, TriggerFold, useScopeKeys } from './ScopeCapture';
 import { t } from '../i18n';
 
 export function ScopeDecoder() {
-  const [toast, setToast] = useState<string | null>(null);
-  const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((prev) => (prev === m ? null : prev)), ms); };
+  const { toast, say } = useToast();
   useScopeKeys(say, false);
   const connected = useDev((s) => s.link === 'connected');
   return (

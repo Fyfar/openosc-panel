@@ -7,6 +7,7 @@ import { dmmRangeText, fmtCharge, fmtStable, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
 import { heldIdx, histogram, spanAtLeast, stdDev, windowExtent } from '../dsp';
 import * as io from '../io';
+import { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, REC_MAX, type Trace } from '../recording';
 import { useDev, type Cond, type SaveOff, type State } from '../store';
@@ -38,7 +39,7 @@ const siLabel = (v: number, base: string) => {
 };
 
 export function Dmm() {
-  const func = useDev((s) => (io.shownFunc(s).tc ? 'TEMP' : s.dmm.func)); // what the readout is in
+  const func = useDev((s) => (shownFunc(s).tc ? 'TEMP' : s.dmm.func)); // what the readout is in
   const rangeMax = useDev((s) => s.ranges[s.dmm.range]);
   const fahrenheit = useDev((s) => s.fahrenheit);
   const sc = dmmScale(func, rangeMax, fahrenheit);
@@ -74,9 +75,9 @@ export function Dmm() {
 function Readout({ sc }: { sc: Scale }) {
   const dmm = useDev((s) => s.dmm);
   const ranges = useDev((s) => s.ranges);
-  const reading = useDev(io.liveReading);
+  const reading = useDev(liveReading);
   const n = useDev((s) => s.dstats.n);
-  const tc = useDev((s) => io.shownFunc(s).tc);
+  const tc = useDev((s) => shownFunc(s).tc);
   const func = tc ? 'TEMP' : dmm.func;
   const format = useDev((s) => dmmFormatter(s.idn?.fw, func));
   const shown = readoutText(reading, sc, format);
@@ -157,10 +158,10 @@ function HoldPanel() {
 // K is the meter's own conversion (its manual junction is a meter setting). The other types: on the 0.22
 // level the meter's too, with its junction; below it DC mV converted here with a junction that stays in the panel.
 function ThermocouplePanel() {
-  const shown = useDev((s) => io.shownFunc(s).func === 'TEMP' || s.junctionNeeded);
-  const tc = useDev((s) => io.shownFunc(s).tc);
+  const shown = useDev((s) => shownFunc(s).func === 'TEMP' || s.junctionNeeded);
+  const tc = useDev((s) => shownFunc(s).tc);
   const native = useDev((s) => fwHas(s.idn?.fw, 'v022'));
-  const noTemp = useDev((s) => native && io.shownFunc(s).func === 'TEMP' && !!io.liveReading(s)?.blank);
+  const noTemp = useDev((s) => native && shownFunc(s).func === 'TEMP' && !!liveReading(s)?.blank);
   const cj = useDev((s) => s.dmm.cj);
   const tcCj = useDev((s) => s.tcCj);
   const patch = useDev((s) => s.patch);
@@ -169,7 +170,7 @@ function ThermocouplePanel() {
   return (
     <Panel title={t('Thermocouple')}>
       <div className="space-y-2">
-        <Seg size="xs" className="w-full" value={tc ?? 'K'} options={TC_TYPES.map((id) => ({ id, label: id }))} onChange={io.setThermocouple} />
+        <Seg size="xs" className="w-full" value={tc ?? 'K'} options={TC_TYPES.map((id) => ({ id, label: id }))} onChange={setThermocouple} />
         {tc && !native ? (
           <>
             <JunctionField label={t('Junction °C')} value={tcCj} onCommit={(v) => setView({ tcCj: v })} />
@@ -238,7 +239,7 @@ export function Warnings() {
   const func = useDev((s) => s.dmm.func);
   const showing = useRef(false); // the meter's 95 % hold needs the last outcome
   const danger = useDev((s) => {
-    const r = io.liveReading(s);
+    const r = liveReading(s);
     return r && hazard(s.dmm.func, r.v, r.over, s.dmm.range === s.ranges.length - 1, s.voltWarn, showing.current);
   });
   showing.current = !!danger;
@@ -305,7 +306,7 @@ function Statistics({ sc }: { sc: Scale }) {
         <Stat label={t('Std dev σ')} value={fmt(stdDev(dstats), 2)} />
         <Stat label={t('Count')} value={n ? n.toLocaleString('en') : '—'} />
         {/* `dstats` moves with every recorded reading, so this re-renders with the recording. */}
-        {charged && <Stat label={t('Charge')} value={fmtCharge(io.dmmRec.coulombs / 3600)} />}
+        {charged && <Stat label={t('Charge')} value={fmtCharge(dmmRec.coulombs / 3600)} />}
       </div>
     </Panel>
   );
@@ -321,8 +322,8 @@ function Trend({ sc }: { sc: Scale }) {
   const legend = useRef<HTMLDivElement>(null);
   const theme = useDev((s) => s.theme);
   const { end, x0, x1 } = useTimeWindow(win);
-  // `recRev` is the recording's change signal: `io.dmmRec` itself keeps its identity.
-  const trace = useMemo(() => decimate(io.dmmRec, x0, x1), [recRev, x0, x1]);
+  // `recRev` is the recording's change signal: `dmmRec` itself keeps its identity.
+  const trace = useMemo(() => decimate(dmmRec, x0, x1), [recRev, x0, x1]);
   const gaps = useRef(trace.gaps);
   gaps.current = trace.gaps;
   const width = dstats.lsd || sc.lsd;
@@ -407,9 +408,9 @@ const gapTicks = (gaps: RefObject<number[]>) => (u: uPlot) => {
 // it ends at the last point.
 function useTimeWindow(win: number) {
   const logging = useDev((s) => s.logging);
-  useDev((s) => s.recRev); // re-read io.dmmRec when the recording changes
-  const now = useNow(1000);
-  const { first, last } = io.dmmRec;
+  useDev((s) => s.recRev); // re-read dmmRec when the recording changes
+  const now = useNow();
+  const { first, last } = dmmRec;
   const end = !logging && last !== undefined ? last : Math.max(now, last ?? 0), t0 = first ?? end;
   const x0 = win ? Math.max(t0, end - win) : t0, x1 = win ? x0 + win : Math.max(end, t0 + 10);
   return { end, x0, x1 };
@@ -417,7 +418,7 @@ function useTimeWindow(win: number) {
 
 // Text over the plot: how to fill an empty chart, and which side of a manual Y range cuts readings off.
 function ChartNotes({ manual, trace, x0, x1, sc }: { manual: { lo: number; hi: number } | null; trace: Trace; x0: number; x1: number; sc: Scale }) {
-  if (!io.dmmRec.length) return <EmptyNote sc={sc} />;
+  if (!dmmRec.length) return <EmptyNote sc={sc} />;
   if (!manual) return null;
   const [lo, hi] = windowExtent(trace.t, trace.v, x0, x1);
   const value = (x: number) => fmtIn(x, sc);
@@ -436,7 +437,7 @@ const fmtIn = (x: number, sc: Scale) => Object.values(dmmRangeText(x, sc)).join(
 function EmptyNote({ sc }: { sc: Scale }) {
   const logging = useDev((s) => s.logging);
   const armed = useDev(shownArmed);
-  const start = useDev((s) => io.liveTrig(s).start);
+  const start = useDev((s) => liveTrig(s).start);
   if (logging) return null;
   const text = armed && start
     ? (start.above ? t('Waiting for the start condition: above {value}', { value: fmtIn(start.v, sc) }) : t('Waiting for the start condition: below {value}', { value: fmtIn(start.v, sc) }))
@@ -451,7 +452,7 @@ function EmptyNote({ sc }: { sc: Scale }) {
 // Null when the meter can read `x` in that function, else why not (dmmLimits). The top range is known
 // only for the live function; a chart of another one is checked without it.
 function unreadable(x: number, { func, tc }: { func: DmmFunc; tc: TcType | null }): string | null {
-  const s = useDev.getState(), live = io.shownFunc(s);
+  const s = useDev.getState(), live = shownFunc(s);
   const top = live.func === func && live.tc === tc && s.ranges.length ? Math.max(...s.ranges) : null;
   const [lo, hi] = dmmLimits(func, top, MODELS[s.model].counts, tc, s.fahrenheit, s.dmm.rel);
   if (x >= lo && x <= hi) return null;
@@ -461,7 +462,7 @@ function unreadable(x: number, { func, tc }: { func: DmmFunc; tc: TcType | null 
 }
 
 // The function the chart shows: the recording's, else the live one.
-const chartFunc = (s: State) => (s.recorded ? { func: s.recorded.func, tc: s.recorded.tc ?? null } : io.shownFunc(s));
+const chartFunc = (s: State) => (s.recorded ? { func: s.recorded.func, tc: s.recorded.tc ?? null } : shownFunc(s));
 
 // The manual Y range is in one unit: a chart of another function or unit drops back to auto.
 function useManualY() {
@@ -547,7 +548,7 @@ function YInput({ label, v, sc, onCommit, disabled }: { label: string; v: number
 }
 
 function FunctionPanel() {
-  const func = useDev((s) => io.shownFunc(s).func); // °C lights up for an app thermocouple type too
+  const func = useDev((s) => shownFunc(s).func); // °C lights up for an app thermocouple type too
   const junctionNeeded = useDev((s) => s.junctionNeeded);
   return (
     <Panel title={t('Function')}>
@@ -560,7 +561,7 @@ function FunctionPanel() {
             <button
               key={g[0]}
               title={g.length > 1 ? t('{label} · click again for {next}', { label: cur.label, next: funcInfo(g[1 - g.indexOf(cur.id)]).label }) : cur.label}
-              onClick={() => io.setDmmFunc(next)}
+              onClick={() => setDmmFunc(next)}
               className={clsx(
                 'flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-md border font-mono text-sm font-semibold transition-colors',
                 active ? 'border-accent bg-accent/15 text-fg' : 'border-border bg-canvas text-muted hover:text-fg',
@@ -614,7 +615,7 @@ function RangePanel() {
 }
 
 // Armed as the panel shows it: not for conditions of another function, cleared by its first reading.
-const shownArmed = (s: State) => s.armed && io.liveTrig(s) === s.trig;
+const shownArmed = (s: State) => s.armed && liveTrig(s) === s.trig;
 
 // REC while logging, ARM while waiting for the start condition.
 function LogBadge() {
@@ -629,13 +630,13 @@ function LogPanel({ sc }: { sc: Scale }) {
   const logging = useDev((s) => s.logging);
   const link = useDev((s) => s.link);
   const recorded = useDev((s) => s.recorded);
-  const func = useDev((s) => io.shownFunc(s).func);
-  const tc = useDev((s) => io.shownFunc(s).tc);
+  const func = useDev((s) => shownFunc(s).func);
+  const tc = useDev((s) => shownFunc(s).tc);
   const fahrenheit = useDev((s) => s.fahrenheit);
-  const full = useDev(io.atLimit);
+  const full = useDev(atLimit);
   const offered = useDev((s) => s.savedOffer !== null);
   // Data of another function or unit stays until cleared: nothing can be added to it.
-  const other = !logging && logged > 0 && !io.logMatches(recorded, func, fahrenheit, tc) ? recorded : null;
+  const other = !logging && logged > 0 && !logMatches(recorded, func, fahrenheit, tc) ? recorded : null;
   const blocked = offered
     ? t('Restore or discard the saved recording first.')
     : full
@@ -662,13 +663,13 @@ function LogPanel({ sc }: { sc: Scale }) {
 function StartButton({ blocked }: { blocked: string | null }) {
   const logging = useDev((s) => s.logging);
   const armed = useDev(shownArmed);
-  const arms = useDev((s) => io.liveTrig(s).start !== null);
+  const arms = useDev((s) => liveTrig(s).start !== null);
   if (logging || armed) {
-    return <Btn tone={logging ? 'danger' : 'amber'} className="w-full" onClick={io.stopDmmLog}><Pause size={13} /> {logging ? t('Stop logging') : t('Disarm')}</Btn>;
+    return <Btn tone={logging ? 'danger' : 'amber'} className="w-full" onClick={stopDmmLog}><Pause size={13} /> {logging ? t('Stop logging') : t('Disarm')}</Btn>;
   }
   return (
     <>
-      <Btn tone="success" className="w-full" disabled={!!blocked} onClick={io.startDmmLog}><Play size={13} /> {arms ? t('Arm') : t('Start logging')}</Btn>
+      <Btn tone="success" className="w-full" disabled={!!blocked} onClick={startDmmLog}><Play size={13} /> {arms ? t('Arm') : t('Start logging')}</Btn>
       {blocked && <p className="text-[11px] text-amber">{blocked}</p>}
     </>
   );
@@ -676,13 +677,13 @@ function StartButton({ blocked }: { blocked: string | null }) {
 
 // Start and stop conditions in the live function's unit. The start is locked once armed or logging.
 function TriggerRows({ sc }: { sc: Scale }) {
-  const trig = useDev(io.liveTrig);
+  const trig = useDev(liveTrig);
   const locked = useDev((s) => s.armed || s.logging);
   return (
     <div className="space-y-2 border-t border-border pt-2">
-      <CondRow label={t('Start when')} c={trig.start} sc={sc} disabled={locked} onChange={(start) => io.setTrig({ start })} />
-      <CondRow label={t('Stop when')} c={trig.stop} sc={sc} onChange={(stop) => io.setTrig({ stop })} />
-      {trig.start && <Toggle label={t('Repeat (arm again after each stop)')} on={trig.repeat} onChange={(repeat) => io.setTrig({ repeat })} />}
+      <CondRow label={t('Start when')} c={trig.start} sc={sc} disabled={locked} onChange={(start) => setTrig({ start })} />
+      <CondRow label={t('Stop when')} c={trig.stop} sc={sc} onChange={(stop) => setTrig({ stop })} />
+      {trig.start && <Toggle label={t('Repeat (arm again after each stop)')} on={trig.repeat} onChange={(repeat) => setTrig({ repeat })} />}
     </div>
   );
 }
@@ -699,7 +700,7 @@ function CondRow({ label, c, sc, disabled, onChange }: { label: string; c: Cond 
         <div className="flex items-center justify-between gap-2">
           <Seg size="xs" value={c.above ? 'above' : 'below'} options={DIRS.map((d) => ({ ...d, label: t(d.label), disabled }))} onChange={(d) => onChange({ ...c, above: d === 'above' })} />
           <YInput label="" v={c.v} sc={sc} disabled={disabled} onCommit={(v) => {
-            const why = unreadable(v, io.shownFunc(useDev.getState()));
+            const why = unreadable(v, shownFunc(useDev.getState()));
             if (!why) onChange({ ...c, v });
             return why;
           }} />

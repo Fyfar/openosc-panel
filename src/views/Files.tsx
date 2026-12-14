@@ -4,7 +4,7 @@ import { Download, Loader2, RefreshCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { t } from '../i18n';
 import * as io from '../io';
-import { Btn, Seg } from '../ui';
+import { Btn, Modal, Seg } from '../ui';
 
 type Listing = { files: io.DeviceFile[]; skipped: number } | { error: string } | null; // null: loading
 
@@ -49,25 +49,23 @@ export function FilesDialog() {
   const close = () => void io.closeFiles();
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 p-4" onClick={close}>
-      <div className="flex max-h-full w-xl max-w-full flex-col rounded-lg border border-border bg-panel p-4" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold">{t('Device files')} <span className="font-normal text-muted">{t('· read-only · live view paused')}</span></h2>
-          <button aria-label={t('Close')} onClick={close} className="text-muted hover:text-fg"><X size={16} /></button>
-        </div>
-        <div className="mb-3 flex items-center gap-2">
-          <Seg size="xs" className="min-w-0 flex-1 overflow-x-auto" value={folder} onChange={setFolder} options={io.FOLDERS.map((id) => ({ id, label: id }))} />
-          <Btn onClick={() => void load(folder)} disabled={!ready || busy !== null} title={t('Read the folder again')}><RefreshCw size={13} /></Btn>
-        </div>
-        <div className="min-h-32 overflow-y-auto rounded border border-border">
-          <FileRows list={list} busy={busy} onDownload={(f) => void fetchFile(f)} />
-        </div>
-        {list && 'files' in list && list.skipped > 0 && (
-          <p className="mt-2 text-xs text-amber">{list.skipped > 1 ? t('{n} files with a name too long to list skipped.', { n: list.skipped }) : t('1 file with a name too long to list skipped.')}</p>
-        )}
-        {note && <p className="mt-2 text-xs text-danger">{note}</p>}
+    <Modal onClose={close} labelledBy="files-title" className="w-xl border-border p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 id="files-title" className="text-sm font-semibold">{t('Device files')} <span className="font-normal text-muted">{t('· read-only · live view paused')}</span></h2>
+        <button aria-label={t('Close')} onClick={close} className="text-muted hover:text-fg"><X size={16} /></button>
       </div>
-    </div>
+      <div className="mb-3 flex items-center gap-2">
+        <Seg size="xs" className="min-w-0 flex-1 overflow-x-auto" value={folder} onChange={setFolder} options={io.FOLDERS.map((id) => ({ id, label: id }))} />
+        <Btn onClick={() => void load(folder)} disabled={!ready || busy !== null} title={t('Read the folder again')}><RefreshCw size={13} /></Btn>
+      </div>
+      <div className="min-h-32 overflow-y-auto rounded border border-border">
+        <FileRows list={list} busy={busy} onDownload={(f) => void fetchFile(f)} />
+      </div>
+      {list && 'files' in list && list.skipped > 0 && (
+        <p className="mt-2 text-xs text-amber">{list.skipped > 1 ? t('{n} files with a name too long to list skipped.', { n: list.skipped }) : t('1 file with a name too long to list skipped.')}</p>
+      )}
+      {note && <p className="mt-2 text-xs text-danger">{note}</p>}
+    </Modal>
   );
 }
 

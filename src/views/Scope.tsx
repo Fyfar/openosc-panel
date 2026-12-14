@@ -6,9 +6,9 @@ import { approxFreq, timeWindow, type Interp, type Refs } from '../dsp';
 import { clamp, fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
 import { N_, t } from '../i18n';
-import { mathShown, useDev, type Channel, type CursorMode, type State } from '../store';
+import { mathShown, patchCh, useDev, type Channel, type CursorMode, type State } from '../store';
 import { colors } from '../theme';
-import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, SegOrSelect, Select, Slider, Stepper, Toggle, SIDE, SPLIT, useChangedDraw } from '../ui';
+import { Btn, CH_COLOR, Columns, M, Menu, MenuItem, Panel, Row, Seg, SegOrSelect, Select, Slider, Stepper, Toggle, SIDE, SPLIT, useChangedDraw, useToast } from '../ui';
 import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
 import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
 import { trigText } from './ScopeTrigger';
@@ -41,7 +41,7 @@ export function Scope() {
   const halved = genHalvesScope(useDev((st) => st.model), useDev((st) => st.gen));
   const patch = useDev((st) => st.patch);
   const { xy, cursors: shownCursors, fft: showFft } = useShown();
-  const [toast, setToast] = useState<string | null>(null);
+  const { toast, say, hold } = useToast();
   const [picking, setPicking] = useState(false);
   const [refs, setRefs] = useState(io.scopeData.refs); // the labels' and menu's copy; HistoryMenu sets both
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -53,19 +53,13 @@ export function Scope() {
   const pans = stat === 'STOP' && !xy && shownCursors === 'OFF';
 
   const set = (p: Partial<typeof s>) => patch('scope', p);
-  const setCh = (i: 0 | 1, p: Partial<Channel>) => {
-    const ch = [...s.ch] as [Channel, Channel];
-    ch[i] = { ...ch[i], ...p };
-    set({ ch });
-  };
-  const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((prev) => (prev === m ? null : prev)), ms); };
-  const auto = async () => { setToast(t('Auto setup… (frame reads paused)')); say(await io.scopeAuto(), 4000); };
+  const auto = async () => { hold(t('Auto setup… (frame reads paused)')); say(await io.scopeAuto(), 4000); };
   const closePicker = useCallback(() => setPicking(false), []);
   const save = async (fmt: ExportFmt) => {
     if (fmt === 'png') return savePng(canvas.current!, showFft ? fftCanvas.current : null, cur.current, shownCursors);
-    setToast('Fetching full record…');
+    hold('Fetching full record…');
     await io.exportScope(fmt);
-    setToast(null);
+    hold(null);
   };
 
   useDrawLoop(canvas, cur, xyp.at, xyp.line);
@@ -130,7 +124,7 @@ export function Scope() {
         <Measurements cur={cur} onDrag={onDrag} onPick={() => setPicking(true)} />
       </div>
 
-      <Sidebar s={s} set={set} setCh={setCh} say={say} />
+      <Sidebar s={s} set={set} say={say} />
     </div>
   );
 }
@@ -254,39 +248,40 @@ const EXPORTS: { fmt: ExportFmt; Icon: LucideIcon; label: string; hint: string }
   { fmt: 'sr', Icon: AudioWaveform, label: 'PulseView (.sr)', hint: N_('Full record, for PulseView or sigrok-cli') },
 ];
 
-// A native popover like the theme menu: Escape or a click outside closes it, and so does a pick.
-function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
-  const menu = useRef<HTMLDivElement>(null), onHistory = useDev(io.onHistory);
+// An icon, a bold label and a hint under it: one row of the Export and History menus.
+function ItemText({ Icon, label, hint }: { Icon: LucideIcon; label: string; hint?: string }) {
   return (
     <>
-      <Btn popoverTarget="scope-export" title={t("Save the full record or the plot")} className="[anchor-name:--export]">
-        <Download size={13} /> <span className="@max-6xl/bar:sr-only">{t('Export')}</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" />
-      </Btn>
-      <div ref={menu} id="scope-export" popover="auto" className="inset-auto mt-1 mr-0 w-64 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--export] [position-area:bottom_span-left]">
-        {EXPORTS.map(({ fmt, Icon, label, hint }) => (
-          <button key={fmt} onClick={() => { menu.current?.hidePopover(); onExport(fmt); }} className="flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-left hover:bg-surface">
-            <Icon size={15} className="shrink-0 text-muted" />
-            <span className="flex flex-col">
-              <span className="font-semibold">{label}</span>
-              <span className="text-[11px] text-muted">{onHistory && fmt !== 'png' ? 'The held record in full, not the history frame shown' : hint}</span>
-            </span>
-          </button>
-        ))}
-      </div>
+      <Icon size={15} className="shrink-0 text-muted" />
+      <span className="flex flex-col">
+        <span className="font-semibold">{label}</span>
+        {hint && <span className="text-[11px] text-muted">{hint}</span>}
+      </span>
     </>
   );
 }
 
-const MENU_ITEM = 'flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-left hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent';
+function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
+  const onHistory = useDev(io.onHistory);
+  return (
+    <Menu id="scope-export" title={t('Save the full record or the plot')} className="w-64 text-xs"
+      trigger={<><Download size={13} /> <span className="@max-6xl/bar:sr-only">{t('Export')}</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" /></>}>
+      {EXPORTS.map(({ fmt, Icon, label, hint }) => (
+        <MenuItem key={fmt} onClick={() => onExport(fmt)}>
+          <ItemText Icon={Icon} label={label} hint={onHistory && fmt !== 'png' ? 'The held record in full, not the history frame shown' : hint} />
+        </MenuItem>
+      ))}
+    </Menu>
+  );
+}
 
 // History, the meter's name for the group: persistence above the reference waveforms R1/R2 (io.scopeData.refs: the
 // trace on screen held, or this app's CSV export loaded back).
 function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void; say: (m: string) => void }) {
   const ch = useDev((st) => st.scope.ch);
   const chans = oneInput(useDev((st) => st.model)) ? [0 as const] : [0, 1] as const;
-  const menu = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null);
+  const file = useRef<HTMLInputElement>(null);
   const pick = (act: () => string | null | void) => {
-    menu.current?.hidePopover();
     const msg = act();
     onChange();
     if (msg) say(msg);
@@ -301,36 +296,26 @@ function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void
       Icon: Snowflake, label: t('Freeze CH{n} as R{n}', { n: i + 1 }), hint: t('The CH{n} trace on screen', { n: i + 1 }), off: !ch[i].on,
       act: () => pick(() => (io.freezeRef(i) ? null : t('No CH{n} trace to freeze yet', { n: i + 1 }))),
     })),
-    { Icon: FileUp, label: t('Load CSV…'), hint: t('A CSV exported here: {list}', { list: chans.map((i) => `CH${i + 1} → R${i + 1}`).join(', ') }), off: false, act: () => { menu.current?.hidePopover(); file.current?.click(); } },
+    { Icon: FileUp, label: t('Load CSV…'), hint: t('A CSV exported here: {list}', { list: chans.map((i) => `CH${i + 1} → R${i + 1}`).join(', ') }), off: false, act: () => file.current?.click() },
     ...chans.map((i) => ({ Icon: Eraser, label: t('Clear R{n}', { n: i + 1 }), hint: '', off: !refs[i], act: () => pick(() => io.clearRef(i)) })),
   ];
   return (
     <>
-      <Btn popoverTarget="scope-refs" title={t('Persistence and reference waveforms')} className="[anchor-name:--refs]">
-        <History size={13} /> <span className="@max-6xl/bar:sr-only">{t('History')}</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" />
-      </Btn>
-      <div ref={menu} id="scope-refs" popover="auto" className="inset-auto mt-1 mr-0 w-72 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--refs] [position-area:bottom_span-left]">
+      <Menu id="scope-refs" title={t('Persistence and reference waveforms')} className="w-72 text-xs"
+        trigger={<><History size={13} /> <span className="@max-6xl/bar:sr-only">{t('History')}</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" /></>}>
         <PersistSection />
         <div className="mx-2 my-1 border-t border-border" />
-        <button onClick={() => pick(() => { io.clearHistory(); return t('Frame history cleared'); })} className={MENU_ITEM}>
-          <Eraser size={15} className="shrink-0 text-muted" />
-          <span className="flex flex-col">
-            <span className="font-semibold">{t('Clear frame history')}</span>
-            <span className="text-[11px] text-muted">{t('The frames kept to step back through when stopped: those the panel fetched, not every capture')}</span>
-          </span>
-        </button>
+        <MenuItem onClick={() => pick(() => { io.clearHistory(); return t('Frame history cleared'); })}>
+          <ItemText Icon={Eraser} label={t('Clear frame history')} hint={t('The frames kept to step back through when stopped: those the panel fetched, not every capture')} />
+        </MenuItem>
         <div className="mx-2 my-1 border-t border-border" />
         <div className="px-2 pt-1 font-semibold">{t('References')}</div>
         {items.map(({ Icon, label, hint, off, act }) => (
-          <button key={label} disabled={off} onClick={act} className={MENU_ITEM}>
-            <Icon size={15} className="shrink-0 text-muted" />
-            <span className="flex flex-col">
-              <span className="font-semibold">{label}</span>
-              {hint && <span className="text-[11px] text-muted">{hint}</span>}
-            </span>
-          </button>
+          <MenuItem key={label} disabled={off} onClick={act}>
+            <ItemText Icon={Icon} label={label} hint={hint} />
+          </MenuItem>
         ))}
-      </div>
+      </Menu>
       <input ref={file} type="file" accept=".csv,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void load(f); }} />
     </>
   );
@@ -365,8 +350,8 @@ function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: P
   );
 }
 
-function Sidebar({ s, set, setCh, say }: {
-  s: State['scope']; set: (p: Partial<State['scope']>) => void; setCh: (i: 0 | 1, p: Partial<Channel>) => void; say: (m: string) => void;
+function Sidebar({ s, set, say }: {
+  s: State['scope']; set: (p: Partial<State['scope']>) => void; say: (m: string) => void;
 }) {
   const folds = [useFold('ch0'), useFold('ch1')];
   const acq = useFold('acq');
@@ -379,7 +364,7 @@ function Sidebar({ s, set, setCh, say }: {
         const summary = c.on ? `${fmtVolt(vdiv(c))}/div · ${c.coup} · ×${c.probe} · ${c.offsetDiv.toFixed(2)} div` : t('off');
         return (
           <Fold key={i} title={`CH${i + 1}`} color={CH_COLOR[i]} lead={<ChannelSwitch i={i} />} tail={<Coupling i={i} />} summary={summary} {...folds[i]}>
-            <ChannelBody i={i} c={c} onChange={(p) => setCh(i, p)} />
+            <ChannelBody i={i} c={c} onChange={(p) => patchCh(i, p)} />
           </Fold>
         );
       })}

@@ -3,7 +3,7 @@
 // shown (scopeLoop → readDecoder); leaving it switches the decoder off (leaveDecoder), nothing else runs elsewhere.
 import { DEC_FIELDS, decArg, decFields, decProtocol, decReadFields, decValue, fwHas, type DecKey, type DecSetup } from '../device';
 import type { DecEvent, Decoder, DecRes, DecTable } from '../store';
-import { ctl, download, get, link, localAt, now, on, remote, set } from './core';
+import { ctl, downloadCsv, get, link, localAt, now, on, remote, set } from './core';
 
 const POLL_MS = 500, CFG_MS = 5000, DATA_MS = 5000; // a long capture's CSV is hundreds of KB
 const SETTLE_MS = 1500; // after an edit: the meter's answers may predate it
@@ -114,7 +114,7 @@ async function decodeTable(res: DecRes | null, held: DecTable | null): Promise<D
 
 export function exportDecCsv() {
   const d = get().decoder;
-  if (d?.table) download(`decode-${d.res?.protocol ?? 'events'}-${Date.now()}.csv`, new Blob([d.table.csv], { type: 'text/csv' }));
+  if (d?.table) downloadCsv(`decode-${d.res?.protocol ?? 'events'}`, [d.table.csv]);
 }
 
 const sameDecoder = (a: Decoder | null, b: Decoder) =>

@@ -227,7 +227,7 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
 function SlowPoint({ f }: { f: number }) {
   const model = useDev((s) => s.model);
   const via = useDev((s) => s.via);
-  const now = useNow(1000), [t0] = useState(now);
+  const now = useNow(), [t0] = useState(now);
   return (
     <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
       <Loader2 size={12} className="animate-spin" />
@@ -374,5 +374,5 @@ const SWEEP_LIMITS = [
 
 function exportCsv(pts: Point[]) {
   const rows = pts.map((p) => `${p.f},${p.db.toFixed(3)},${p.ph.toFixed(2)}`).join('\n');
-  io.download(`bode-${Date.now()}.csv`, new Blob([`freq_hz,gain_db,phase_deg\n${rows}\n`], { type: 'text/csv' }));
+  io.downloadCsv('bode', [`freq_hz,gain_db,phase_deg\n${rows}\n`]);
 }

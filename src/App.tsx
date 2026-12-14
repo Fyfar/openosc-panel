@@ -7,10 +7,11 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { FW, fwHas, genSummary, workspaceBlocker, LINK_LABEL, MODELS, NO_BODE, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import * as io from './io';
+import { choicesAt, here, linksAt, onModule } from './transports';
 import { LANGUAGES, language, setLanguage, t } from './i18n';
 import { setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { setTheme } from './theme';
-import { Btn, Seg } from './ui';
+import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
 import { FilesDialog } from './views/Files';
 import version from '../VERSION?raw';
 import { Dmm } from './views/Dmm';
@@ -90,8 +91,6 @@ function Header() {
     mode: s.mode, remote: s.remote, set: s.set, link: s.link, profile: s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile, idn: s.idn, model: s.model, console: s.console, lease: s.lease,
   })));
   const gen = useDev((s) => s.gen);
-  const [menu, setMenu] = useState(false);
-  const item = (f: () => void) => () => { setMenu(false); f(); };
 
   return (
     <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-panel px-4 py-2">
@@ -148,18 +147,13 @@ function Header() {
         <Btn active={con} onClick={() => set({ console: !con })} title={t('SCPI console')}><SquareTerminal size={14} /></Btn>
         <LanguagePicker />
         <ThemePicker />
-        <div className="relative">
-          <Btn onClick={() => setMenu(!menu)} title={t('More')}><MoreVertical size={14} /></Btn>
-          {menu && (
-            <div className="absolute right-0 top-full z-20 mt-1 w-60 rounded-md border border-border bg-panel p-1 text-sm shadow-xl" onMouseLeave={() => setMenu(false)}>
-              <MenuItem icon={<Info size={14} />} label={t('Device info & diagnostics')} onClick={item(() => void io.deviceInfo())} />
-              {fwHas(idn?.fw, 'desktop')
-                ? <MenuItem icon={<FolderOpen size={14} />} label={t('Files (screenshots, logs…)')} disabled={lease !== null} onClick={item(() => void io.openFiles())} />
-                : <MenuItem icon={<FolderOpen size={14} />} label={t('Files: needs firmware {fw}', { fw: FW.desktop })} disabled />}
-              <MenuItem icon={<LogOut size={14} />} label={t('Disconnect')} danger onClick={item(() => void io.disconnect())} />
-            </div>
-          )}
-        </div>
+        <Menu id="more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-60 text-sm">
+          <MenuItem onClick={() => void io.deviceInfo()}><Info size={14} /> {t('Device info & diagnostics')}</MenuItem>
+          {fwHas(idn?.fw, 'desktop')
+            ? <MenuItem disabled={lease !== null} onClick={() => void io.openFiles()}><FolderOpen size={14} /> {t('Files (screenshots, logs…)')}</MenuItem>
+            : <MenuItem disabled><FolderOpen size={14} /> {t('Files: needs firmware {fw}', { fw: FW.desktop })}</MenuItem>}
+          <MenuItem danger onClick={() => void io.disconnect()}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
+        </Menu>
       </div>
     </header>
   );
@@ -195,42 +189,35 @@ function WorkspaceRow() {
   );
 }
 
-// A native popover: closes on Escape or a click outside. It stays open on a pick, to compare themes.
 function ThemePicker() {
   const choice = useDev((s) => s.themeChoice);
   const items = [{ id: 'system', label: t('System'), kind: t('auto') } as const, ...THEMES.map((theme) => ({ ...theme, label: t(theme.label), kind: t(theme.kind) }))];
   return (
-    <>
-      <Btn popoverTarget="theme-menu" title={t('Theme')} className="[anchor-name:--theme]"><Palette size={14} /></Btn>
-      <div id="theme-menu" popover="auto" className="inset-auto mt-1 mr-0 w-56 rounded-md border border-border bg-panel p-1 text-sm font-normal text-fg shadow-xl [position-anchor:--theme] [position-area:bottom_span-left]">
-        {items.map((item) => (
-          <button key={item.id} onClick={() => setTheme(item.id)} aria-pressed={item.id === choice} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface">
-            <span data-swatch={item.id} className="h-4 w-4 shrink-0 rounded-full border border-muted" />
-            <span className="flex-1">{item.label}</span>
-            <span className="text-[11px] text-muted">{item.kind}</span>
-            <Check size={14} className={item.id === choice ? 'text-accent' : 'invisible'} />
-          </button>
-        ))}
-      </div>
-    </>
+    <Menu id="theme-menu" trigger={<Palette size={14} />} title={t('Theme')} className="w-56 text-sm">
+      {items.map((item) => (
+        <MenuItem key={item.id} keepOpen onClick={() => setTheme(item.id)} pressed={item.id === choice}>
+          <span data-swatch={item.id} className="h-4 w-4 shrink-0 rounded-full border border-muted" />
+          <span className="flex-1">{item.label}</span>
+          <span className="text-[11px] text-muted">{item.kind}</span>
+          <Check size={14} className={item.id === choice ? 'text-accent' : 'invisible'} />
+        </MenuItem>
+      ))}
+    </Menu>
   );
 }
 
-// The interface language, in the same kind of popover. Each name is in its own language.
+// Each language's name is in that language.
 function LanguagePicker() {
   const choice = language();
   return (
-    <>
-      <Btn popoverTarget="language-menu" title={t('Language')} className="[anchor-name:--language]"><Languages size={14} /></Btn>
-      <div id="language-menu" popover="auto" className="inset-auto mt-1 mr-0 w-48 rounded-md border border-border bg-panel p-1 text-sm font-normal text-fg shadow-xl [position-anchor:--language] [position-area:bottom_span-left]">
-        {LANGUAGES.map((item) => (
-          <button key={item.id} onClick={() => setLanguage(item.id)} aria-pressed={item.id === choice} lang={item.id} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface">
-            <span className="flex-1">{item.name}</span>
-            <Check size={14} className={item.id === choice ? 'text-accent' : 'invisible'} />
-          </button>
-        ))}
-      </div>
-    </>
+    <Menu id="language-menu" trigger={<Languages size={14} />} title={t('Language')} className="w-48 text-sm">
+      {LANGUAGES.map((item) => (
+        <MenuItem key={item.id} keepOpen onClick={() => setLanguage(item.id)} pressed={item.id === choice} lang={item.id}>
+          <span className="flex-1">{item.name}</span>
+          <Check size={14} className={item.id === choice ? 'text-accent' : 'invisible'} />
+        </MenuItem>
+      ))}
+    </Menu>
   );
 }
 
@@ -249,14 +236,6 @@ function RecButton() {
     >
       {rec && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-danger" />}
       {state}
-    </button>
-  );
-}
-
-function MenuItem({ icon, label, danger, disabled, onClick }: { icon: React.ReactNode; label: string; danger?: boolean; disabled?: boolean; onClick?: () => void }) {
-  return (
-    <button onClick={onClick} disabled={disabled} className={clsx('flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent', danger ? 'text-danger' : 'text-fg')}>
-      {icon} {label}
     </button>
   );
 }
@@ -365,9 +344,9 @@ const PAGES_PANEL = 'https://fyfar.github.io/openosc-panel/';
 
 function ConnectScreen() {
   const link = useDev((s) => s.link);
-  const [place] = useState(io.here); // fixed for the page's life
-  const links = io.linksAt(place);
-  const choices = io.choicesAt(place);
+  const [place] = useState(here); // fixed for the page's life
+  const links = linksAt(place);
+  const choices = choicesAt(place);
   const [kind, setKind] = useState<LinkKind | undefined>(choices[0]);
   const away = kind === 'wifi' && !links.includes('wifi'); // Wi-Fi only from the module's page
   const Icon = kind && LINK_ICON[kind];
@@ -410,7 +389,7 @@ function ConnectScreen() {
               {t('This browser has neither Web Serial nor Web Bluetooth: use Chrome, Edge or Opera on a desktop for USB and Bluetooth.')}
             </p>
           )}
-          {io.onModule(place) && <SecureLinks />}
+          {onModule(place) && <SecureLinks />}
         </div>
       </div>
     </div>
@@ -507,45 +486,41 @@ function ScreenshotDialog() {
     c.toBlob((b) => b && io.download(`${model.toLowerCase()}-${Date.now()}.png`, b), 'image/png');
   };
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 p-4" onClick={close}>
-      <div className="rounded-lg border border-border bg-panel p-4" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold">{t('Device screenshot')} <span className="font-normal text-muted">{size}{ms ? ` · ${ms} ms` : ''}</span></h2>
-          <button aria-label={t('Close')} onClick={close} className="text-muted hover:text-fg"><X size={16} /></button>
-        </div>
-        {/* Black behind the device screen in every theme; while loading, the spinner needs the theme's plot colour. */}
-        <div className={clsx('flex aspect-4/3 w-160 max-w-full items-center justify-center rounded border border-border', url ? 'bg-black' : 'bg-plot')}>
-          {url ? <img ref={img} src={url} alt={t('Device screen')} onLoad={(e) => setSize(`· ${e.currentTarget.naturalWidth}×${e.currentTarget.naturalHeight}`)} className="h-full w-full object-contain [image-rendering:pixelated]" /> : <Loader2 className="animate-spin text-muted" />}
-        </div>
-        <div className="mt-3 flex justify-end gap-2">
-          <Btn onClick={() => void take()}><RotateCcw size={13} /> {t('Retake')}</Btn>
-          <Btn tone="accent" onClick={save} disabled={!url}><Download size={13} /> {t('Save PNG')}</Btn>
-        </div>
+    <Modal onClose={close} labelledBy="shot-title" className="border-border p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 id="shot-title" className="text-sm font-semibold">{t('Device screenshot')} <span className="font-normal text-muted">{size}{ms ? ` · ${ms} ms` : ''}</span></h2>
+        <button aria-label={t('Close')} onClick={close} className="text-muted hover:text-fg"><X size={16} /></button>
       </div>
-    </div>
+      {/* Black behind the device screen in every theme; while loading, the spinner needs the theme's plot colour. */}
+      <div className={clsx('flex aspect-4/3 w-160 max-w-full items-center justify-center rounded border border-border', url ? 'bg-black' : 'bg-plot')}>
+        {url ? <img ref={img} src={url} alt={t('Device screen')} onLoad={(e) => setSize(`· ${e.currentTarget.naturalWidth}×${e.currentTarget.naturalHeight}`)} className="h-full w-full object-contain [image-rendering:pixelated]" /> : <Loader2 className="animate-spin text-muted" />}
+      </div>
+      <div className="mt-3 flex justify-end gap-2">
+        <Btn onClick={() => void take()}><RotateCcw size={13} /> {t('Retake')}</Btn>
+        <Btn tone="accent" onClick={save} disabled={!url}><Download size={13} /> {t('Save PNG')}</Btn>
+      </div>
+    </Modal>
   );
 }
 
-// Firmware below FW.min or unreadable: an explicit choice, no outside-click close.
+// Firmware below FW.min or unreadable: an explicit choice, no Escape or outside-click close.
 function FwDialog() {
   const fw = useDev((s) => s.fwWarn);
   if (fw === null) return null;
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 p-4" role="alertdialog" aria-labelledby="fw-title">
-      <div className="max-w-md rounded-lg border border-amber/40 bg-panel p-5">
-        <h2 id="fw-title" className="flex items-center gap-2 text-sm font-semibold text-amber">
-          <ShieldAlert size={18} className="shrink-0" />
-          {fw ? t('OpenOSC {fw} is older than this panel supports', { fw }) : t('Could not read the firmware version')}
-        </h2>
-        <p className="mt-3 text-sm">
-          {t('This panel needs OpenOSC {fw} or newer. Some features may not work at all, or the whole panel may misbehave. Features that need a newer firmware stay off.', { fw: FW.min })}
-        </p>
-        <p className="mt-2 text-sm text-muted">{t("Update the meter's firmware for reliable use.")}</p>
-        <div className="mt-4 flex justify-end gap-2">
-          <Btn onClick={() => io.answerFw(false)}>{t('Disconnect')}</Btn>
-          <Btn tone="accent" onClick={() => io.answerFw(true)}>{t('Connect anyway')}</Btn>
-        </div>
+    <Modal alert labelledBy="fw-title" className="w-md border-amber/40 p-5">
+      <h2 id="fw-title" className="flex items-center gap-2 text-sm font-semibold text-amber">
+        <ShieldAlert size={18} className="shrink-0" />
+        {fw ? t('OpenOSC {fw} is older than this panel supports', { fw }) : t('Could not read the firmware version')}
+      </h2>
+      <p className="mt-3 text-sm">
+        {t('This panel needs OpenOSC {fw} or newer. Some features may not work at all, or the whole panel may misbehave. Features that need a newer firmware stay off.', { fw: FW.min })}
+      </p>
+      <p className="mt-2 text-sm text-muted">{t("Update the meter's firmware for reliable use.")}</p>
+      <div className="mt-4 flex justify-end gap-2">
+        <Btn onClick={() => io.answerFw(false)}>{t('Disconnect')}</Btn>
+        <Btn tone="accent" onClick={() => io.answerFw(true)}>{t('Connect anyway')}</Btn>
       </div>
-    </div>
+    </Modal>
   );
 }

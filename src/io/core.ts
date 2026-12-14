@@ -3,11 +3,11 @@
 import type { Profile } from '../device';
 import { t } from '../i18n';
 import { headOf, Link, type Line } from '../link';
-import { useDev, type State } from '../store';
+import { set, useDev, type State } from '../store';
 
 export const link = new Link();
 export const get = useDev.getState;
-export const set = (p: Partial<State>) => useDev.setState(p);
+export { set };
 export const now = () => performance.now();
 export const num = (s: string) => parseFloat(s);
 export const on = (s: string) => s === '1' || s.toUpperCase() === 'ON';
@@ -95,3 +95,6 @@ export function download(name: string, blob: Blob) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+
+// Every CSV export: `<stem>-<ms since 1970>.csv`.
+export const downloadCsv = (stem: string, parts: BlobPart[]) => download(`${stem}-${Date.now()}.csv`, new Blob(parts, { type: 'text/csv' }));

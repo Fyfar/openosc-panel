@@ -2,21 +2,16 @@
 // ON/OFF and coupling, the Horizontal and Trigger folds, and the keys. Same `scope` slice in both.
 import { clsx } from 'clsx';
 import { ChevronRight, Play, Square, StepForward } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef } from 'react';
 import { ONE_INPUT, oneInput, TIMEBASES, VDIV_MV, XY_TB_MAX } from '../device';
 import { clamp, fmtTime } from '../format';
 import * as io from '../io';
-import { useDev, type Channel, type ScopeFold } from '../store';
+import { patchCh, useDev, type ScopeFold } from '../store';
 import { Btn, CH_COLOR, Seg, Slider, Stepper, typingIn } from '../ui';
 import { TriggerBody, trigText } from './ScopeTrigger';
 import { N_, t } from '../i18n';
 
 const setScope = (p: Partial<ReturnType<typeof useDev.getState>['scope']>) => useDev.getState().patch('scope', p);
-function setCh(i: 0 | 1, p: Partial<Channel>) {
-  const ch = [...useDev.getState().scope.ch] as [Channel, Channel];
-  ch[i] = { ...ch[i], ...p };
-  setScope({ ch });
-}
 
 const STAT_CLASS: Record<string, string> = {
   TD: 'border-success/40 text-success', RUN: 'border-success/40 text-success', AUTO: 'border-amber/40 text-amber', WAIT: 'border-amber/40 text-amber', STOP: 'border-danger/40 text-danger',
@@ -77,7 +72,7 @@ export function ChannelSwitch({ i }: { i: 0 | 1 }) {
   const none = useDev((st) => i === 1 && oneInput(st.model));
   return (
     <button
-      onClick={() => setCh(i, { on: !c.on })}
+      onClick={() => patchCh(i, { on: !c.on })}
       disabled={last || none}
       aria-label={c.on ? t('Switch CH{n} off', { n: i + 1 }) : t('Switch CH{n} on', { n: i + 1 })}
       aria-pressed={c.on}
@@ -93,7 +88,7 @@ export function ChannelSwitch({ i }: { i: 0 | 1 }) {
 
 export function Coupling({ i }: { i: 0 | 1 }) {
   const c = useDev((st) => st.scope.ch[i]);
-  return <Seg size="xs" value={c.coup} options={[{ id: 'DC', label: 'DC', disabled: !c.on }, { id: 'AC', label: 'AC', disabled: !c.on }]} onChange={(coup) => setCh(i, { coup })} />;
+  return <Seg size="xs" value={c.coup} options={[{ id: 'DC', label: 'DC', disabled: !c.on }, { id: 'AC', label: 'AC', disabled: !c.on }]} onChange={(coup) => patchCh(i, { coup })} />;
 }
 
 export function HorizontalFold() {
@@ -143,10 +138,9 @@ const keyOf = (e: KeyboardEvent) => (BY_CODE.has(e.code) ? e.code : e.key.length
 // `channels`: also ↑/↓ Volts/div and 1/2 (the Trace; the Decoder shows no V/div).
 export function useScopeKeys(say: (m: string) => void, channels: boolean) {
   const sel = useRef<0 | 1>(0);
-  const toast = useRef(say);
-  toast.current = say;
+  const toast = useEffectEvent(say);
   useEffect(() => {
-    const say = (m: string) => toast.current(m);
+    const say = (m: string) => toast(m);
     const onKey = (e: KeyboardEvent) => {
       const st = useDev.getState();
       const field = typingIn(e);
@@ -158,9 +152,7 @@ export function useScopeKeys(say: (m: string) => void, channels: boolean) {
       const step = (k: number, n: number, d: number) => clamp(k + d, 0, n - 1);
       const vdiv = (d: number) => {
         if (!s.ch[i].on) return say(t('CH{n} is off', { n: i + 1 }));
-        const ch = [...s.ch] as [Channel, Channel];
-        ch[i] = { ...ch[i], vdivMv: VDIV_MV[step(VDIV_MV.indexOf(ch[i].vdivMv), VDIV_MV.length, d)] };
-        st.patch('scope', { ch });
+        patchCh(i, { vdivMv: VDIV_MV[step(VDIV_MV.indexOf(s.ch[i].vdivMv), VDIV_MV.length, d)] });
       };
       const tb = (d: number) => st.patch('scope', { tb: step(s.tb, st.xy ? XY_TB_MAX + 1 : TIMEBASES.length, d) });
       const once = (f: () => void) => { if (!e.repeat) f(); };

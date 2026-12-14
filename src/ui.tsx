@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { t } from './i18n';
-import { Children, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Children, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { IMP_R } from './dsp';
 import { parseR } from './format';
 import { colors } from './theme';
@@ -67,14 +67,21 @@ export function useChangedDraw(tick: () => { key: unknown[]; draw: () => void } 
   }, [on, ...deps]); // deps: what tick closes over (refs); it reads the store itself
 }
 
-// Wall-clock seconds, re-rendering every `ms`.
-export function useNow(ms: number) {
+// Wall-clock seconds, re-rendering every second.
+export function useNow() {
   const [t, setT] = useState(() => Date.now() / 1000);
   useEffect(() => {
-    const id = setInterval(() => setT(Date.now() / 1000), ms);
+    const id = setInterval(() => setT(Date.now() / 1000), 1000);
     return () => clearInterval(id);
-  }, [ms]);
+  }, []);
   return t;
+}
+
+// A short note: say(m) shows it for `ms`; hold(m) keeps it until the next say or hold(null).
+export function useToast() {
+  const [toast, hold] = useState<string | null>(null);
+  const say = (m: string, ms = 3000) => { hold(m); setTimeout(() => hold((prev) => (prev === m ? null : prev)), ms); };
+  return { toast, say, hold };
 }
 
 // A typed value refused, and why.
@@ -262,9 +269,9 @@ export function Select<T extends string | number>({ value, options, onChange, la
   );
 }
 
-export function Btn({ children, onClick, tone = 'neutral', active, className, title, disabled, popoverTarget }: {
+export function Btn({ children, onClick, tone = 'neutral', active, className, title, disabled, popoverTarget, style }: {
   children: ReactNode; onClick?: () => void; tone?: 'neutral' | 'accent' | 'success' | 'danger' | 'amber';
-  active?: boolean; className?: string; title?: string; disabled?: boolean; popoverTarget?: string;
+  active?: boolean; className?: string; title?: string; disabled?: boolean; popoverTarget?: string; style?: CSSProperties;
 }) {
   const tones = {
     neutral: active ? 'border-accent/60 bg-accent/15 text-fg' : 'border-border bg-surface text-fg hover:border-muted',
@@ -279,6 +286,7 @@ export function Btn({ children, onClick, tone = 'neutral', active, className, ti
       disabled={disabled}
       onClick={onClick}
       popoverTarget={popoverTarget}
+      style={style}
       className={clsx('inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-40', tones[tone], className)}
     >
       {children}
@@ -311,5 +319,61 @@ export function Slider({ label, value, min, max, step, show, onChange, color, re
       </div>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} onDoubleClick={reset === null ? undefined : () => onChange(reset)} className="w-full" style={{ accentColor: color ?? 'var(--color-accent)' }} />
     </label>
+  );
+}
+
+// A native popover menu under its button: Escape or a click outside closes it. `className`: width and text size.
+export function Menu({ id, trigger, title, className, children }: { id: string; trigger: ReactNode; title: string; className: string; children: ReactNode }) {
+  return (
+    <>
+      <Btn popoverTarget={id} title={title} style={{ anchorName: `--${id}` }}>{trigger}</Btn>
+      <div id={id} popover="auto" style={{ positionAnchor: `--${id}` }}
+        className={clsx('inset-auto mt-1 mr-0 rounded-md border border-border bg-panel p-1 font-normal text-fg shadow-xl [position-area:bottom_span-left]', className)}>
+        {children}
+      </div>
+    </>
+  );
+}
+
+// One row of a Menu. A pick closes the menu, unless `keepOpen` (theme and language: to compare).
+export function MenuItem({ onClick, disabled, danger, pressed, keepOpen, lang, children }: {
+  onClick?: () => void; disabled?: boolean; danger?: boolean; pressed?: boolean; keepOpen?: boolean; lang?: string; children: ReactNode;
+}) {
+  return (
+    <button
+      disabled={disabled}
+      aria-pressed={pressed}
+      lang={lang}
+      onClick={(e) => { if (!keepOpen) e.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover(); onClick?.(); }}
+      className={clsx('flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent', danger && 'text-danger')}
+    >
+      {children}
+    </button>
+  );
+}
+
+// A native modal <dialog>: focus stays inside, the page behind is inert. With `onClose`, Escape and a click on the
+// backdrop close it; without, it waits for an answer from its own buttons (and reopens if the browser closes it anyway).
+export function Modal({ onClose, alert, labelledBy, className, children }: {
+  onClose?: () => void; alert?: boolean; labelledBy?: string; className?: string; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (!ref.current!.open) ref.current!.showModal(); }, []);
+  const outside = (e: React.MouseEvent<HTMLDialogElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.target === e.currentTarget && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  return (
+    <dialog
+      ref={ref}
+      role={alert ? 'alertdialog' : undefined}
+      aria-labelledby={labelledBy}
+      onCancel={(e) => { if (!onClose) e.preventDefault(); }}
+      onClose={() => (onClose ? onClose() : ref.current!.showModal())}
+      onClick={(e) => { if (onClose && outside(e)) onClose(); }}
+      className={clsx('m-auto flex-col rounded-lg border bg-panel text-fg open:flex backdrop:bg-black/60', className)}
+    >
+      {children}
+    </dialog>
   );
 }
