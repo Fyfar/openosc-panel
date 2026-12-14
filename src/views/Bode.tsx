@@ -7,7 +7,7 @@ import { fmtHz, parseHz } from '../format';
 import { bodeResults, spanAtLeast, unwrapPhase, wrap180, type BodePt, type BodeResults } from '../dsp';
 import * as io from '../io';
 import { N_, t } from '../i18n';
-import { axis, Plot, legendIn, legendValue } from '../Plot';
+import { axis, bindPair, drawMarks, legendIn, legendValue, Plot, type Mark } from '../Plot';
 import { useDev, type Theme } from '../store';
 import { colors } from '../theme';
 import { Btn, Panel, Refusal, Row, Seg, Select, SIDE, SiField, SPLIT, Stat, useNow } from '../ui';
@@ -157,6 +157,9 @@ type Point = BodePt;
 // A/B cursor lines as point indices (a line keeps its point as the sweep appends), clamped when read.
 type Cur = { a: number; b: number; drag: 'a' | 'b' | null };
 const at = (i: number, n: number) => Math.min(i, n - 1);
+// uPlot's posToIdx snaps a dragged line to the nearest measured point.
+const bindIdx = (u: uPlot, cur: Cur, moved: () => void) =>
+  bindPair(u, cur, (k) => u.valToPos(u.data[0][at(cur[k], u.data[0].length)], 'x'), (k, x) => { cur[k] = u.posToIdx(x); }, moved);
 
 // The x window of the plot just destroyed. A theme change rebuilds the plot for its colours, so only
 // that rebuild takes a drag-zoom over; toggling the cursors still starts from the full range.
@@ -189,8 +192,8 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
     legend: legendIn(legend),
     cursor: { y: false, drag: { x: !cursors } }, // with cursors on, a drag moves a line instead of zooming
     hooks: {
-      ready: [(u) => { plot.current = u; restoreZoom(u, zoom.current, theme); if (cursors) bindCursors(u, cur.current, () => onMove.current()); }],
-      draw: [(u) => drawMarks(u, marks.current, cursors ? cur.current : null)],
+      ready: [(u) => { plot.current = u; restoreZoom(u, zoom.current, theme); if (cursors) bindIdx(u, cur.current, () => onMove.current()); }],
+      draw: [(u) => drawMarks(u, [...marks.current.map((m) => ({ x: m.f, label: m.label })), ...cursorMarks(u, cursors ? cur.current : null)])],
       setCursor: [(u) => {
         const s = latest.current, i = u.cursor.idx;
         if (hover.current) hover.current.textContent = i == null ? (s.hover ?? '') : s.point(i);
@@ -255,54 +258,10 @@ function Results({ pts, res, planned }: { pts: Point[]; res: BodeResults; planne
   );
 }
 
-// Vertical marks on the plot area: the analysis' f0/f1/f2 (dotted, top row) and the A/B lines (solid,
-// second row). Canvas pixels throughout (valToPos with `true`, bbox, pxRatio).
-function drawMarks(u: uPlot, dotted: ChartSpec['marks'], cur: Cur | null) {
+const cursorMarks = (u: uPlot, cur: Cur | null): Mark[] => {
   const f = u.data[0], n = f.length;
-  const marks = dotted.map((m) => ({ ...m, solid: false }));
-  if (cur && n) marks.push({ f: f[at(cur.a, n)], label: 'A', solid: true }, { f: f[at(cur.b, n)], label: 'B', solid: true });
-  const { ctx, bbox } = u, px = uPlot.pxRatio, right = bbox.left + bbox.width;
-  ctx.save();
-  ctx.font = `${10 * px}px "Geist Mono Variable", monospace`;
-  ctx.lineWidth = px;
-  for (const m of marks) {
-    if (m.f == null) continue;
-    const x = Math.round(u.valToPos(m.f, 'x', true)), w = ctx.measureText(m.label).width;
-    if (x < bbox.left || x > right) continue;
-    ctx.strokeStyle = ctx.fillStyle = m.solid ? colors().accent : colors().muted;
-    ctx.setLineDash(m.solid ? [] : [2 * px, 3 * px]);
-    ctx.beginPath();
-    ctx.moveTo(x, bbox.top);
-    ctx.lineTo(x, bbox.top + bbox.height);
-    ctx.stroke();
-    ctx.fillText(m.label, x + 3 * px + w > right ? x - 3 * px - w : x + 3 * px, bbox.top + (m.solid ? 24 : 12) * px);
-  }
-  ctx.restore();
-}
-
-// Press grabs the nearer line (CSS pixels on the overlay), drag moves it; uPlot's posToIdx snaps it to
-// the nearest measured point. Listeners go with the overlay when uPlot is destroyed.
-function bindCursors(u: uPlot, cur: Cur, moved: () => void) {
-  const el = u.over, n = () => u.data[0].length;
-  const xOf = (i: number) => u.valToPos(u.data[0][at(i, n())], 'x');
-  const move = (e: PointerEvent) => {
-    if (!cur.drag) return;
-    cur[cur.drag] = u.posToIdx(e.offsetX);
-    u.redraw(false);
-    moved();
-  };
-  const end = () => { cur.drag = null; };
-  el.style.touchAction = 'none';
-  el.addEventListener('pointerdown', (e) => {
-    if (!n()) return;
-    cur.drag = Math.abs(xOf(cur.a) - e.offsetX) <= Math.abs(xOf(cur.b) - e.offsetX) ? 'a' : 'b';
-    el.setPointerCapture(e.pointerId);
-    move(e);
-  });
-  el.addEventListener('pointermove', move);
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', end);
-}
+  return cur && n ? [{ x: f[at(cur.a, n)], label: 'A', solid: true }, { x: f[at(cur.b, n)], label: 'B', solid: true }] : [];
+};
 
 // A, B and, where the spec has one, B − A. Re-renders on a drag tick only.
 function CursorReadout({ spec, cur, onMove }: { spec: ChartSpec; cur: RefObject<Cur>; onMove: RefObject<() => void> }) {

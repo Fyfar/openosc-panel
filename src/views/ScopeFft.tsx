@@ -1,6 +1,7 @@
 // The scope's spectrum panel (controls, limits, canvas, markers, help), its row in the
 // measurements panel and its part of the PNG export. All of them show the same `model()`.
-import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import uPlot from 'uplot';
 import { LINK_LABEL, ONE_INPUT, oneInput, vdiv } from '../device';
 import { clamp, fmtHz, fmtStable, fmtTime, fmtVolt } from '../format';
 import {
@@ -11,7 +12,8 @@ import * as io from '../io';
 import { useDev, type FftScale } from '../store';
 import { colors } from '../theme';
 import { N_, t } from '../i18n';
-import { Columns, fitCanvas, M, Seg, strokeGrid } from '../ui';
+import { Columns, M, Seg } from '../ui';
+import { axis, bindPair, drawMarks, Plot, type Pair } from '../Plot';
 
 const SNAP_PX = 6; // a placed marker takes the highest point this close to the pointer
 const WINDOW_LABEL: Record<FftWindow, string> = { RECT: 'Rect', HANN: 'Hann', HAMM: 'Hamming', BLACK: 'Blackman' };
@@ -187,118 +189,44 @@ export const SpectrumReadout = memo(function SpectrumReadout() {
   );
 });
 
-// --- canvas ---------------------------------------------------------------------------------
+// --- chart --------------------------------------------------------------------------------
 
-// Greedy line breaking of `parts` joined by `sep` to at most `width` canvas pixels.
-export function wrap(g: CanvasRenderingContext2D, parts: string[], sep: string, width: number) {
-  const lines: string[] = [];
-  for (const part of parts) {
-    const joined = lines.length ? `${lines.at(-1)}${sep}${part}` : part;
-    if (lines.length && g.measureText(joined).width <= width) lines[lines.length - 1] = joined;
-    else lines.push(part);
+// ponytail: the highest bin per bucket at a fixed 2048 buckets (an iPad plot in device pixels), so a
+// narrow peak survives uPlot's per-pixel min/max; bucket per plot pixel if a wider screen shows steps.
+const BUCKETS = 2048;
+function curve({ sp, spanHz, level, vd }: Model): uPlot.AlignedData {
+  if (!sp) return [[], []];
+  const { amp, binHz } = sp, last = Math.min(amp.length - 1, Math.floor(spanHz / binHz)), per = Math.max(1, last / BUCKETS);
+  const xs: number[] = [], ys: number[] = [];
+  for (let k = 1; k <= last;) { // bin 0, the DC leftover, is left out
+    let best = k;
+    const end = Math.min(last, Math.floor(k + per - 1));
+    for (let j = k + 1; j <= end; j++) if (amp[j] > amp[best]) best = j;
+    xs.push(best * binHz);
+    ys.push(level.value(amp[best], 4 * vd));
+    k = end + 1;
   }
-  return lines;
+  return [xs, ys];
 }
 
-export const FONT = (dpr: number) => `${11 * dpr}px "Geist Mono Variable", monospace`;
-type Plot = { g: CanvasRenderingContext2D; W: number; top: number; h: number; dpr: number };
-
-// A level (0 = plot top … 1 = bottom) of a bin's peak volts, kept inside the plot.
-function yOf({ top, h }: Plot, { level, vd }: Model, amp: number) {
-  const [hi, lo] = level.range(4 * vd);
-  return top + clamp((hi - level.value(amp, 4 * vd)) / (hi - lo), 0, 1) * h;
-}
-
-// 1-2-5 step giving at most 10 divisions of `span`.
-function tickStep(span: number) {
-  const raw = span / 10, pow = 10 ** Math.floor(Math.log10(raw));
-  return pow * ([1, 2, 5].find((k) => k * pow >= raw * 0.999) ?? 10);
-}
-
-function drawLevels({ g, W, top, h, dpr }: Plot, { level }: Model) {
-  g.beginPath();
-  for (let i = 0; i <= level.lines; i++) { const y = top + (i / level.lines) * h; g.moveTo(0, y); g.lineTo(W, y); }
-  strokeGrid(g, dpr);
-}
-
-type Box = { x: number; y: number; w: number; h: number };
-// Drawn after the curve, on a backing, so noise never hides them. Returns their backings.
-function drawLevelLabels({ g, top, h, dpr }: Plot, { level, vd }: Model): Box[] {
-  const [hi, lo] = level.range(4 * vd);
-  const boxes: Box[] = [];
-  for (let i = 0; i < level.lines; i++) {
-    const text = level.tick(hi - (i * (hi - lo)) / level.lines), y = top + (i / level.lines) * h;
-    const box = { x: 2 * dpr, y: y + 2 * dpr, w: g.measureText(text).width + 4 * dpr, h: 13 * dpr };
-    g.fillStyle = `${colors().plot}cc`;
-    g.fillRect(box.x, box.y, box.w, box.h);
-    g.fillStyle = colors().muted;
-    g.fillText(text, 4 * dpr, y + 12 * dpr);
-    boxes.push(box);
-  }
-  return boxes;
-}
-const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-
-function drawFrequencies({ g, W, top, h, dpr }: Plot, { spanHz }: Model) {
-  const step = tickStep(spanHz), px = (step / spanHz) * W, every = Math.ceil((64 * dpr) / px);
-  g.beginPath();
-  for (let i = 1; i * px < W; i++) { g.moveTo(i * px, top); g.lineTo(i * px, top + h); }
-  strokeGrid(g, dpr);
-  g.fillStyle = colors().muted;
-  for (let i = 0; i * px <= W + 1; i += every) {
-    const text = fmtHz(i * step, true), w = g.measureText(text).width;
-    g.fillText(text, clamp(i * px - w / 2, 2 * dpr, W - w - 2 * dpr), top + h + 12 * dpr);
-  }
-}
-
-// The highest bin per pixel column, so a narrow peak survives; bin 0 (the DC leftover) is left out.
-function drawCurve(p: Plot, m: Model, { amp, binHz }: Spectrum) {
-  const perBin = (binHz / m.spanHz) * p.W;
-  let col = Math.floor(perBin), best = amp[1];
-  p.g.strokeStyle = colors().fft;
-  p.g.lineWidth = 1.2 * p.dpr;
-  p.g.beginPath();
-  for (let k = 2; k < amp.length && col <= p.W; k++) {
-    const x = Math.floor(k * perBin);
-    if (x === col) { best = Math.max(best, amp[k]); continue; }
-    p.g.lineTo(col, yOf(p, m, best));
-    col = x;
-    best = amp[k];
-  }
-  p.g.lineTo(col, yOf(p, m, best));
-  p.g.stroke();
-}
-
-// Beside the peak; dropped below a level label it would cover (a strong low peak on the 0 dBFS label).
-function drawPeakTag(p: Plot, m: Model, labels: Box[]) {
-  const { g, W, dpr } = p, peak = m.peak;
-  if (peak?.withheld !== null || peak.hz > m.spanHz) return;
-  const x = (peak.hz / m.spanHz) * W, y = Math.max(p.top + 14 * dpr, yOf(p, m, peak.amp) - 3 * dpr);
+// Beside the peak, on the left near the right edge.
+function drawPeakTag(u: uPlot, { peak, spanHz, level, vd }: Model) {
+  if (peak?.withheld !== null || peak.hz > spanHz) return;
+  const { ctx: g, bbox } = u, px = uPlot.pxRatio;
+  const x = u.valToPos(peak.hz, 'x', true), y = clamp(u.valToPos(level.value(peak.amp, 4 * vd), 'y', true) - 3 * px, bbox.top + 14 * px, bbox.top + bbox.height);
+  g.save();
+  g.font = `${11 * px}px "Geist Mono Variable", monospace`;
   g.fillStyle = colors().fft;
   g.beginPath();
-  g.moveTo(x, y); g.lineTo(x - 4 * dpr, y - 6 * dpr); g.lineTo(x + 4 * dpr, y - 6 * dpr);
+  g.moveTo(x, y); g.lineTo(x - 4 * px, y - 6 * px); g.lineTo(x + 4 * px, y - 6 * px);
   g.fill();
   const text = fmtHz(peak.hz), w = g.measureText(text).width;
-  const box = { x: (x + 8 * dpr + w > W ? x - 8 * dpr - w : x + 8 * dpr) - 2 * dpr, y: y - 12 * dpr, w: w + 4 * dpr, h: 13 * dpr };
-  const hit = labels.find((l) => overlaps(box, l));
-  if (hit) box.y = hit.y + hit.h + 1 * dpr;
+  const left = x + 8 * px + w > bbox.left + bbox.width ? x - 8 * px - w : x + 8 * px;
   g.fillStyle = `${colors().plot}cc`;
-  g.fillRect(box.x, box.y, box.w, box.h);
+  g.fillRect(left - 2 * px, y - 12 * px, w + 4 * px, 13 * px);
   g.fillStyle = colors().fft;
-  g.fillText(text, box.x + 2 * dpr, box.y + 11 * dpr);
-}
-
-function drawMarkerLines({ g, W, top, h, dpr }: Plot, { a, b, spanHz }: Model) {
-  g.strokeStyle = g.fillStyle = colors().accent;
-  g.lineWidth = 1.5 * dpr;
-  g.setLineDash([5 * dpr, 4 * dpr]);
-  for (const [id, p] of [['A', a], ['B', b]] as const) {
-    if (!p) continue;
-    const x = (p.hz / spanHz) * W;
-    g.beginPath(); g.moveTo(x, top); g.lineTo(x, top + h); g.stroke();
-    g.fillText(id, x + 4 * dpr, top + h - 4 * dpr);
-  }
-  g.setLineDash([]);
+  g.fillText(text, left, y - 1 * px);
+  g.restore();
 }
 
 function caption({ ch, f, sp, win, level }: Model) {
@@ -306,32 +234,10 @@ function caption({ ch, f, sp, win, level }: Model) {
   return [`CH${ch + 1}`, t('{n} samples', { n: count(f.volts.length) }), t('resolution {res}', { res: fmtHz(sp.resHz, true) }), WINDOW_LABEL[win], t(level.name)];
 }
 
-function drawSpectrum(c: HTMLCanvasElement, m: Model) {
-  const { g, dpr } = fitCanvas(c);
-  g.textAlign = 'start'; // the waiting note centres it, and the context keeps it
-  g.font = FONT(dpr);
-  const head = wrap(g, caption(m), ' · ', c.width - 16 * dpr);
-  g.fillStyle = colors().fft;
-  head.forEach((line, i) => g.fillText(line, 8 * dpr, (13 + 14 * i) * dpr));
-  const top = (6 + 14 * head.length) * dpr;
-  const p: Plot = { g, W: c.width, top, h: c.height - top - 16 * dpr, dpr };
-  if (!m.sp) {
-    g.fillStyle = colors().muted;
-    g.textAlign = 'center';
-    g.fillText(m.f ? t(NOTE.few) : t('Waiting for spectrum data…'), c.width / 2, c.height / 2);
-    return;
-  }
-  drawLevels(p, m);
-  drawFrequencies(p, m);
-  drawCurve(p, m, m.sp);
-  drawPeakTag(p, m, drawLevelLabels(p, m));
-  drawMarkerLines(p, m);
-}
-
 // The spectrum's part of the PNG text: its readouts and the notes that apply.
 export function fftPngText() {
   const m = model();
-  return { cells: cells(m).map((c) => `${c.l} ${c.v}`), notes: notes(m) };
+  return { caption: caption(m), cells: cells(m).map((c) => `${c.l} ${c.v}`), notes: notes(m) };
 }
 
 // --- panel ----------------------------------------------------------------------------------
@@ -372,45 +278,58 @@ function HarmonicsTable({ thd }: { thd: Thd | null }) {
   );
 }
 
-// Drag the nearer marker; it jumps to the highest point close to the pointer.
-function useMarkerDrag(m: Model) {
-  const drag = useRef<'a' | 'b' | null>(null);
-  return (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.type === 'pointerup' || e.type === 'pointercancel') drag.current = null;
-    else if (m.markers && m.sp) {
-      const r = e.currentTarget.getBoundingClientRect();
-      const at = clamp((e.clientX - r.left) / r.width, 0, 1) * m.spanHz;
-      if (e.type === 'pointerdown') {
-        drag.current = Math.abs(marks.a - at) <= Math.abs(marks.b - at) ? 'a' : 'b';
-        e.currentTarget.setPointerCapture(e.pointerId);
-      }
-      const found = drag.current && peakNear(m.sp, at, (SNAP_PX / r.width) * m.spanHz);
-      if (found) marks = { ...marks, [drag.current!]: found.hz };
-    }
-  };
+// The uPlot chart; its canvas goes to `canvas` for the PNG. Markers: a drag moves the nearer one, which
+// jumps to the highest point close to the pointer.
+function SpectrumChart({ m, canvas }: { m: Model; canvas: React.RefObject<HTMLCanvasElement | null> }) {
+  const theme = useDev((s) => s.theme);
+  const latest = useRef(m); // read by uPlot's hooks; a layout effect, so it is set before Plot's setData
+  useLayoutEffect(() => { latest.current = m; });
+  useEffect(() => { if (m.markers && m.sp && Number.isNaN(marks.a)) marks = { a: 0.25 * m.spanHz, b: 0.5 * m.spanHz }; });
+  const data = useMemo(() => curve(m), [m.sp, m.spanHz, m.level, m.vd]);
+  const { level, markers } = m;
+  const opts = useMemo<Omit<uPlot.Options, 'width' | 'height'>>(() => ({
+    legend: { show: false },
+    cursor: { show: false },
+    scales: {
+      x: { time: false, auto: false },
+      y: { range: () => { const { level, vd } = latest.current, [hi, lo] = level.range(4 * vd); return [lo, hi]; } },
+    },
+    axes: [
+      { ...axis(), values: (_u, ticks) => ticks.map((v) => fmtHz(v, true)) },
+      { ...axis(), size: 64, splits: (u) => Array.from({ length: level.lines + 1 }, (_, i) => u.scales.y.min! + (i * (u.scales.y.max! - u.scales.y.min!)) / level.lines), values: (_u, ticks) => ticks.map(level.tick) },
+    ],
+    series: [{}, { stroke: colors().fft, width: 1.2, points: { show: false } }],
+    hooks: {
+      ready: [(u) => {
+        canvas.current = u.ctx.canvas;
+        if (!markers) return;
+        const snap = (k: 'a' | 'b', x: number) => {
+          const sp = latest.current.sp, found = sp && peakNear(sp, u.posToVal(x, 'x'), (SNAP_PX / u.bbox.width) * uPlot.pxRatio * latest.current.spanHz);
+          if (found) marks = { ...marks, [k]: found.hz };
+        };
+        bindPair(u, cur, (k) => u.valToPos(marks[k], 'x'), snap, () => {});
+      }],
+      draw: [(u) => {
+        drawPeakTag(u, latest.current);
+        if (markers) drawMarks(u, [{ x: marks.a, label: 'A', solid: true }, { x: marks.b, label: 'B', solid: true }]);
+      }],
+      destroy: [() => { canvas.current = null; }],
+    },
+  }), [theme, level, markers, canvas]);
+  return (
+    <div className="relative">
+      <Plot opts={opts} data={data} x={m.sp ? [0, m.spanHz] : undefined} className={`h-[clamp(200px,30vh,340px)] w-full ${markers ? 'cursor-ew-resize' : ''}`} />
+      {!m.sp && <p className="absolute inset-0 grid place-items-center text-[11px] text-muted">{m.f ? t(NOTE.few) : t('Waiting for spectrum data…')}</p>}
+    </div>
+  );
 }
-
-// Redraws on every render of the panel: new data, a setting, a marker move or a new canvas size.
-function useSpectrumCanvas(canvas: React.RefObject<HTMLCanvasElement | null>, m: Model) {
-  const [, setSize] = useState('');
-  useEffect(() => {
-    const seen = new ResizeObserver(([e]) => setSize(`${e.contentRect.width} ${e.contentRect.height}`));
-    seen.observe(canvas.current!);
-    return () => seen.disconnect();
-  }, [canvas]);
-  useEffect(() => {
-    if (m.markers && m.sp && Number.isNaN(marks.a)) marks = { a: 0.25 * m.spanHz, b: 0.5 * m.spanHz };
-    drawSpectrum(canvas.current!, m);
-  });
-}
+const cur: Pair = { drag: null };
 
 // memo (also on the readout): the scope view re-renders on status polls and cursor drags, which would
 // redraw and rescan an unchanged spectrum. Everything shown here arrives through useSpectrum.
 const HELD_NOTE = N_('FFT and THD of the held record: a history frame has too few points for a spectrum.');
 export const SpectrumPanel = memo(function SpectrumPanel({ canvas }: { canvas: React.RefObject<HTMLCanvasElement | null> }) {
   const m = useSpectrum();
-  const onPointer = useMarkerDrag(m);
-  useSpectrumCanvas(canvas, m);
   const onHistory = useDev(io.onHistory), shown = onHistory ? [t(HELD_NOTE), ...notes(m)] : notes(m);
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-plot">
@@ -420,14 +339,8 @@ export const SpectrumPanel = memo(function SpectrumPanel({ canvas }: { canvas: R
           {shown.map((n) => <p key={n} className="text-amber">{n}</p>)}
         </div>
       )}
-      <canvas
-        ref={canvas}
-        onPointerDown={onPointer}
-        onPointerMove={onPointer}
-        onPointerUp={onPointer}
-        onPointerCancel={onPointer}
-        className={`block h-[clamp(200px,30vh,340px)] w-full ${m.markers ? 'cursor-ew-resize touch-none' : ''}`}
-      />
+      <p className="px-3 pt-1 font-mono text-[11px] text-fft">{caption(m).join(' · ')}</p>
+      <SpectrumChart m={m} canvas={canvas} />
       {m.harm && <HarmonicsTable thd={m.thd} />}
       <details className="border-t border-border px-3 py-1.5 text-[11px] text-muted">
         <summary className="cursor-pointer select-none">{t('About this FFT')}</summary>
