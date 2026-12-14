@@ -71,6 +71,6 @@ jobs:
       - name: Self-checks
         run: npm run check
 
-      # Dead code, duplication and layer boundaries block; complexity only warns (.fallowrc.json).
+      # Dead code, duplication, layer boundaries and cyclomatic/cognitive complexity block; size limits only warn (.fallowrc.json).
       - name: Code quality (fallow)
         run: npx fallow
