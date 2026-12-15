@@ -72,7 +72,11 @@ const scopeAnswer = (cmd: string): string | Uint8Array | null => {
   if (arg !== undefined && head in scope) scope[head] = arg === 'ON' ? '1' : arg === 'OFF' ? '0' : arg; // reads back as the meter does
   return null;
 };
-const dev = fakePort((cmd) => cal.answer(cmd) ?? scopeAnswer(cmd));
+let stallMs = 0; // STAT? during a run answers this late (the meter busy with a calibration record)
+const dev = fakePort((cmd) => {
+  const a = cal.answer(cmd) ?? scopeAnswer(cmd);
+  return stallMs && cmd === 'SYST:CAL:STAT?' && cal.c.state !== 'IDLE' && typeof a === 'string' ? { reply: a, after: stallMs } : a;
+});
 useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.23.28' }, model: 'ZT703S', link: 'connected', mode: 'gen', lease: null });
 await link.open(dev.port);
 const st = () => useDev.getState();
@@ -202,6 +206,7 @@ assert.ok(dev.written.slice(mark).includes('SYST:CAL:GAIN? 2,2.5') && dev.writte
 link.swapped = false;
 cal.c.enabled = true;
 cal.c.proposed = 0.991;
+mark = dev.written.length;
 startGain(1, 2000, 3.3);
 await until(() => st().cal.run?.step === 'WAIT', 'stored: waits', 4000);
 calProceed();
@@ -212,6 +217,23 @@ calCheck(false);
 await until(() => !st().cal.run, 'stored: done', 8000);
 assert.equal(stored().gain[cellKey(1, 2000)], 0.991, 'stored: re-read after a saved run');
 assert.equal(stored().enabled, true, 'stored: re-read picks up the switch');
+assert.equal(dev.written.slice(mark).filter((c) => c.startsWith('SYST:CAL:GAIN?')).length, 1, 'stored: a gain run re-reads only its cell');
+
+// Over Wi-Fi with every STAT? of the run 2 s late: the run, its readings and the link all hold.
+const kind = link.kind;
+link.kind = 'wifi';
+stallMs = 2000;
+cal.c.zeroResult = 'COMPLETE';
+mark = dev.written.length;
+startZero();
+await until(() => !st().cal.run, 'wireless zero: done through late replies', 20000);
+stallMs = 0;
+link.kind = kind;
+assert.ok(!link.closed && st().cal.zero && !('error' in st().cal.zero), 'wireless: late STAT? replies keep the link and the run');
+const at = dev.written.indexOf('SYST:CAL:ZERO HARD', mark);
+assert.deepEqual(dev.written.slice(at - 2, at + 3), ['SYST:CAL:STAT?', '*CLS', 'SYST:CAL:ZERO HARD', 'SYST:ERR?', 'SYST:CAL:STAT?'], 'start: one exchange');
+assert.equal(dev.written.slice(mark).filter((c) => c === 'TIM:SCAL 0.001').length, 1, 'zero: one setup for both readings');
+assert.ok(dev.written.slice(mark).includes('SYST:CAL:ZERO?') && !dev.written.slice(mark).some((c) => c.startsWith('SYST:CAL:GAIN?')), 'zero: re-reads only the zero');
 await closeCal();
 
 await link.close();

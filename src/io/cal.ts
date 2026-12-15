@@ -8,7 +8,7 @@ import type { Frame } from '../frame';
 import { fmtVolt } from '../format';
 import { t } from '../i18n';
 import { sleep } from '../link';
-import { latestSeq, putScopeBack, readSaved, scopeRestore, untilRecord, type Saved } from './bode';
+import { putScopeBack, readSaved, scopeRestore, seqAtLeast, untilRecord, type Saved } from './bode';
 import { ctl, errText, fail, get, link, num, on, set } from './core';
 import { fetchChannel, forgetWav } from './scope';
 
@@ -25,29 +25,37 @@ const chans = (): (0 | 1)[] => (oneInput(get().model) ? [0] : [0, 1]);
 const patchCal = (p: Partial<CalView>) => set({ cal: { ...get().cal, ...p } });
 const patchRun = (p: Partial<CalRun>) => { const r = get().cal.run; if (r) patchCal({ run: { ...r, ...p } }); };
 
-// Remote refuses every calibration start (-221): off while the dialog is open, back on at close.
-export async function calBegin() {
-  set({ cal: CAL_NONE });
-  remoteWas = on(await link.q('SYST:REM?', wait()).catch(() => '0'));
-  if (remoteWas && !(await ctl(['SYST:REM OFF'], wait()))) set({ remote: false });
-  await readStored();
-}
+type Cell = { ch: 0 | 1; mv: number };
+// The meter's input: under Swap CH1/CH2 the panel's CH1 is its CH2 (Link swaps only CHANn, not these arguments).
+const input = (ch: 0 | 1) => (link.swapped ? 1 - ch : ch) + 1;
+const storedQ = (cells: Cell[], zero: boolean) => [...(zero ? ['SYST:CAL:ZERO?'] : []), ...cells.map(({ ch, mv }) => `SYST:CAL:GAIN? ${input(ch)},${mv / 1000}`)];
 
-// The zero in force and every range's stored gain, in one batch: at open and after each run.
-async function readStored() {
-  if (!isOpen()) return;
-  const cells = chans().flatMap((ch) => VDIV_MV.map((mv) => ({ ch, mv })));
-  // The meter's input, as gainRun: under Swap CH1/CH2 the panel's CH1 is its CH2 (Link swaps only CHANn).
-  const lines = ['SYST:CAL:ZERO?', ...cells.map(({ ch, mv }) => `SYST:CAL:GAIN? ${(link.swapped ? 1 - ch : ch) + 1},${mv / 1000}`)];
-  const r = await link.run(lines, wait()).catch(() => null);
-  if (!r) return;
-  const gain: Record<string, number> = {};
-  let enabled = false;
+// The replies to storedQ merged into what is shown: `enabled` is one switch, so any gain reply carries it.
+function applyStored(cells: Cell[], zero: boolean, r: string[]) {
+  const was = get().cal.stored ?? { zero: '', gain: {}, enabled: false }, gain = { ...was.gain };
+  let enabled = was.enabled;
   cells.forEach(({ ch, mv }, k) => {
-    const g = parseCalGain(r[k + 1]?.text ?? '');
+    const g = parseCalGain(r[k + (zero ? 1 : 0)] ?? '');
     if (g) { gain[cellKey(ch, mv)] = g.gain; enabled = g.enabled; }
   });
-  patchCal({ stored: { zero: r[0]?.text?.trim() ?? '', gain, enabled } });
+  patchCal({ stored: { zero: zero ? r[0].trim() : was.zero, gain, enabled } });
+}
+
+// What a completed run changed: its cell (gain) or the zero in force.
+async function readStored(cells: Cell[], zero: boolean) {
+  const r = await link.texts(storedQ(cells, zero), wait()).catch(() => null);
+  if (r) applyStored(cells, zero, r);
+}
+
+// Remote refuses every calibration start (-221): off while the dialog is open, back on at close. Read in the same
+// batch: the zero in force and every range's stored gain.
+export async function calBegin() {
+  set({ cal: CAL_NONE });
+  const cells = chans().flatMap((ch) => VDIV_MV.map((mv) => ({ ch, mv })));
+  const r = await link.texts(['SYST:REM?', ...storedQ(cells, true)], wait()).catch(() => null);
+  if (r) applyStored(cells, true, r.slice(1));
+  remoteWas = on(r?.[0] ?? '0');
+  if (remoteWas && !(await ctl(['SYST:REM OFF'], wait()))) set({ remote: false });
 }
 
 // A run still going is cancelled on the meter (the previous correction stays), then the scope put back.
@@ -64,13 +72,25 @@ const refusal = (err: string) =>
   err.startsWith('-222') ? t('the reference does not fit this range') : err.startsWith('-221') ? t('refused: close menus on the meter and try again') : err;
 const resultText = (st: CalStat) => t(CAL_RESULTS[st.result] ?? st.result);
 
+// One exchange: the run counter before, the start, its error and the first status. No answer: whether it started
+// is unknown, so anything left waiting for the user is cancelled and the reason returned.
+async function startCal(cmd: string): Promise<{ run0: number; err: string | null; st: CalStat | null } | string> {
+  try {
+    const r = await link.texts(['SYST:CAL:STAT?', '*CLS', cmd, 'SYST:ERR?', 'SYST:CAL:STAT?'], wait());
+    return { run0: parseCalStat(r[0])?.run ?? 0, err: r[1].startsWith('0,') ? null : r[1], st: parseCalStat(r[2]) };
+  } catch (e) {
+    if (!link.closed) await ctl(['SYST:CAL:ABOR'], wait(), true);
+    return errText(e) || t('failed');
+  }
+}
+
 // Starts one procedure and follows it until the meter is idle again: its last STAT?, or why it never ran. A
 // newer `run` is ours; a start the meter refused itself still counts one and carries its reason.
 async function runCal(cmd: string): Promise<CalStat | string> {
-  const run0 = (await stat())?.run ?? 0;
-  const err = await ctl([cmd], wait(), true);
-  for (;;) {
-    const st = await stat();
+  const start = await startCal(cmd);
+  if (typeof start === 'string') return start;
+  const { run0, err } = start;
+  for (let st = start.st; ; st = await stat()) {
     if (st && st.run > run0) {
       if (st.state === 'IDLE' || err) return st;
       patchRun({ step: st.state, percent: st.percent, values: st.values });
@@ -80,18 +100,16 @@ async function runCal(cmd: string): Promise<CalStat | string> {
   }
 }
 
-// Newest records of `list`, each from an acquisition that started after this call (s0 + 2, as Bode's freshPair).
+// Newest records of `list`, each from an acquisition that started after this call (s0 + 2, as Bode's freshPair):
+// the cheap WAV:SEQ? waits for it, then one read a channel.
 async function freshFrames(list: (0 | 1)[]): Promise<Frame[] | null> {
   const until = performance.now() + wait();
-  const s0 = await untilRecord(until, latestSeq, isOpen);
-  if (s0 === null) return null;
+  const s0 = await seqAtLeast(until, 0, isOpen);
+  if (s0 === null || (await seqAtLeast(until, s0 + 2, isOpen)) === null) return null;
   const out: Frame[] = [];
   for (const i of list) {
-    let f: Frame | null = null;
-    while (!f || f.seq < s0 + 2) {
-      f = await untilRecord(until, (ms) => fetchChannel(i, READ_PTS, ms, true), isOpen);
-      if (!f) return null;
-    }
+    const f = await untilRecord(until, (ms) => fetchChannel(i, READ_PTS, ms, true), isOpen);
+    if (!f) return null;
     out.push(f);
   }
   return out;
@@ -117,13 +135,13 @@ async function onScope<T>(setup: (s: Saved) => string[], body: (s: Saved) => Pro
     if (restore && !link.closed) await putScopeBack(restore, wait());
   }
 }
-const means = async (list: (0 | 1)[]) => (await freshFrames(list))?.map(frameMean) ?? null;
+// A failed read is a missing number, never a failed run.
+const means = async (list: (0 | 1)[]) => (await freshFrames(list).catch(() => null))?.map(frameMean) ?? null;
 
 const probeOf = (s: Saved, ch: 0 | 1) => num(ch ? s.p2 : s.p1) || 1;
 
 function track(job: Promise<void>) {
-  active = job.catch((e) => { if (!link.closed) fail(t('Calibration: {err}', { err: errText(e) })); })
-    .then(readStored).catch(() => {}).finally(() => patchCal({ run: null }));
+  active = job.catch((e) => { if (!link.closed) fail(t('Calibration: {err}', { err: errText(e) })); }).finally(() => patchCal({ run: null }));
 }
 
 const startRun = (run: Omit<CalRun, 'step' | 'percent' | 'values' | 'note'>) => {
@@ -140,10 +158,10 @@ export function startGain(ch: 0 | 1, vdivMv: number, vref: number) {
 
 async function gainRun(ch: 0 | 1, vdivMv: number, vref: number) {
   const done = (r: GainResult) => patchCal({ gain: { ...get().cal.gain, [cellKey(ch, vdivMv)]: r } });
-  // The meter calibrates a physical input; under Swap CH1/CH2 the panel's CH1 is its CH2 (Link.swapped).
-  const st = await runCal(`SYST:CAL:GAIN ${(link.swapped ? 1 - ch : ch) + 1},${vdivMv / 1000},${vref}`);
+  const st = await runCal(`SYST:CAL:GAIN ${input(ch)},${vdivMv / 1000},${vref}`);
   if (typeof st === 'string') return done({ error: st });
   if (st.result !== 'COMPLETE') return done({ error: saveRefused ? t('the meter refused Save: nothing saved') : resultText(st) });
+  await readStored([{ ch, mv: vdivMv }], false);
   const before = gainBefore(st.values[0], st.values[1]);
   patchRun({ step: 'CHECK' });
   // The reference, then the grounded tip, at the calibrated range and one setup: their difference cancels the
@@ -166,18 +184,21 @@ export function startZero() {
   if (startRun({ ch: null, vdivMv: 0, vref: 0 })) track(zeroRun());
 }
 
+// One setup for the run and both readings: the meter puts back the setup it found when its zero ends.
 async function zeroRun() {
   const list = chans(), done = (r: ZeroResult) => patchCal({ zero: r });
-  const setup = () => list.flatMap((i) => [`CHAN${i + 1}:COUP DC`, `CHAN${i + 1}:OFFS 0`]);
-  const read = () => onScope(setup, async (saved) => ({ saved, m: await means(list) }));
-  const volts = (r: Awaited<ReturnType<typeof read>>) => list.map((_, k) => r?.m?.[k]?.mean ?? NaN);
-  const first = await read();
+  const volts = (m: { mean: number }[] | null) => list.map((_, k) => m?.[k]?.mean ?? NaN);
+  const r = await onScope(() => list.flatMap((i) => [`CHAN${i + 1}:COUP DC`, `CHAN${i + 1}:OFFS 0`]), async (saved) => {
+    const before = await means(list), st = await runCal('SYST:CAL:ZERO HARD');
+    return { saved, before, st, after: typeof st !== 'string' && st.result === 'COMPLETE' ? await means(list) : null };
+  });
+  if (!r) return done({ error: t('failed') });
+  if (typeof r.st === 'string') return done({ error: r.st });
+  if (r.st.result !== 'COMPLETE') return done({ error: resultText(r.st) });
+  await readStored([], true);
   // The user's V/div (as displayed, probe included) the means were read at.
-  const at = list.map((i) => (first ? `${fmtVolt(num(i ? first.saved.s2 : first.saved.s1))}/div` : '?'));
-  const st = await runCal('SYST:CAL:ZERO HARD');
-  if (typeof st === 'string') return done({ error: st });
-  if (st.result !== 'COMPLETE') return done({ error: resultText(st) });
-  done({ at, before: volts(first), after: volts(await read()) });
+  const at = list.map((i) => `${fmtVolt(num(i ? r.saved.s2 : r.saved.s1))}/div`);
+  done({ at, before: volts(r.before), after: volts(r.after) });
 }
 
 async function calCmd(cmd: string) {
@@ -190,7 +211,10 @@ export function calCheck(go: boolean) { const g = checkGo; checkGo = null; g?.(g
 export const calProceed = () => void calCmd('SYST:CAL:GAIN:PROC');
 export const calCancel = () => void calCmd('SYST:CAL:ABOR');
 export async function calSave() {
-  if (!(await ctl(['SYST:CAL:GAIN:SAVE'], wait(), true))) return;
+  const err = await ctl(['SYST:CAL:GAIN:SAVE'], wait(), true);
+  if (!err) return;
+  // No answer is no refusal: the run's STAT? then shows whether it saved.
+  if (!err.startsWith('-')) return patchRun({ note: err });
   saveRefused = true;
   patchRun({ note: t('The meter refused Save. Cancel leaves the gain as it was.') });
 }

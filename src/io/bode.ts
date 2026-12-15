@@ -147,16 +147,16 @@ export async function untilRecord<T>(until: number, read: (timeout: number) => P
 }
 
 // Sequence of the newest complete record, without reading its data (PRE? leases it, SEQ? names it).
-export async function latestSeq(timeout: number) {
+async function latestSeq(timeout: number) {
   const [pre, seq] = await wavRun(['WAV:SOUR CHAN1', 'WAV:POIN 0', 'WAV:PRE?', 'WAV:SEQ?'], timeout);
   if (!Number.isFinite(num(seq.text ?? ''))) throw new Error(`preamble "${pre.text}"`);
   return num(seq.text ?? '');
 }
 
 // CH1's newest record once its sequence is at least `min`; null at the deadline or on stop.
-async function seqAtLeast(until: number, min: number) {
+export async function seqAtLeast(until: number, min: number, go = sweeping) {
   for (;;) {
-    const s = await untilRecord(until, latestSeq);
+    const s = await untilRecord(until, latestSeq, go);
     if (s === null || s >= min) return s;
   }
 }
