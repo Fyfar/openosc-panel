@@ -171,19 +171,16 @@ function LinkStatus() {
 }
 
 function MoreMenu() {
-  const fw = useDev((s) => s.idn?.fw), lease = useDev((s) => s.lease), mode = useDev((s) => s.mode), via = useDev((s) => s.via);
+  const fw = useDev((s) => s.idn?.fw), lease = useDev((s) => s.lease), mode = useDev((s) => s.mode);
   return (
     <Menu id="more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-60 text-sm">
       <MenuItem onClick={() => void io.deviceInfo()}><Info size={14} /> {t('Device info & diagnostics')}</MenuItem>
       {fwHas(fw, 'desktop')
         ? <MenuItem disabled={lease !== null} onClick={() => void io.openFiles()}><FolderOpen size={14} /> {t('Files (screenshots, logs…)')}</MenuItem>
         : <MenuItem disabled><FolderOpen size={14} /> {t('Files: needs firmware {fw}', { fw: FW.desktop })}</MenuItem>}
-      {/* Below FW.calQuery a calibration run starves the Wireless Module of the meter (no SCPI reply until it ends): USB only. */}
-      {mode === 'scope' && (!fwHas(fw, 'v023')
-        ? <MenuItem disabled><Ruler size={14} /> {t('Scope calibration: needs firmware {fw}', { fw: FW.v023 })}</MenuItem>
-        : via !== 'usb' && !fwHas(fw, 'calQuery')
-          ? <MenuItem disabled><Ruler size={14} /> {t('Scope calibration: connect over USB')}</MenuItem>
-          : <MenuItem disabled={lease !== null} onClick={() => void io.openCal()}><Ruler size={14} /> {t('Scope calibration')}</MenuItem>)}
+      {mode === 'scope' && (!fwHas(fw, 'cal')
+        ? <MenuItem disabled><Ruler size={14} /> {t('Scope calibration: needs firmware {fw}', { fw: FW.cal })}</MenuItem>
+        : <MenuItem disabled={lease !== null} onClick={() => void io.openCal()}><Ruler size={14} /> {t('Scope calibration')}</MenuItem>)}
       <MenuItem danger onClick={() => void io.disconnect()}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
     </Menu>
   );

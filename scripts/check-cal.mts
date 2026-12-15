@@ -73,7 +73,7 @@ const scopeAnswer = (cmd: string): string | Uint8Array | null => {
   return null;
 };
 const dev = fakePort((cmd) => cal.answer(cmd) ?? scopeAnswer(cmd));
-useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, model: 'ZT703S', link: 'connected', mode: 'gen', lease: null });
+useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.23.28' }, model: 'ZT703S', link: 'connected', mode: 'gen', lease: null });
 await link.open(dev.port);
 const st = () => useDev.getState();
 const gain = (ch: 0 | 1, mv: number) => st().cal.gain[cellKey(ch, mv)] as (GainResult & { error?: string }) | undefined;
@@ -83,6 +83,8 @@ const saved0 = { ...scope };
 cal.c.remote = true;
 await openCal();
 assert.ok(!cal.c.remote && st().lease === 'cal', 'open: Remote off, lease held');
+assert.equal(st().cal.stored?.zero, 'FACT', 'open: the zero in force read');
+assert.equal(st().cal.stored?.gain[cellKey(0, 20)], 1, 'open: a range never calibrated reads 1');
 let mark = dev.written.length;
 startGain(0, 1000, 3.3);
 await until(() => st().cal.run?.step === 'WAIT', 'gain: ground measured, waits for the reference', 4000);
@@ -103,7 +105,8 @@ assert.ok(dev.written.slice(mark).includes('SYST:CAL:GAIN 1,1,3.3'), 'start: cha
 assert.ok(dev.written.slice(mark).includes('CHAN1:SCAL 1') && dev.written.slice(mark).includes('CHAN1:OFFS 0'), 'after-read at 1 V/div, centred');
 assert.equal(during, 0, 'no waveform read while a run held the scope');
 for (const k of ['CHAN1:SCAL', 'CHAN1:COUP', 'CHAN1:OFFS', 'TIM:SCAL', 'TRIG:SWE', 'TRIG:STAT', 'CHAN2:DISP']) assert.equal(scope[k], saved0[k], `scope put back: ${k}`);
-assert.ok(!dev.written.slice(mark).some((c) => /^(WAV:FRAM|WAV:VIEW|WAV:MEAS|\*IDN|SYST:WIRE|ACQ:STAT)/.test(c)), 'no live-view or watch reads while open');
+// ACQ:STAT? is not in the list: on 0.22+ it is also the after-check's own grouped settings read (readSaved).
+assert.ok(!dev.written.slice(mark).some((c) => /^(WAV:FRAM|WAV:VIEW|WAV:MEAS|\*IDN|SYST:WIRE)/.test(c)), 'no live-view or watch reads while open');
 
 // Ground check skipped: saved, no after number.
 startGain(0, 1000, 3.3);
@@ -119,7 +122,7 @@ assert.ok((gain(0, 1000) as { after: null }).after === null && !('error' in gain
 // Off the code window: the meter's -222 in the cell, nothing run.
 const run0 = cal.c.run;
 startGain(0, 500, 3.3);
-await until(() => !!gain(0, 500), 'refused start: a result');
+await until(() => !!gain(0, 500) && !st().cal.run, 'refused start: a result');
 assert.match(gain(0, 500)!.error ?? '', /does not fit/, '-222: the reference does not fit');
 assert.equal(cal.c.run, run0, '-222: no run on the meter');
 
@@ -132,7 +135,7 @@ await until(() => st().cal.run?.step === 'REVIEW', 'refused save: review', 4000)
 await calSave();
 assert.ok(st().cal.run?.note, 'Save refused: a note in the run');
 calCancel();
-await until(() => !!gain(0, 2000), 'refused save: result after Cancel', 4000);
+await until(() => !!gain(0, 2000) && !st().cal.run, 'refused save: result after Cancel', 4000);
 assert.match(gain(0, 2000)!.error ?? '', /refused Save/, 'refused Save: nothing saved');
 cal.c.refuseSave = false;
 
@@ -161,7 +164,7 @@ level[0] = 0.031;
 startZero();
 await until(() => st().cal.run?.percent !== undefined && cal.c.state === 'RUN', 'zero runs', 4000);
 level[0] = 0.002;
-await until(() => !!st().cal.zero, 'zero: result', 8000);
+await until(() => !!st().cal.zero && !st().cal.run, 'zero: result', 8000);
 const z = st().cal.zero as { at: string[]; before: number[]; after: number[] };
 assert.ok(Math.abs(z.before[0] - 0.031) < 0.002 && Math.abs(z.after[0] - 0.002) < 0.002, `zero before/after (${z.before[0]}, ${z.after[0]})`);
 assert.equal(z.at[0], '500 mV/div', 'labelled with the V/div read at');
@@ -183,11 +186,8 @@ await closeCal();
 assert.equal(cal.c.result, 'CANCELLED', 'close: the run cancelled');
 assert.equal(cal.c.inForce, inForce, 'close: no gain saved');
 assert.ok(cal.c.remote && st().lease === null, 'close: Remote back on, lease released');
-assert.equal(st().cal.stored, null, 'older firmware: no stored-state queries, cells stay unknown');
-assert.ok(!dev.written.some((c) => /^SYST:CAL:(GAIN|ZERO)\?/.test(c)), 'older firmware: SYST:CAL:GAIN?/ZERO? never sent');
 
-// Firmware with the stored-state queries: read at open (physical input under swap) and again after a run.
-useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.23.28' } });
+// Stored state: read at open (physical input under swap) and again after a run.
 cal.c.gains = { '2,1000': 0.9875, '1,1000': 1.0125 };
 cal.c.enabled = false;
 mark = dev.written.length;

@@ -1,6 +1,6 @@
 // The Scope calibration dialog: the meter's own gain calibration, one channel and range a run, and its Hardware
 // zero, with what each run changed. io holds the link while it is open (openCal/closeCal): no live view meanwhile.
-// A cell shows the meter's stored gain (firmware FW.calQuery; older: "unknown") until a run here gives it a result.
+// A cell shows the meter's stored gain until a run here gives it a result.
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/shallow';
@@ -71,7 +71,7 @@ export function CalDialog() {
 }
 
 // The stored factor is 1 for a range never calibrated: the factory scale.
-const storedText = (g: number | undefined) => (g === undefined ? t('unknown') : g === 1 ? t('factory') : t('stored ×{g}', { g: g.toFixed(4) }));
+const storedText = (g: number | undefined) => (g === undefined ? '—' : g === 1 ? t('factory') : t('stored ×{g}', { g: g.toFixed(4) }));
 
 function gainText(r: GainResult | undefined, stored: number | undefined) {
   if (!r) return storedText(stored);
@@ -96,7 +96,7 @@ function Cell({ result, stored, fits, range, disabled, onCal }: { result?: GainR
 const ZERO_IN_FORCE: Record<string, string> = { HARD: CAL_RESULTS.SHADOWED, SOFT: N_('software zero in force'), FACT: N_('factory zero in force') };
 
 function ZeroRow({ zero, stored, chans, disabled, onRun }: { zero: ZeroResult | null; stored?: string; chans: (0 | 1)[]; disabled: boolean; onRun: () => void }) {
-  const text = !zero ? t(ZERO_IN_FORCE[stored ?? ''] ?? 'unknown') : 'error' in zero ? t('{reason}: the previous zero stays in force', { reason: zero.error })
+  const text = !zero ? (ZERO_IN_FORCE[stored ?? ''] ? t(ZERO_IN_FORCE[stored ?? '']) : '—') : 'error' in zero ? t('{reason}: the previous zero stays in force', { reason: zero.error })
     : chans.map((i) => t('CH{n} {b} → {a} at {at}', { n: i + 1, b: fmtVolt(zero.before[i]), a: zero.after ? fmtVolt(zero.after[i]) : '—', at: zero.at[i] })).join(' · ');
   return (
     <div className="mb-2 flex items-center justify-between gap-2 rounded border border-border p-2 text-xs">
