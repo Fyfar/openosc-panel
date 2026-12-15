@@ -1215,24 +1215,26 @@ await withScope({ fft: false }, async (s) => {
   assert.deepEqual([scopeData.meas[0]?.freq, scopeData.meas[1]?.freq], [1000, 2000], 'each channel its own readout');
 });
 
-// --- a hidden tab over Wi-Fi paces the live loop (nothing is drawn; the module's bandwidth is shared) -------------
+// --- a hidden tab over Wi-Fi paces the live loop and releases each record (a held one pauses the device's display) -
 {
   const doc = globalThis as { document?: { hidden?: boolean } };
   const rate = async (hidden: boolean) => {
-    let n = 0;
+    let n = 0, snaps = 0;
     await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
       link.kind = 'wifi';
       doc.document!.hidden = hidden;
       await sleep(300);
-      const v0 = s.views.length;
+      const v0 = s.views.length, w0 = s.dev.written.length;
       await sleep(1500);
       n = s.views.length - v0;
+      snaps = s.dev.written.slice(w0).filter((c) => c === 'WAV:SNAP').length;
     });
     doc.document!.hidden = false;
-    return n;
+    return [n, snaps];
   };
-  const shown = await rate(false), hidden = await rate(true);
+  const [shown] = await rate(false), [hidden, snaps] = await rate(true);
   assert.ok(hidden > 0 && hidden <= 20 && shown > 2 * hidden, `previews in 1.5 s: ${shown} shown, ${hidden} hidden`);
+  assert.ok(snaps > 0, `hidden: passes let their record go (${snaps} WAV:SNAP, ${hidden} previews)`);
 }
 
 // --- Curve trace: the generator is read first, so a shape changed on the meter's keys (store still TRI from an
