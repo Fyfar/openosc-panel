@@ -242,7 +242,9 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // v023: SYST:CAP? (0.23.3), SYST:WIRE:RSSI? (0.23.5), SYST:DMM:CONT? WARN* (0.23.7),
 // DISP:CONT? POSITION<n> and SYST:SET? "display.swap_channels" (0.23.3); 0.23.0-0.23.6 count as 0.22.
 // rcDec: decoders MAVLink, SBUS, CRSF, DShot and IR RC-5/RC-6 (0.23.20).
-export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20' } as const;
+// calQuery: SYST:CAL:GAIN? / SYST:CAL:ZERO? (bve#597), and a calibration run leaves the Wireless Module its SCPI
+// slot (bve#606). Both landed after 0.23.27; 0.23.28 assumed, not yet released (bench open).
+export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20', calQuery: '0.23.28' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all.
 export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);

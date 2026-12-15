@@ -2,7 +2,7 @@
 // against a fake meter (fakeCal + a small scope): Remote, run following, Save/Cancel, refusals, the after-reading
 // and the scope put back. Run: `npm run check`.
 import { assert, passed } from './assert.mts';
-import { cellKey, frameMean, gainBefore, parseCalStat, refRange, spanCodes, spanFits, type GainResult, type ZeroResult } from '../src/cal.ts';
+import { cellKey, frameMean, gainBefore, parseCalGain, parseCalStat, refRange, spanCodes, spanFits, type GainResult, type ZeroResult } from '../src/cal.ts';
 import { link } from '../src/io/core.ts';
 import { calCancel, calCheck, calProceed, calSave, closeCal, openCal, startGain, startZero } from '../src/io/index.ts';
 import { useDev } from '../src/store.ts';
@@ -15,6 +15,12 @@ assert.equal(parseCalStat('GAIN,RETRY,RUN,40,2')?.state, 'RETRY', 'ground refuse
 assert.ok(Number.isNaN(parseCalStat('GAIN,COMPLETE,COMPLETE,100,4,NAN,1,80')!.values[0]), 'NAN stays NaN');
 assert.equal(parseCalStat('-230,"Data unavailable"'), null, 'an error text is no status');
 assert.equal(parseCalStat(''), null, 'no reply');
+
+// --- SYST:CAL:GAIN? replies (SCPI_DESKTOP.md → Read the current calibration)
+assert.deepEqual(parseCalGain('0.98750001,0'), { gain: 0.98750001, enabled: false }, 'stored factor, factory gain in force');
+assert.deepEqual(parseCalGain('1.00000000,1\n'), { gain: 1, enabled: true }, 'never calibrated, user gain on');
+assert.equal(parseCalGain('NAN'), null, 'bad channel or range');
+assert.equal(parseCalGain('-222,"Data out of range"'), null, 'an error text is no gain');
 
 // --- span window: 26.7 codes a division, 42–108 offered
 assert.ok(Math.abs(spanCodes(3.3, 1, 1000) - 88.1) < 0.1 && spanFits(spanCodes(3.3, 1, 1000)), '3.3 V x1 at 1 V/div: ~88 codes, offered');
@@ -177,6 +183,36 @@ await closeCal();
 assert.equal(cal.c.result, 'CANCELLED', 'close: the run cancelled');
 assert.equal(cal.c.inForce, inForce, 'close: no gain saved');
 assert.ok(cal.c.remote && st().lease === null, 'close: Remote back on, lease released');
+assert.equal(st().cal.stored, null, 'older firmware: no stored-state queries, cells stay unknown');
+assert.ok(!dev.written.some((c) => /^SYST:CAL:(GAIN|ZERO)\?/.test(c)), 'older firmware: SYST:CAL:GAIN?/ZERO? never sent');
+
+// Firmware with the stored-state queries: read at open (physical input under swap) and again after a run.
+useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.23.28' } });
+cal.c.gains = { '2,1000': 0.9875, '1,1000': 1.0125 };
+cal.c.enabled = false;
+mark = dev.written.length;
+await openCal();
+const stored = () => st().cal.stored!;
+assert.equal(stored().zero, 'HARD', 'stored: the zero in force (after the zero run above)');
+assert.equal(stored().enabled, false, 'stored: user gain off');
+assert.equal(stored().gain[cellKey(0, 1000)], 0.9875, 'stored under swap: the panel\'s CH1 reads the meter\'s input 2');
+assert.equal(stored().gain[cellKey(1, 1000)], 1.0125, 'stored under swap: the panel\'s CH2 reads input 1');
+assert.equal(Object.keys(stored().gain).length, 22, 'stored: all 11 ranges of both channels');
+assert.ok(dev.written.slice(mark).includes('SYST:CAL:GAIN? 2,2.5') && dev.written.slice(mark).includes('SYST:CAL:GAIN? 1,0.02'), 'ranges sent as V/div at the input');
+link.swapped = false;
+cal.c.enabled = true;
+cal.c.proposed = 0.991;
+startGain(1, 2000, 3.3);
+await until(() => st().cal.run?.step === 'WAIT', 'stored: waits', 4000);
+calProceed();
+await until(() => st().cal.run?.step === 'REVIEW', 'stored: review', 4000);
+await calSave();
+await until(() => st().cal.run?.step === 'GROUND', 'stored: asks for the ground', 8000);
+calCheck(false);
+await until(() => !st().cal.run, 'stored: done', 8000);
+assert.equal(stored().gain[cellKey(1, 2000)], 0.991, 'stored: re-read after a saved run');
+assert.equal(stored().enabled, true, 'stored: re-read picks up the switch');
+await closeCal();
 
 await link.close();
 passed('check-cal');

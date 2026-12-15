@@ -1,4 +1,4 @@
-// Scope calibration without SCPI: the meter's SYST:CAL:STAT? reply, which ranges a reference fits, and the
+// Scope calibration without SCPI: the meter's SYST:CAL:STAT? and stored-calibration replies, which ranges a reference fits, and the
 // before/after numbers (firmware 0.23.1+, its docs/SCPI_DESKTOP.md → Scope calibration).
 import type { Frame } from './frame';
 import { N_ } from './i18n';
@@ -10,6 +10,13 @@ export function parseCalStat(text: string): CalStat | null {
   const f = text.trim().split(',');
   if (f.length < 5 || !Number.isFinite(+f[3]) || !Number.isFinite(+f[4])) return null;
   return { kind: f[0], state: f[1], result: f[2], percent: +f[3], run: +f[4], values: f.slice(5).map(Number) };
+}
+
+// SYST:CAL:GAIN? <ch>,<V/div>: `gain,enabled` (1 for a range never calibrated; `enabled` is one switch for every
+// range of both channels, off = factory gain in force). NAN (bad channel or range) → null.
+export function parseCalGain(text: string): { gain: number; enabled: boolean } | null {
+  const [g, e] = text.trim().split(',');
+  return Number.isFinite(+g) && (e === '0' || e === '1') ? { gain: +g, enabled: e === '1' } : null;
 }
 
 // ADC codes a division (measured on the bench). The meter takes 40–110 codes from its factory scale; 2 codes in from each
@@ -48,6 +55,8 @@ export type GainResult = { before: number; after: number | null; volts: number |
 export type ZeroResult = { at: string[]; before: number[]; after: number[] | null } | { error: string };
 // step: the meter's state (RUN, WAIT, RETRY, REVIEW) or the panel's after-check (CHECK, GROUND, CHECK_GND).
 export type CalRun = { ch: 0 | 1 | null; vdivMv: number; vref: number; step: string; percent: number; values: number[]; note: string | null };
-export type CalView = { run: CalRun | null; gain: Record<string, GainResult>; zero: ZeroResult | null };
-export const CAL_NONE: CalView = { run: null, gain: {}, zero: null };
+// What the meter holds (SYST:CAL:ZERO? HARD/SOFT/FACT, SYST:CAL:GAIN? per cellKey); null on firmware without the queries.
+type CalStored = { zero: string; gain: Record<string, number>; enabled: boolean };
+export type CalView = { run: CalRun | null; gain: Record<string, GainResult>; zero: ZeroResult | null; stored: CalStored | null };
+export const CAL_NONE: CalView = { run: null, gain: {}, zero: null, stored: null };
 export const cellKey = (ch: 0 | 1, vdivMv: number) => `${ch}:${vdivMv}`;

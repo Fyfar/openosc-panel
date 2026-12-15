@@ -1,13 +1,13 @@
 // The Scope calibration dialog: the meter's own gain calibration, one channel and range a run, and its Hardware
 // zero, with what each run changed. io holds the link while it is open (openCal/closeCal): no live view meanwhile.
-// The meter can't report the calibration in force, so a cell reads "unknown" until a run here gives it a result.
+// A cell shows the meter's stored gain (firmware FW.calQuery; older: "unknown") until a run here gives it a result.
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/shallow';
-import { cellKey, refRange, spanCodes, spanFits, type CalRun, type GainResult, type ZeroResult } from '../cal';
+import { CAL_RESULTS, cellKey, refRange, spanCodes, spanFits, type CalRun, type GainResult, type ZeroResult } from '../cal';
 import { oneInput, VDIV_MV } from '../device';
 import { fmtVolt, parseSI } from '../format';
-import { t } from '../i18n';
+import { N_, t } from '../i18n';
 import * as io from '../io';
 import { useDev } from '../store';
 import { Btn, Modal, SiField } from '../ui';
@@ -48,8 +48,9 @@ export function CalDialog() {
       <p className="mb-3 text-xs text-muted">{t('Measure the reference with a good multimeter first. The after-check reads the same reference: it shows the correction landed, not absolute accuracy.')}</p>
       {prep && <PrepPanel prep={prep} vref={vref} one={chans.length === 1} onStart={start} onBack={() => setPrep(null)} />}
       {cal.run && <RunPanel run={cal.run} />}
+      {cal.stored && !cal.stored.enabled && <p className="mb-2 text-xs text-amber">{t('User gain is off on the meter: factory gain is in force.')}</p>}
       <div className="overflow-auto">
-        <ZeroRow zero={cal.zero} chans={chans} disabled={!idle} onRun={() => setPrep({ ch: null, vdivMv: 0 })} />
+        <ZeroRow zero={cal.zero} stored={cal.stored?.zero} chans={chans} disabled={!idle} onRun={() => setPrep({ ch: null, vdivMv: 0 })} />
         <table className="w-full text-xs">
           <thead><tr className="text-left text-muted"><th className="py-1 font-normal">{t('V/div at the input')}</th>{chans.map((i) => <th key={i} className="py-1 font-normal">CH{i + 1}</th>)}</tr></thead>
           <tbody>
@@ -57,7 +58,7 @@ export function CalDialog() {
               <tr key={mv} className="border-t border-border">
                 <td className="py-1 pr-2 font-mono">{perDiv(mv)}</td>
                 {chans.map((ch) => (
-                  <Cell key={ch} result={cal.gain[cellKey(ch, mv)]} fits={spanFits(spanCodes(vref, probes[ch], mv))} range={refRange(probes[ch], mv)}
+                  <Cell key={ch} result={cal.gain[cellKey(ch, mv)]} stored={cal.stored?.gain[cellKey(ch, mv)]} fits={spanFits(spanCodes(vref, probes[ch], mv))} range={refRange(probes[ch], mv)}
                     disabled={!idle} onCal={() => setPrep({ ch, vdivMv: mv })} />
                 ))}
               </tr>
@@ -69,18 +70,21 @@ export function CalDialog() {
   );
 }
 
-function gainText(r: GainResult | undefined) {
-  if (!r) return t('unknown');
+// The stored factor is 1 for a range never calibrated: the factory scale.
+const storedText = (g: number | undefined) => (g === undefined ? t('unknown') : g === 1 ? t('factory') : t('stored ×{g}', { g: g.toFixed(4) }));
+
+function gainText(r: GainResult | undefined, stored: number | undefined) {
+  if (!r) return storedText(stored);
   if ('error' in r) return r.error;
   const after = r.clipped ? t('clipped') : r.after === null || r.volts === null ? '—' : `${pct(r.after)} (${fmtVolt(r.volts)})`;
   return t('before {b} → after {a}', { b: pct(r.before), a: after });
 }
 
-function Cell({ result, fits, range, disabled, onCal }: { result?: GainResult; fits: boolean; range: number[]; disabled: boolean; onCal: () => void }) {
+function Cell({ result, stored, fits, range, disabled, onCal }: { result?: GainResult; stored?: number; fits: boolean; range: number[]; disabled: boolean; onCal: () => void }) {
   return (
     <td className="py-1 pr-2">
       <div className="flex items-center justify-between gap-2">
-        <span className={result && 'error' in result ? 'text-amber' : result ? 'text-fg' : 'text-muted'}>{gainText(result)}</span>
+        <span className={result && 'error' in result ? 'text-amber' : result ? 'text-fg' : 'text-muted'}>{gainText(result, stored)}</span>
         {fits
           ? <Btn onClick={onCal} disabled={disabled}>{t('Calibrate')}</Btn>
           : <span className="text-muted" title={t('A reference in this window fits the range')}>{t('needs {lo}–{hi}', { lo: fmtVolt(range[0]), hi: fmtVolt(range[1]) })}</span>}
@@ -89,8 +93,10 @@ function Cell({ result, fits, range, disabled, onCal }: { result?: GainResult; f
   );
 }
 
-function ZeroRow({ zero, chans, disabled, onRun }: { zero: ZeroResult | null; chans: (0 | 1)[]; disabled: boolean; onRun: () => void }) {
-  const text = !zero ? t('unknown') : 'error' in zero ? t('{reason}: the previous zero stays in force', { reason: zero.error })
+const ZERO_IN_FORCE: Record<string, string> = { HARD: CAL_RESULTS.SHADOWED, SOFT: N_('software zero in force'), FACT: N_('factory zero in force') };
+
+function ZeroRow({ zero, stored, chans, disabled, onRun }: { zero: ZeroResult | null; stored?: string; chans: (0 | 1)[]; disabled: boolean; onRun: () => void }) {
+  const text = !zero ? t(ZERO_IN_FORCE[stored ?? ''] ?? 'unknown') : 'error' in zero ? t('{reason}: the previous zero stays in force', { reason: zero.error })
     : chans.map((i) => t('CH{n} {b} → {a} at {at}', { n: i + 1, b: fmtVolt(zero.before[i]), a: zero.after ? fmtVolt(zero.after[i]) : '—', at: zero.at[i] })).join(' · ');
   return (
     <div className="mb-2 flex items-center justify-between gap-2 rounded border border-border p-2 text-xs">

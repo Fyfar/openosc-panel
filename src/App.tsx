@@ -178,10 +178,10 @@ function MoreMenu() {
       {fwHas(fw, 'desktop')
         ? <MenuItem disabled={lease !== null} onClick={() => void io.openFiles()}><FolderOpen size={14} /> {t('Files (screenshots, logs…)')}</MenuItem>
         : <MenuItem disabled><FolderOpen size={14} /> {t('Files: needs firmware {fw}', { fw: FW.desktop })}</MenuItem>}
-      {/* A calibration run starves the Wireless Module of the meter (no SCPI reply until it ends): USB only. */}
+      {/* Below FW.calQuery a calibration run starves the Wireless Module of the meter (no SCPI reply until it ends): USB only. */}
       {mode === 'scope' && (!fwHas(fw, 'v023')
         ? <MenuItem disabled><Ruler size={14} /> {t('Scope calibration: needs firmware {fw}', { fw: FW.v023 })}</MenuItem>
-        : via !== 'usb'
+        : via !== 'usb' && !fwHas(fw, 'calQuery')
           ? <MenuItem disabled><Ruler size={14} /> {t('Scope calibration: connect over USB')}</MenuItem>
           : <MenuItem disabled={lease !== null} onClick={() => void io.openCal()}><Ruler size={14} /> {t('Scope calibration')}</MenuItem>)}
       <MenuItem danger onClick={() => void io.disconnect()}><LogOut size={14} /> {t('Disconnect')}</MenuItem>

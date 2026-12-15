@@ -1,9 +1,9 @@
 // The Scope calibration dialog's device side: the meter's own SYST:CAL procedures followed through
 // SYST:CAL:STAT?, and the panel's before/after readings. index.ts holds the lease ('cal') from open to close, so
 // nothing else talks to the meter meanwhile: a waveform read pending while a run holds the scope stalls the
-// meter's one-command queue. USB only (App's menu): a run starves the Wireless Module of SCPI until it ends.
-import { CAL_NONE, CAL_RESULTS, cellKey, frameMean, gainBefore, parseCalStat, type CalRun, type CalStat, type CalView, type GainResult, type ZeroResult } from '../cal';
-import { fwHas, MODELS, oneInput } from '../device';
+// meter's one-command queue. Below FW.calQuery USB only (App's menu): a run starves the Wireless Module of SCPI until it ends.
+import { CAL_NONE, CAL_RESULTS, cellKey, frameMean, gainBefore, parseCalGain, parseCalStat, type CalRun, type CalStat, type CalView, type GainResult, type ZeroResult } from '../cal';
+import { fwHas, MODELS, oneInput, VDIV_MV } from '../device';
 import type { Frame } from '../frame';
 import { fmtVolt } from '../format';
 import { t } from '../i18n';
@@ -30,6 +30,24 @@ export async function calBegin() {
   set({ cal: CAL_NONE });
   remoteWas = on(await link.q('SYST:REM?', wait()).catch(() => '0'));
   if (remoteWas && !(await ctl(['SYST:REM OFF'], wait()))) set({ remote: false });
+  await readStored();
+}
+
+// The zero in force and every range's stored gain, in one batch: at open and after each run.
+async function readStored() {
+  if (!fwHas(get().idn?.fw, 'calQuery') || !isOpen()) return;
+  const cells = chans().flatMap((ch) => VDIV_MV.map((mv) => ({ ch, mv })));
+  // The meter's input, as gainRun: under Swap CH1/CH2 the panel's CH1 is its CH2 (Link swaps only CHANn).
+  const lines = ['SYST:CAL:ZERO?', ...cells.map(({ ch, mv }) => `SYST:CAL:GAIN? ${(link.swapped ? 1 - ch : ch) + 1},${mv / 1000}`)];
+  const r = await link.run(lines, wait()).catch(() => null);
+  if (!r) return;
+  const gain: Record<string, number> = {};
+  let enabled = false;
+  cells.forEach(({ ch, mv }, k) => {
+    const g = parseCalGain(r[k + 1]?.text ?? '');
+    if (g) { gain[cellKey(ch, mv)] = g.gain; enabled = g.enabled; }
+  });
+  patchCal({ stored: { zero: r[0]?.text?.trim() ?? '', gain, enabled } });
 }
 
 // A run still going is cancelled on the meter (the previous correction stays), then the scope put back.
@@ -104,7 +122,8 @@ const means = async (list: (0 | 1)[]) => (await freshFrames(list))?.map(frameMea
 const probeOf = (s: Saved, ch: 0 | 1) => num(ch ? s.p2 : s.p1) || 1;
 
 function track(job: Promise<void>) {
-  active = job.catch((e) => { if (!link.closed) fail(t('Calibration: {err}', { err: errText(e) })); }).finally(() => patchCal({ run: null }));
+  active = job.catch((e) => { if (!link.closed) fail(t('Calibration: {err}', { err: errText(e) })); })
+    .then(readStored).catch(() => {}).finally(() => patchCal({ run: null }));
 }
 
 const startRun = (run: Omit<CalRun, 'step' | 'percent' | 'values' | 'note'>) => {

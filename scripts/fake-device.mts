@@ -226,18 +226,23 @@ export function fakeDecoder(block: (b: Uint8Array) => Uint8Array) {
 // ground (RUN for `c.ticks` STAT? polls), then WAIT → PROC → REVIEW → SAVE → COMPLETE, ABOR anywhere → CANCELLED;
 // ZERO HARD runs to COMPLETE (or `c.zeroResult`). REVIEW/COMPLETE report the gain in force before the run (`was`). `c.refuseSave`: SAVE answers -221 and stays in REVIEW;
 // `c.retry`: the first ground reading is refused (RETRY, PROC measures ground again).
+// Stored state (0.23.28): SYST:CAL:GAIN? <ch>,<V/div> → `gain,enabled` from `c.gains` (`ch,mV`; 1 when never saved),
+// NAN + -222 off the 11 ranges; SYST:CAL:ZERO? → `c.zero` (HARD after a completed zero).
 // `answer` returns undefined for anything else; SYST:ERR? only after a SYST:CAL or SYST:REM command.
 export function fakeCal() {
   const c = {
     remote: false, kind: 'NONE', state: 'IDLE', result: 'NONE', run: 0, left: 0, ticks: 2, probe: 1, phase: 'ground', retry: false,
     proposed: 0.982, inForce: 1, was: 1, span: 0, refuseSave: false, zeroResult: 'COMPLETE', err: null as string | null, saved: [] as string[],
+    cell: '', gains: {} as Record<string, number>, enabled: true, zero: 'FACT',
   };
+  const RANGES = [20, 40, 50, 100, 200, 500, 1000, 2000, 2500, 5000, 10000];
   const begin = (kind: string) => { c.kind = kind; c.state = 'RUN'; c.result = 'RUN'; c.run++; c.left = c.ticks; c.phase = 'ground'; c.was = c.inForce; };
-  const end = (result: string) => { c.state = 'IDLE'; c.result = result; };
+  const end = (result: string) => { c.state = 'IDLE'; c.result = result; if (c.kind === 'HZERO' && result === 'COMPLETE') c.zero = 'HARD'; };
   const start = (cmd: string, arg: string) => {
     if (c.remote || c.state !== 'IDLE') return '-221,"Settings conflict"';
     if (cmd === 'SYST:CAL:ZERO') { begin('HZERO'); return null; }
-    const [, vdiv, vref] = arg.split(',').map(Number);
+    const [ch, vdiv, vref] = arg.split(',').map(Number);
+    c.cell = `${ch},${Math.round(vdiv * 1000)}`;
     c.span = (Math.abs(vref) / c.probe / vdiv) * 26.7;
     if (c.span < 40 || c.span > 110) return '-222,"Data out of range"';
     begin('GAIN');
@@ -253,6 +258,7 @@ export function fakeCal() {
     }
     if (cmd !== 'SYST:CAL:GAIN:SAVE' || c.state !== 'REVIEW' || c.refuseSave) return '-221,"Settings conflict"';
     c.saved.push(`${c.proposed}`);
+    c.gains[c.cell] = c.proposed;
     c.inForce = c.proposed;
     end('COMPLETE');
     return null;
@@ -272,6 +278,12 @@ export function fakeCal() {
     if (cmd === 'SYST:CAL:STAT?') return poll();
     if (cmd === 'SYST:REM?') return c.remote ? '1' : '0';
     if (cmd.startsWith('SYST:REM ')) { c.remote = /ON|1/.test(cmd.slice(9)); c.err = '0,"No error"'; return null; }
+    if (cmd === 'SYST:CAL:ZERO?') return c.zero;
+    if (cmd.startsWith('SYST:CAL:GAIN? ')) {
+      const [ch, v] = cmd.slice(15).split(',').map(Number), mv = Math.round(v * 1000);
+      if ((ch !== 1 && ch !== 2) || !RANGES.includes(mv)) { c.err = '-222,"Data out of range"'; return 'NAN'; }
+      return `${(c.gains[`${ch},${mv}`] ?? 1).toFixed(8)},${c.enabled ? 1 : 0}`;
+    }
     if (!cmd.startsWith('SYST:CAL:')) return undefined;
     const sp = cmd.indexOf(' '), head = sp < 0 ? cmd : cmd.slice(0, sp);
     const e = head === 'SYST:CAL:GAIN' || head === 'SYST:CAL:ZERO' ? start(head, cmd.slice(sp + 1)) : step(head);
