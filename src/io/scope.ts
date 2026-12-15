@@ -451,11 +451,14 @@ async function livePass(st: Live) {
   if (!st.preview) await readHeld(st, got, complete, readUnder);
   if (!chans.length) await sleep(300);
   if (get().scopeStatus.stat === 'STOP') await nap(250); // nothing new is coming
-  else if (hiddenOverAir()) await sleep(HIDDEN_PASS_MS);
+  else if (hiddenOverAir()) {
+    if (!st.preview) await link.run(['WAV:SNAP']); // a held record pauses the device's capture and display
+    await sleep(HIDDEN_PASS_MS);
+  }
 }
 
-// A hidden tab draws nothing: over Wi-Fi / BLE the loop leaves the module's link alone between passes. Readouts and
-// statistics keep coming, slower (Chrome runs this timer about once a second when hidden). USB: full rate.
+// A hidden tab draws nothing: over Wi-Fi / BLE the loop lets the record go and leaves the module's link alone between
+// passes. Readouts and statistics keep coming, slower (Chrome runs this timer about once a second when hidden). USB: full rate.
 const HIDDEN_PASS_MS = 250;
 const hiddenOverAir = () => wireless() && typeof document !== 'undefined' && document.hidden === true;
 
