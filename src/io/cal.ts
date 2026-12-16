@@ -68,6 +68,7 @@ export async function calEnd() {
 }
 
 const stat = async () => parseCalStat(await link.q('SYST:CAL:STAT?', wait()).catch(() => ''));
+// A start's refusals: -221 is a menu, panel or dialog open on the meter (or its DMM screen), -222 the window.
 const refusal = (err: string) =>
   err.startsWith('-222') ? t('the reference does not fit this range') : err.startsWith('-221') ? t('refused: close menus on the meter and try again') : err;
 const resultText = (st: CalStat) => t(CAL_RESULTS[st.result] ?? st.result);
@@ -201,9 +202,10 @@ async function zeroRun() {
   done({ at, before: volts(r.before), after: volts(r.after) });
 }
 
+// PROC's -221 is no menu: the meter is past that step (its own Cancel row), which the next STAT? shows.
 async function calCmd(cmd: string) {
   const err = await ctl([cmd], wait(), true);
-  if (err) patchRun({ note: refusal(err) });
+  if (err && !err.startsWith('-221')) patchRun({ note: err });
   return err;
 }
 // The after-check: true once the tip is grounded, false to skip it.

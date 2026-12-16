@@ -225,13 +225,13 @@ export function fakeDecoder(block: (b: Uint8Array) => Uint8Array) {
 // Remote or while one runs (-221) and off the 40–110 code window (-222, at the probe `c.probe`); GAIN measures
 // ground (RUN for `c.ticks` STAT? polls), then WAIT → PROC → REVIEW → SAVE → COMPLETE, ABOR anywhere → CANCELLED;
 // ZERO HARD runs to COMPLETE (or `c.zeroResult`). REVIEW/COMPLETE report the gain in force before the run (`was`). `c.refuseSave`: SAVE answers -221 and stays in REVIEW;
-// `c.retry`: the first ground reading is refused (RETRY, PROC measures ground again).
+// `c.menu`: a menu open on the meter refuses every start (-221). `c.retry`: the first ground reading is refused (RETRY, PROC measures ground again).
 // Stored state (0.23.28): SYST:CAL:GAIN? <ch>,<V/div> → `gain,enabled` from `c.gains` (`ch,mV`; 1 when never saved),
 // NAN + -222 off the 11 ranges; SYST:CAL:ZERO? → `c.zero` (HARD after a completed zero).
 // `answer` returns undefined for anything else; SYST:ERR? only after a SYST:CAL or SYST:REM command.
 export function fakeCal() {
   const c = {
-    remote: false, kind: 'NONE', state: 'IDLE', result: 'NONE', run: 0, left: 0, ticks: 2, probe: 1, phase: 'ground', retry: false,
+    remote: false, menu: false, kind: 'NONE', state: 'IDLE', result: 'NONE', run: 0, left: 0, ticks: 2, probe: 1, phase: 'ground', retry: false,
     proposed: 0.982, inForce: 1, was: 1, span: 0, refuseSave: false, zeroResult: 'COMPLETE', err: null as string | null, saved: [] as string[],
     cell: '', gains: {} as Record<string, number>, enabled: true, zero: 'FACT',
   };
@@ -239,7 +239,7 @@ export function fakeCal() {
   const begin = (kind: string) => { c.kind = kind; c.state = 'RUN'; c.result = 'RUN'; c.run++; c.left = c.ticks; c.phase = 'ground'; c.was = c.inForce; };
   const end = (result: string) => { c.state = 'IDLE'; c.result = result; if (c.kind === 'HZERO' && result === 'COMPLETE') c.zero = 'HARD'; };
   const start = (cmd: string, arg: string) => {
-    if (c.remote || c.state !== 'IDLE') return '-221,"Settings conflict"';
+    if (c.remote || c.menu || c.state !== 'IDLE') return '-221,"Settings conflict"';
     if (cmd === 'SYST:CAL:ZERO') { begin('HZERO'); return null; }
     const [ch, vdiv, vref] = arg.split(',').map(Number);
     c.cell = `${ch},${Math.round(vdiv * 1000)}`;

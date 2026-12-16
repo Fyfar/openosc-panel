@@ -130,6 +130,19 @@ await until(() => !!gain(0, 500) && !st().cal.run, 'refused start: a result');
 assert.match(gain(0, 500)!.error ?? '', /does not fit/, '-222: the reference does not fit');
 assert.equal(cal.c.run, run0, '-222: no run on the meter');
 
+// A menu open on the meter: every start -221, the user told to close it; nothing run.
+cal.c.menu = true;
+startGain(0, 1000, 3.3);
+await until(() => !!gain(0, 1000) && !st().cal.run, 'menu open: a result');
+assert.match(gain(0, 1000)!.error ?? '', /close menus/, '-221 on a gain start: close the menus');
+const zero0 = st().cal.zero;
+startZero();
+await until(() => st().cal.zero !== zero0 && !st().cal.run, 'menu open: zero result');
+assert.match((st().cal.zero as { error?: string }).error ?? '', /close menus/, '-221 on a zero start: close the menus');
+assert.equal(cal.c.run, run0, '-221: no run on the meter');
+cal.c.menu = false;
+useDev.setState({ cal: { ...st().cal, zero: zero0 } });
+
 // Save refused (factory gain in use): note, then Cancel → nothing saved.
 cal.c.refuseSave = true;
 startGain(0, 2000, 3.3);
@@ -157,7 +170,9 @@ level[0] = 10;
 startGain(0, 1000, 3.3);
 await until(() => st().cal.run?.step === 'WAIT', 'clip: waits', 4000);
 calProceed();
+calProceed(); // a double tap: the second reaches a meter already measuring (-221)
 await until(() => st().cal.run?.step === 'REVIEW', 'clip: review', 4000);
+assert.equal(st().cal.run?.note, null, 'PROC -221 is no menu: no note');
 await calSave();
 await until(() => !st().cal.run, 'clip: done', 8000);
 assert.ok((gain(0, 1000) as { clipped: boolean }).clipped && (gain(0, 1000) as { after: null }).after === null, 'a clipped after-reading gives no number');
