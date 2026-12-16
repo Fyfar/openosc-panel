@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { AudioWaveform, ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
+import { fwHas, REDUCTIONS, type Reduction, genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
 import { approxFreq } from '../meas';
 import { timeWindow, type Interp, type Refs } from '../frame';
 import { clamp, fmtStable, fmtTime, fmtVolt } from '../format';
@@ -371,7 +371,7 @@ function Sidebar({ s, set, say }: {
       <MathFold />
       <HorizontalFold />
       <TriggerFold say={say} />
-      <Fold title={t("Acquisition")} summary={`${(s.mdepth / 1024).toFixed(0)}K · ${fmtSps(srate)}${s.roll ? ' · ' + t('roll') : ''}${interp === 'sinc' ? '' : ` · ${t(INTERP_LABEL[interp])}`}`} {...acq}>
+      <Fold title={t("Acquisition")} summary={`${(s.mdepth / 1024).toFixed(0)}K · ${fmtSps(srate)}${s.roll ? ' · ' + t('roll') : ''}${s.reduction === 'PEAK' ? '' : ` · ${t(REDUCTION_LABEL[s.reduction])}`}${interp === 'sinc' ? '' : ` · ${t(INTERP_LABEL[interp])}`}`} {...acq}>
         <AcquisitionBody s={s} set={set} />
       </Fold>
     </aside>
@@ -393,6 +393,7 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
       <Row label={t('Sample rate')}><span className="font-mono">{fmtSps(status.srate)}</span></Row>
       {halved && <p className="flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {t(HALVED_NOTE)}</p>}
       <Toggle label={t("Roll mode (slow timebases)")} on={s.roll} onChange={(roll) => set({ roll })} />
+      {fwHas(useDev((st) => st.idn?.fw), 'mean') && <Samples value={s.reduction} set={set} />}
       <Interpolation />
       <Row label={t("CH1 interleave")}>
         <Seg
@@ -410,6 +411,16 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
 
 const INTERP_OPTS: { id: Interp; label: string }[] = [{ id: 'linear', label: N_('Linear') }, { id: 'sinc', label: N_('Sinc') }, { id: 'spline', label: N_('Spline') }];
 const INTERP_LABEL = { linear: N_('Linear'), sinc: N_('Sinc'), spline: N_('Spline') };
+
+const REDUCTION_LABEL: Record<Reduction, string> = { PEAK: N_('Peak'), MEAN: N_('HD mean'), AUTO: N_('Auto') };
+
+// The meter's Display → Samples, both ways (FW.mean).
+function Samples({ value, set }: { value: Reduction; set: (p: Partial<State['scope']>) => void }) {
+  return <>
+    <Row label={t('Samples')}><Seg size="xs" value={value} options={REDUCTIONS.map((id) => ({ id, label: t(REDUCTION_LABEL[id]) }))} onChange={(reduction) => set({ reduction })} /></Row>
+    <p className="text-[11px] text-muted">{t('HD mean averages each column; Auto picks HD or Peak per channel. Both skip the fast preview read.')}</p>
+  </>;
+}
 
 // App-only (never sent): the meter's own choice has no SCPI.
 function Interpolation() {

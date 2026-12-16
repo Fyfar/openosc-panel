@@ -1,7 +1,7 @@
 // The Y-T trace canvas: grid, traces, level and trigger markers, cursors (X-Y: ScopeXy's drawXy).
 // Pure drawing from the frames and settings it is given; Scope's useDrawLoop decides when.
 import { decidesHigh, isBand, vdiv } from '../device';
-import { eachColumn, eachJoinedPoint, joins, rolls, timeWindow, trigShift, type Frame, type Interp, type RecordWindow, type Refs } from '../frame';
+import { eachColumn, eachJoinedPoint, joins, rolls, shownAs, timeWindow, trigShift, type Frame, type Interp, type RecordWindow, type Refs } from '../frame';
 import { colourize, PERSIST_COLS, PERSIST_ROWS, type Persistence } from '../persist';
 import type { Channel, CursorMode, State } from '../store';
 import { colors } from '../theme';
@@ -79,9 +79,10 @@ function drawTraces(g: CanvasRenderingContext2D, W: number, H: number, s: State[
   const f0 = frames[0], { t0, span } = timeWindow(s, f0, zoom);
   const refT0 = t0 - (f0 && samples && !rolls(s, f0) ? trigShift(f0, samples, s.trig.pos) : 0);
   if (f0 && !rolls(s, f0)) heldGaps(g, W, H, f0, zoom, dpr);
-  for (const r of refs) if (r) drawTrace(g, W, H, r, yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', refT0, span, interp, dpr);
+  for (const r of refs) if (r) drawTrace(g, W, H, shownAs(r, s.reduction), yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', refT0, span, interp, dpr);
   const [shown, style, at] = hist ? [hist, 'old' as const, refT0] : [frames, 'live' as const, t0];
-  for (const f of shown) drawTrace(g, W, H, f, yOf(H, s.ch[f.ch]), colors().ch[f.ch], style, at, span, interp, dpr);
+  for (const f of shown) drawTrace(g, W, H, shownAs(f, s.reduction), yOf(H, s.ch[f.ch]), colors().ch[f.ch], style, at, span, interp, dpr);
+  reductionTags(g, H, s, shown, dpr);
   if (math?.frame) drawTrace(g, W, H, math.frame, yAt(H, math.scale, math.offsetDiv), colors().math, 'live', at, span, interp, dpr);
 }
 
@@ -172,6 +173,20 @@ function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, 
   else eachColumn(f, W, t0, span, (x, mn, mx) => { g.lineTo(x, clampY(Y(mn), H)); g.lineTo(x, clampY(Y(mx), H)); });
   g.stroke();
   g.setLineDash([]);
+}
+
+// The meter's footer marks (scope_footer.cpp): HD mean ' HD', Auto ' aHD' / ' aPk' per channel, Peak nothing.
+function reductionTags(g: CanvasRenderingContext2D, H: number, s: State['scope'], frames: Frame[], dpr: number) {
+  if (s.reduction === 'PEAK') return;
+  g.font = `${11 * dpr}px "Geist Variable", sans-serif`;
+  let x = 6 * dpr;
+  for (const f of frames) {
+    if (!s.ch[f.ch].on || f.mean === undefined) continue;
+    const tag = `CH${f.ch + 1} ${s.reduction === 'AUTO' ? (f.mean ? 'aHD' : 'aPk') : 'HD'}`;
+    g.fillStyle = colors().ch[f.ch];
+    g.fillText(tag, x, H - 6 * dpr);
+    x += g.measureText(tag).width + 8 * dpr;
+  }
 }
 
 // tag: 'T' on the level the trigger decides on (the Edge look); a band's other end is dotted, tagged H
