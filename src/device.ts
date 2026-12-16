@@ -248,10 +248,11 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20', cal: '0.23.28', mean: '0.23.28' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all.
+export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);
+
 // The meter's Display → Samples choices, in its REDUCTION row's index order (DISP:CONT:OPT? REDUCTION).
 export const REDUCTIONS = ['PEAK', 'MEAN', 'AUTO'] as const;
 export type Reduction = (typeof REDUCTIONS)[number];
-export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);
 
 // SYST:SET? "display.swap_channels": a JSON Boolean. Anything else (NAN, an error text) reads as not swapped.
 export const parseSwap = (reply: string) => reply.trim() === 'true';
