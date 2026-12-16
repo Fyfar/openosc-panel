@@ -213,6 +213,7 @@ assert.deepEqual(
   near(bodeEta([13], 'ZT703S', 'usb', true), 1.72, 0.1, '13 Hz tone point');
   const low = bodePlan(1, 100_000, 10);
   assert.ok(bodeEta(low, 'ZT703S', 'usb', true) < bodeEta(low, 'ZT703S'), 'tone sweep estimated faster than records');
+  near(bodeEta(bodePlan(100, 223_214, 50), 'ZT703S', 'usb', true), 45, 45 * 0.3, 'owner bench: 100 Hz–223 kHz at 50 a decade took ~45 s');
 }
 
 // --- bodeSweepPlan: Custom spreads a total, Presets keep points a decade, Stop capped -------
