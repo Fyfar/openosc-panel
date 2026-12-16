@@ -325,7 +325,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   // state still restored after it.
   const off = await runBode((st) => { st.nanAt = 2; st.levRefused = true; }, 15, '0.21.19');
   const offBack = off.sent.slice(off.sent.lastIndexOf('WAV:SNAP'));
-  assert.match(off.error ?? '', /trigger level 1\.44375 V not restored/, 'the refused level is named');
+  assert.match(off.error ?? '', /Trigger level 1\.44375 V not restored/, 'the refused level is named');
   assert.deepEqual(off.points, r.points, 'the sweep itself unaffected');
   assert.ok(offBack.indexOf('TRIG:MODE RUNT') > offBack.indexOf('TRIG:EDGE:LEV 1.44375'), 'Runt still restored after a refused level');
   // Video set on the meter (0.22.11): the sweep runs on Edge and puts Video back.

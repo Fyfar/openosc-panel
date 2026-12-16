@@ -34,7 +34,7 @@ export const pointCmds = (f: number, tb: number, lastTb?: number) => [`SOUR:FREQ
 // its own line in scopeRestore.
 const SAVE_Q = { ...SETTINGS_Q, swe: STATUS_Q.swe, stat: STATUS_Q.stat };
 // mode: TRIG:MODE?, read on FW.qualTrig only ('' before).
-type Saved = Record<keyof typeof SAVE_Q, string> & { mode: string };
+export type Saved = Record<keyof typeof SAVE_Q, string> & { mode: string };
 
 // Puts the scope back as it was before the sweep. Values the device didn't report are skipped.
 export function scopeRestore(s: Saved): string[] {
@@ -132,10 +132,10 @@ async function rejoin(serial: string | undefined) {
   return false;
 }
 
-// Retries `read` while the device has no newer record yet; null once `until` (ms) has passed or the
-// user stopped the sweep (a 1 Hz point can otherwise wait minutes).
-async function untilRecord<T>(until: number, read: (timeout: number) => Promise<T>): Promise<T | null> {
-  while (performance.now() < until && sweeping()) {
+// Retries `read` while the device has no newer record yet; null once `until` (ms) has passed or `go` turns
+// false (the user stopped the sweep: a 1 Hz point can otherwise wait minutes).
+export async function untilRecord<T>(until: number, read: (timeout: number) => Promise<T>, go = sweeping): Promise<T | null> {
+  while (performance.now() < until && go()) {
     try {
       return await read(Math.max(1500, until - performance.now()));
     } catch (e) {
@@ -154,9 +154,9 @@ async function latestSeq(timeout: number) {
 }
 
 // CH1's newest record once its sequence is at least `min`; null at the deadline or on stop.
-async function seqAtLeast(until: number, min: number) {
+export async function seqAtLeast(until: number, min: number, go = sweeping) {
   for (;;) {
-    const s = await untilRecord(until, latestSeq);
+    const s = await untilRecord(until, latestSeq, go);
     if (s === null || s >= min) return s;
   }
 }
@@ -244,7 +244,7 @@ async function again(e: unknown, tries: number, serial?: string) {
 // What the sweep changes, read before it starts; the trigger type only where the firmware has it.
 // WAV:SEQ? first holds a record, so the reads run in the held-frame window (~1 ms each, ~42 ms without);
 // the setup commands after them release it. With no newer record it waits ≤ 1 s (-230: ctl's *CLS).
-async function readSaved(qual: boolean): Promise<Saved> {
+export async function readSaved(qual: boolean): Promise<Saved> {
   let head = ['WAV:SEQ?'];
   if (fwHas(get().idn?.fw, 'v022')) {
     const r = await readScopeReplies(true, head); // grouped: run state is in ACQ:STAT?
@@ -317,19 +317,24 @@ async function endSweep(g0: State['gen'], model: Model, restore: string[], seria
   get().patch('bode', { at: null });
   if (!ours()) await rejoin(serial);
   if (ours()) {
-    await link.run(['WAV:SNAP'], wait()).catch(() => {});
-    // The level on its own: the meter takes it only if it fits the trigger channel's ADC codes at the restored
-    // V/div, offset and probe, and one it reported before the sweep can fail that (×10 probes, bench 2026-12-12:
-    // 7.3625 V read, -222 on writing it back). Refused: said plainly, the rest still restored.
-    const at = restore.findIndex((c) => c.startsWith('TRIG:EDGE:LEV '));
-    const level = at < 0 ? [] : [restore[at]], rest = at < 0 ? [] : restore.slice(at + 1);
-    await ctl([...genRestore(g0, model), ...(at < 0 ? restore : restore.slice(0, at))], wait());
-    if (level.length && (await ctl(level, wait(), true))) fail(t('Bode: trigger level {level} V not restored: the meter refuses it at the restored V/div and offset.', { level: level[0].split(' ')[1] }));
-    if (rest.length) await ctl(rest, wait());
+    await ctl(genRestore(g0, model), wait());
+    await putScopeBack(restore, wait());
     await readGen();
   }
   get().patch('bode', { running: false, stopping: false });
   if (get().lease === 'bode') set({ lease: null }); // already gone with a lost connection
+}
+
+// Sends scopeRestore's commands. The level on its own: the meter takes it only if it fits the trigger channel's
+// ADC codes at the restored V/div, offset and probe, and one it reported before can fail that (×10 probes, bench
+// 2026-12-12: 7.3625 V read, -222 on writing it back). Refused: said plainly, the rest still restored.
+export async function putScopeBack(restore: string[], timeout: number) {
+  await link.run(['WAV:SNAP'], timeout).catch(() => {});
+  const at = restore.findIndex((c) => c.startsWith('TRIG:EDGE:LEV '));
+  const level = at < 0 ? [] : [restore[at]], rest = at < 0 ? [] : restore.slice(at + 1);
+  await ctl(at < 0 ? restore : restore.slice(0, at), timeout);
+  if (level.length && (await ctl(level, timeout, true))) fail(t('Trigger level {level} V not restored: the meter refuses it at the restored V/div and offset.', { level: level[0].split(' ')[1] }));
+  if (rest.length) await ctl(rest, timeout);
 }
 
 // Only asks: `running` keeps the Bode panel locked, and the lease the mode tabs and Files, until the device is restored.
