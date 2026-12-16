@@ -108,7 +108,7 @@ function Header() {
         </button>
       )}
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <span className="flex items-center gap-1.5 rounded border border-amber/40 px-2 py-0.5 text-xs font-medium text-amber" title={t('USB ground is tied to probe ground. Never measure mains while tethered.')}>
           <ShieldAlert size={13} /> <span className="whitespace-nowrap max-sm:hidden">{t('Not isolated')}</span>
         </span>
@@ -330,7 +330,7 @@ function ErrorToast() {
   const error = useDev((s) => s.error);
   if (!error) return null;
   return (
-    <div className="fixed bottom-8 left-1/2 z-40 flex max-w-xl -translate-x-1/2 items-start gap-2 rounded-md border border-danger/50 bg-panel px-3 py-2 text-xs text-fg shadow-xl">
+    <div className="fixed inset-x-4 bottom-8 z-40 mx-auto flex w-fit max-w-xl items-start gap-2 rounded-md border border-danger/50 bg-panel px-3 py-2 text-xs text-fg shadow-xl">
       <TriangleAlert size={14} className="mt-0.5 shrink-0 text-danger" />
       <span className="break-words">{error}</span>
       <button aria-label={t('Dismiss')} onClick={() => useDev.getState().set({ error: null })} className="text-muted hover:text-fg"><X size={13} /></button>
@@ -459,7 +459,7 @@ function Console() {
     setCmd('');
   };
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-border bg-panel max-md:hidden">
+    <aside className="flex w-80 max-w-full shrink-0 flex-col border-l border-border bg-panel max-md:fixed max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-xl">
       <div className="flex items-center justify-between border-b border-border px-3 py-2 text-sm font-semibold">
         {t('SCPI console')}
         <button aria-label={t('Close console')} onClick={() => useDev.getState().set({ console: false })} className="text-muted hover:text-fg"><X size={15} /></button>

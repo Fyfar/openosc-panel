@@ -206,7 +206,7 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
     series: [{ label: 'f', value: legendValue(fmtHz) }, ...spec.series()],
   }), [cursors, theme, spec.id]); // a spec's axes and series depend on the theme only
   const right = (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center justify-end gap-3">
       <div ref={legend} className="head-legend font-mono text-xs" />
       <Seg size="xs" value={cursors ? 'ON' : 'OFF'} options={[{ id: 'OFF', label: t('No cursors') }, { id: 'ON', label: t('Cursors A B') }]} onChange={(v) => toggle(v === 'ON')} />
     </div>
