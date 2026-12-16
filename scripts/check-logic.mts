@@ -1046,6 +1046,7 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
   assert.deepEqual(genDiff(g, { ...arb, arbRate: 5000, out: true }, 'ZT703S'), ['SOUR:FUNC ARBitrary', 'SOUR:ARB:SRAT 5000', 'OUTP ON'], 'AWG and its rate before the output');
   assert.deepEqual(genRestore({ ...arb, out: true }, 'ZT703S'), ['OUTP ON', 'SOUR:FUNC ARBitrary'], 'Bode puts AWG back, no frequency or rate');
   assert.equal(genRestore(g, 'ZT703S')[2], 'SOUR:FUNC SINusoid', 'a shape restores as before');
+  assert.equal(genRestore({ ...g, shape: 'SQU', freq: 1e6 }, 'ZT703S')[1], 'SOUR:FREQ 343999', 'the first SOUR:FREQ fits the sweep\'s sine');
   assert.equal(arbBlocker('ZT702S', '0.23.20'), SQUARE_ONLY);
   assert.match(arbBlocker('ZT703S', '0.22.11') ?? '', /0\.22\.12/);
   assert.equal(arbBlocker('ZT706S', '0.23.20'), null);

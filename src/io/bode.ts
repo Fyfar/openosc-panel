@@ -63,10 +63,13 @@ export function scopeRestore(s: Saved): string[] {
 }
 
 // AWG: the sweep left its table and rate alone (setup leaves AWG before any SOUR:FREQ), so selecting it is enough.
-export const genRestore = (g: State['gen'], model: Model) => g.shape === 'ARB' ? [`OUTP ${onOff(g.out)}`, 'SOUR:FUNC ARBitrary'] : [
-  // SOUR:FUNC is refused above the shape's limit, so bring the frequency under it first.
-  `OUTP ${onOff(g.out)}`, `SOUR:FREQ ${Math.min(g.freq, genMaxHz(model, get().idn?.fw)[g.shape])}`, `SOUR:FUNC ${SHAPE_CMD[g.shape]}`, `SOUR:FREQ ${g.freq}`,
-];
+export function genRestore(g: State['gen'], model: Model) {
+  if (g.shape === 'ARB') return [`OUTP ${onOff(g.out)}`, 'SOUR:FUNC ARBitrary'];
+  // SOUR:FUNC is refused above the shape's limit, so bring the frequency under it first; the sweep's sine is still
+  // in force, so it must fit that too (1 MHz square on a ZT703S: -222).
+  const max = genMaxHz(model, get().idn?.fw);
+  return [`OUTP ${onOff(g.out)}`, `SOUR:FREQ ${Math.min(g.freq, max[g.shape], max.SIN)}`, `SOUR:FUNC ${SHAPE_CMD[g.shape]}`, `SOUR:FREQ ${g.freq}`];
+}
 
 // Next V/div per channel: a step up when it clips (its real size is unknown), when tiny straight
 // down to the first range showing it larger, else unchanged. The jump counts a reading as at least one
