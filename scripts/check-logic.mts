@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { angleWidth, servoDuty, servoWidth, widthAngle, arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsData, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
-import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
+import { dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, approxFreq, measure, phaseDelay, type MeasStat } from '../src/meas.ts';
 import { addStat, emptyStats, histogram, spanAtLeast, stdDev, windowExtent, heldIdx } from '../src/stats.ts';
 import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear, spectrum, spectrumOf, type FftWindow, type Thd } from '../src/fft.ts';
@@ -1232,12 +1232,15 @@ for (const [s, want, what] of [
   assert.equal(REC_MAX, 1_800_000);
 }
 
-// --- CSV parts: header once, one row per reading, no row for a break, columns as before --------
+// --- CSV parts: header once, one row per reading, no row for a break, the first four columns as before, then the
+// session and the lap within it --------
 {
   const r = new Recording();
-  r.push(0, 1.5); r.push(1, 1.25); r.gap(2); r.push(3, 2);
+  r.beginSession(0);
+  r.startLap(); r.push(0, 1.5); r.push(1, 1.25); r.gap(2);
+  r.startLap(); r.push(3, 2);
   const csv = r.csvParts('DC Voltage', 'V').join('');
-  assert.equal(csv, 'time,function,value,unit\n1970-01-01T00:00:00.000Z,DC Voltage,1.5,V\n1970-01-01T00:00:01.000Z,DC Voltage,1.25,V\n1970-01-01T00:00:03.000Z,DC Voltage,2,V\n');
+  assert.equal(csv, 'time,function,value,unit,session,lap\n1970-01-01T00:00:00.000Z,DC Voltage,1.5,V,1,1\n1970-01-01T00:00:01.000Z,DC Voltage,1.25,V,1,1\n1970-01-01T00:00:03.000Z,DC Voltage,2,V,1,2\n');
 }
 
 // --- flushPlan: what a flush writes; a wrong plan corrupts the saved copy silently ---------------
@@ -1590,6 +1593,13 @@ for (const [args, want] of [
     [0.9994, '999 mAh'], [0.9996, '1.000 Ah'], [0.0005, '1 mAh'], [-0.0005, '-1 mAh'], [0.9995, '1.000 Ah'], [-0.9995, '-1.000 Ah'], [-1.5, '-1.500 Ah'], [0, '0 mAh'], [12.3456, '12.346 Ah'], [1234.5678, '1234.568 Ah'],
   ] as const) {
     assert.equal(fmtCharge(ah), text, `fmtCharge(${ah})`);
+  }
+  // Elapsed (a session) and lap times: whole seconds, days past 24 h; laps in tenths under a minute.
+  for (const [s, tenths, text] of [
+    [125, false, '2:05'], [5400, false, '1:30:00'], [2 * 86400 + 3 * 3600 + 15 * 60 + 14, false, '2 d 03:15:14'], [0, false, '0:00'],
+    [4.2, true, '4.2 s'], [75, true, '1:15'], [911, true, '15:11'], [59.96, true, '1:00'], [-3, false, '0:00'], [86399.6, false, '1 d 00:00:00'],
+  ] as const) {
+    assert.equal(fmtDuration(s, tenths), text, `fmtDuration(${s}, ${tenths})`);
   }
 }
 

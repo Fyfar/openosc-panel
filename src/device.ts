@@ -248,7 +248,8 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // cal: Scope calibration as a whole: SYST:CAL:GAIN? / SYST:CAL:ZERO? (bve#597) and a run that leaves the Wireless
 // Module its SCPI slot (bve#606). Both landed after 0.23.27; 0.23.28 assumed, not yet released (bench open).
 // mean: WAV:POIN:MODE MEAN (bve#609) and the Display menu's REDUCTION row over SCPI (0.23.28).
-export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20', cal: '0.23.28', mean: '0.23.28' } as const;
+// buzz: SYST:WIRE:BUZZ, the Wireless Module's buzzer (0.23.19); -221 without one, so it is sent quietly.
+export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20', cal: '0.23.28', mean: '0.23.28', buzz: '0.23.19' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all.
 export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);

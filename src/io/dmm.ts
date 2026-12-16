@@ -1,13 +1,13 @@
 // Multimeter: config read/write, reading poll loop and parsing. The logging rules are in ../dmmlog.
 import { fwHas, HOLD_MODES, LINK_LABEL, type DmmFunc, type VoltWarn } from '../device';
-import { dmmCsvParts, dmmRec, logReading, measuredAs, nativeTc, recChanged, shownFunc } from '../dmmlog';
+import { clearLog, dmmCsvParts, logReading, measuredAs, nativeTc, recChanged, shownFunc } from '../dmmlog';
 import { TEST_CSV_HEADER, testCsvLine, testReading } from '../dmmtest';
 import { emptyStats } from '../stats';
 import { sleep } from '../link';
 import type { State } from '../store';
 import { tcCelsius, tcOf, type TcType } from '../thermocouple';
 import { t } from '../i18n';
-import { alive, ctl, downloadCsv, get, lastSent, link, now, num, on, onOff, remote, set } from './core';
+import { alert, alive, ctl, downloadCsv, get, lastSent, link, now, num, on, onOff, remote, set } from './core';
 
 type Dmm = State['dmm'];
 
@@ -239,7 +239,8 @@ function pushReading(f: string[]) {
   set({ reading });
   // REL and HOLD readings are not the current: the charge skips them, as the meter's does.
   if (!BY_ID[+f[0]]) return;
-  logReading(BY_ID[+f[0]], reading.v, +f[5], f[7] !== '1' && f[8] !== '1');
+  const event = logReading(BY_ID[+f[0]], reading.v, +f[5], f[7] !== '1' && f[8] !== '1');
+  if (event && get().trigSound) alert(event === 'start' ? 'high' : 'low');
   testReading(BY_ID[+f[0]], reading.v, +f[5]);
 }
 
@@ -248,7 +249,7 @@ function clearReading() {
 }
 
 export async function clearDmmData() {
-  dmmRec.clear();
+  clearLog();
   set({ ...recChanged(), recorded: null, dstats: emptyStats() });
   await ctl(['SYST:DMM:STAT:RES']);
 }

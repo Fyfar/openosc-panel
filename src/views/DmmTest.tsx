@@ -15,7 +15,7 @@ import { useDev } from '../store';
 import { t } from '../i18n';
 import { Btn, Panel, Seg } from '../ui';
 import { Warnings } from './Dmm';
-import { tone, unlockTone } from './tone';
+import { unlockTone } from '../tone';
 
 const NO_REF: TestRef = { ref: '', tol: '1', mode: 'percent' };
 const SHOWN_ROWS = 50;
@@ -145,7 +145,7 @@ function EntryField({ label, text, note: { bad, text: note }, onCommit }: { labe
   );
 }
 
-// A tone per captured row, PASS or FAIL, while Sound is on (`captured` only grows, the cap doesn't stop it).
+// An alert per captured row, High for PASS, Low for FAIL, while Sound is on (`captured` only grows, the cap doesn't stop it).
 function useSound() {
   const captured = useDev((s) => s.test.captured);
   const seen = useRef(captured);
@@ -153,7 +153,7 @@ function useSound() {
     if (captured === seen.current) return;
     seen.current = captured;
     const { sound, rows } = useDev.getState().test;
-    if (sound && rows.length) tone(rows[rows.length - 1].verdict);
+    if (sound && rows.length) io.alert(rows[rows.length - 1].verdict === 'PASS' ? 'high' : 'low');
   }, [captured]);
 }
 

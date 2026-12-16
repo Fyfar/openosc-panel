@@ -879,5 +879,12 @@
   "Saved. To check it, ground the CH{n} tip, then Check.": "Сохранено. Для проверки заземлите щуп CH{n} и нажмите «Проверить».",
   "Check": "Проверить",
   "Skip": "Пропустить",
-  "Reading the grounded tip…": "Чтение заземлённого щупа…"
+  "Reading the grounded tip…": "Чтение заземлённого щупа…",
+  "Elapsed": "Прошло",
+  "Laps": "Круги",
+  "Lap times resolve to one reading (about 0.3 s).": "Время круга — с точностью до одного измерения (около 0,3 с).",
+  "{n} · longest {time}": "{n} · самый долгий {time}",
+  "Continue logging": "Продолжить запись",
+  "Adds a new session to this recording; \"Clear data\" starts over.": "Добавляет новую сессию к этой записи; «Очистить данные» начинает заново.",
+  "Sound on trigger start / stop": "Звук при старте / остановке по триггеру"
 }

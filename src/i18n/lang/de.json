@@ -879,5 +879,12 @@
   "Saved. To check it, ground the CH{n} tip, then Check.": "Gespeichert. Zum Prüfen die CH{n}-Spitze erden, dann Prüfen.",
   "Check": "Prüfen",
   "Skip": "Überspringen",
-  "Reading the grounded tip…": "Geerdete Spitze wird gelesen…"
+  "Reading the grounded tip…": "Geerdete Spitze wird gelesen…",
+  "Elapsed": "Verstrichen",
+  "Laps": "Runden",
+  "Lap times resolve to one reading (about 0.3 s).": "Rundenzeiten lösen auf eine Messung auf (etwa 0,3 s).",
+  "{n} · longest {time}": "{n} · längste {time}",
+  "Continue logging": "Protokollierung fortsetzen",
+  "Adds a new session to this recording; \"Clear data\" starts over.": "Fügt dieser Aufzeichnung eine neue Sitzung hinzu; \"Daten löschen\" beginnt von vorn.",
+  "Sound on trigger start / stop": "Ton bei Trigger-Start / -Stopp"
 }

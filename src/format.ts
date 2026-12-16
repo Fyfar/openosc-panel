@@ -12,6 +12,16 @@ export function fmtTime(s: number): string {
   return `${+s.toPrecision(4)} s`;
 }
 
+// A stopwatch reading: `m:ss`, `h:mm:ss`, `N d hh:mm:ss`; with `tenths`, `4.2 s` under a minute.
+export function fmtDuration(s: number, tenths = false): string {
+  s = Math.max(0, s); // a PC clock step back
+  if (tenths && s < 59.95) return `${s.toFixed(1)} s`;
+  const n = Math.round(s), d = Math.floor(n / 86400), h = Math.floor(n / 3600) % 24, m = Math.floor(n / 60) % 60, sec = n % 60;
+  const p = (x: number) => String(x).padStart(2, '0');
+  if (d) return `${d} d ${p(h)}:${p(m)}:${p(sec)}`;
+  return h ? `${h}:${p(m)}:${p(sec)}` : `${m}:${p(sec)}`;
+}
+
 export function fmtVolt(v: number): string {
   const a = Math.abs(v);
   if (a !== 0 && a < 1) return `${+(v * 1e3).toPrecision(4)} mV`;

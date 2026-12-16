@@ -879,5 +879,12 @@
   "Saved. To check it, ground the CH{n} tip, then Check.": "Збережено. Для перевірки заземліть щуп CH{n} і натисніть «Перевірити».",
   "Check": "Перевірити",
   "Skip": "Пропустити",
-  "Reading the grounded tip…": "Читання заземленого щупа…"
+  "Reading the grounded tip…": "Читання заземленого щупа…",
+  "Elapsed": "Минуло",
+  "Laps": "Кола",
+  "Lap times resolve to one reading (about 0.3 s).": "Час кола — з точністю до одного вимірювання (близько 0,3 с).",
+  "{n} · longest {time}": "{n} · найдовше {time}",
+  "Continue logging": "Продовжити запис",
+  "Adds a new session to this recording; \"Clear data\" starts over.": "Додає нову сесію до цього запису; «Очистити дані» починає заново.",
+  "Sound on trigger start / stop": "Звук при старті / зупинці за тригером"
 }

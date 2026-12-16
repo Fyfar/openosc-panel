@@ -879,5 +879,12 @@
   "Saved. To check it, ground the CH{n} tip, then Check.": "Enregistré. Pour le vérifier, mettez la pointe CH{n} à la masse, puis Vérifier.",
   "Check": "Vérifier",
   "Skip": "Passer",
-  "Reading the grounded tip…": "Lecture de la pointe à la masse…"
+  "Reading the grounded tip…": "Lecture de la pointe à la masse…",
+  "Elapsed": "Écoulé",
+  "Laps": "Tours",
+  "Lap times resolve to one reading (about 0.3 s).": "Les temps de tour ont la résolution d’une mesure (environ 0,3 s).",
+  "{n} · longest {time}": "{n} · le plus long {time}",
+  "Continue logging": "Poursuivre l’enregistrement",
+  "Adds a new session to this recording; \"Clear data\" starts over.": "Ajoute une nouvelle session à cet enregistrement ; \"Effacer les données\" repart de zéro.",
+  "Sound on trigger start / stop": "Son au départ / à l’arrêt du déclenchement"
 }
