@@ -7,6 +7,7 @@ import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setM
 import { startDmmLog } from '../src/dmmlog.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
+import { bodePlan } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 import { readArb, uploadArb } from '../src/io/gen.ts';
@@ -283,7 +284,7 @@ for (const kind of ['usb', 'wifi'] as const) {
   const r = await runBode(() => {}, 15, '0.23.31', kind, true);
   assert.equal(r.points.length, 3, `${kind} tone points: ${JSON.stringify(r.points)} ${r.error}`);
   for (const p of r.points) { near(p.db, -6.02, 0.01, 'tone gain'); near(p.ph, -45, 0.01, 'tone phase'); }
-  [1000, 10 ** 3.5, 10_000].forEach((f, i) => assert.equal(r.points[i].f, f, 'tone point at the requested (plan) frequency'));
+  bodePlan(1000, 10_000, 2).forEach((f, i) => assert.equal(r.points[i].f, f, 'tone point at the requested (plan) frequency'));
   assert.ok(!r.sent.includes('WAV:DATA?') && r.sent.includes('WAV:TONE? 1000'), `${kind}: WAV:TONE?, no WAV:DATA?`);
   assert.ok(r.sent.includes('CHAN2:SCAL 0.5'), `${kind}: CH2 (12.5 codes = 1 div p-p at 1 V/div) ranged down from the tone`);
 }
