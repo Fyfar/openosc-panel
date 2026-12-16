@@ -72,6 +72,7 @@ export type State = {
   idn: { model: string; serial: string; fw: string } | null;
   fwWarn: string | null; // firmware below FW.min or unreadable ('' then): connect waits for answerFw
   model: Model; // detected on connect (SOUR:VOLT? exists on ZT706S only)
+  tone: boolean; // SYST:CAP? DATA lists TONE: Bode points measured by WAV:TONE? (bve#614)
   profile: Profile;
   via: LinkKind; // the link the session runs over (set when it opens)
   voltWarn: VoltWarn | null; // the meter's Voltage warning settings (0.23 level); null: the fixed ones; fresh per link
@@ -208,6 +209,7 @@ export const useDev = create<State>((set) => ({
   idn: null,
   fwWarn: null,
   model: 'ZT703S',
+  tone: false,
   profile: 'DS1052',
   via: 'usb',
   voltWarn: null,

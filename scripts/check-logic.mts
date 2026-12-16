@@ -2,7 +2,7 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
 import { readdirSync, readFileSync } from 'node:fs';
-import { angleWidth, servoDuty, servoWidth, widthAngle, arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
+import { angleWidth, servoDuty, servoWidth, widthAngle, arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsData, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
@@ -16,7 +16,7 @@ import { loadRefCsv, scopeData } from '../src/io/scopeData.ts';
 import { parseFrame, parseMeas } from '../src/io/scope.ts';
 import { scopeDiff, trigDiff } from '../src/io/scopeSettings.ts';
 import { screenWindow } from '../src/io/scopeZoom.ts';
-import { genRestore, pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
+import { genRestore, parseTone, pointCmds, frameSpan, rerange, scopeRestore, sweepScope, toneSpans } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
 import { curveTracePlan, genDiff, parseGen } from '../src/io/gen.ts';
 import { arbBlock, codesOf, fromTrace, parseArbCsv, PRESETS, presetTable, rateError } from '../src/arb.ts';
@@ -191,6 +191,28 @@ assert.deepEqual(
   assert.match(bodeRangeError(5000, 1000)!, /must be below Stop/, 'Start above Stop');
   assert.match(bodeRangeError(1000, 1000)!, /must be below Stop/, 'Start equal to Stop');
   assert.match(bodeRangeError(40_000, 40_300)!, /1 % above Start: 40\.400 kHz/, 'under 1 %');
+}
+
+// --- WAV:TONE? (bve#614): the meter's reply, its gate and the range it asks for -----------------------
+{
+  // replies from a ZT703S on 0.23.31 (RC band-pass, owner bench 0.50.0)
+  const ok = parseTone('17356,-2.36807156e+1,-7.99584427e+1,3.77423239e+0,0,4.42587398e+1,2.20449941e+1')!;
+  assert.deepEqual([ok.seq, +ok.db.toFixed(3), +ok.ph.toFixed(3), ok.flags], [17356, -23.681, -79.958, 0]);
+  const weak = parseTone('17278,-5.45240517e+1,NAN,3.74683881e+0,8,4.5787028e+1,2.70682424e+1')!;
+  assert.ok(weak.flags === 8 && Number.isNaN(weak.ph) && Number.isFinite(weak.db), 'flag 8: gain kept, phase NAN');
+  assert.equal(parseTone('NAN'), null, 'no record in time: not a reply');
+  const caps = 'MODEL=ZT703S,FW=0.23.31,CHAN=2,REC=524288,GEN=DAC,DMM=25000,INTL=SEL,PAR=1,UPL=1,INST=1,DATA=WAVE;ENV;VIEW;MEAS;SPEC;BODE;DEC;CONT;MENU;LOOKS;BODECTL;TONE,CAL=ZERO;GAIN;INT';
+  assert.deepEqual([capsData(caps, 'TONE'), capsData(caps, 'TON'), capsData(caps.replace(';TONE', ''), 'TONE'), capsData('', 'TONE')], [true, false, false, false]);
+  // 25 codes a division at 1 V/div: 12.5 codes peak = 1 div p-p, under 1.5 → one range finer; flag 2 → coarser
+  const tone = { seq: 1, db: -6, ph: -45, flags: 0, peaks: [50, 12.5] };
+  assert.deepEqual(rerange(toneSpans(tone, [1, 1], 25), [1, 1], [1, 1]), [1, 0.5]);
+  assert.deepEqual(rerange(toneSpans({ ...tone, flags: 2, peaks: [50, 125] }, [1, 1], 25), [1, 1], [1, 1]), [1, 2], 'CH2 clip flag');
+  assert.deepEqual(rerange(toneSpans({ ...tone, peaks: [NaN, NaN] }, [1, 1], 25), [1, 1], [1, 1]), [1, 1], 'no peaks: no range change');
+  // the tone estimate follows the bench (USB 1 Hz 17.7 s, 13 Hz 1.72 s) and is shorter than the record reads'
+  near(bodeEta([1], 'ZT703S', 'usb', true), 17.7, 0.5, '1 Hz tone point');
+  near(bodeEta([13], 'ZT703S', 'usb', true), 1.72, 0.1, '13 Hz tone point');
+  const low = bodePlan(1, 100_000, 10);
+  assert.ok(bodeEta(low, 'ZT703S', 'usb', true) < bodeEta(low, 'ZT703S'), 'tone sweep estimated faster than records');
 }
 
 // --- bodeSweepPlan: Custom spreads a total, Presets keep points a decade, Stop capped -------
@@ -1109,20 +1131,20 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
 {
   const sine = (amp: number) => frame(0, 1000, 1e-5, (t) => amp * Math.sin(2 * Math.PI * 1000 * t));
   const steps = VDIV_MV.map((m) => m / 1000), i1v = steps.indexOf(1);
-  assert.deepEqual(rerange([sine(4.5), sine(0.5), sine(2)], [1, 1, 1.0000001], [1, 1, 1]), [steps[i1v + 1], steps[i1v - 1], 1.0000001]);
+  assert.deepEqual(rerange([sine(4.5), sine(0.5), sine(2)].map(frameSpan), [1, 1, 1.0000001], [1, 1, 1]), [steps[i1v + 1], steps[i1v - 1], 1.0000001]);
   // A tiny channel lands in one call where one-step walking would end (≥ 1.5 div p-p, or 20 mV/div).
   for (const amp of [0.0001, 0.004, 0.017, 0.051, 0.13, 0.31, 0.7]) {
     let i = i1v;
     while (i > 0 && (2 * amp) / steps[i] < 1.5) i--;
-    assert.deepEqual(rerange([sine(amp)], [1], [1]), [steps[i]], `${amp} V from 1 V/div`);
+    assert.deepEqual(rerange([sine(amp)].map(frameSpan), [1], [1]), [steps[i]], `${amp} V from 1 V/div`);
   }
   // Under one 8-bit code a signal reads flat: at 5 V/div (0.2 V codes) that is not proof of silence, so
   // the jump goes only where one code would show (0.1 V/div), not on to 20 mV where it could clip.
   const flat = { ...sine(0), scale: { yinc: 0.2, zero: 0, yref: 128 } };
-  assert.deepEqual(rerange([flat], [5], [1]), [0.1]);
+  assert.deepEqual(rerange([flat].map(frameSpan), [5], [1]), [0.1]);
   // Tiny but offset (0.1 V DC): never down into a range its peak would clip, or it steps back up for ever.
   const offset = frame(0, 1000, 1e-5, (t) => 0.1 + 0.01 * Math.sin(2 * Math.PI * 1000 * t));
-  assert.deepEqual([rerange([offset], [1], [1]), rerange([offset], [0.04], [1])], [[0.04], [0.04]]);
+  assert.deepEqual([rerange([offset].map(frameSpan), [1], [1]), rerange([offset].map(frameSpan), [0.04], [1])], [[0.04], [0.04]]);
 }
 
 // --- Bode restore covers everything the sweep touches on the scope -------------------------
