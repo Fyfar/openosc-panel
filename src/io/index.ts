@@ -2,7 +2,7 @@
 // SCPI sync subscription, and system commands. Instruments live in ./dmm ./scope ./gen ./bode,
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
-import { capsModel, fwHas, LINK_LABEL, nextSignal, oneInput, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
+import { capsData, capsModel, fwHas, LINK_LABEL, nextSignal, oneInput, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
@@ -150,10 +150,10 @@ function identity(idn: string) {
 // resync and ask again; never clear, the ZT703S, whose limits are the lower ones. On the 0.23 level
 // SYST:CAP? names the board; a reply without a known MODEL (a leftover one too) falls back to the probe.
 async function probeBoard() {
-  if (fwHas(get().idn?.fw, 'v023')) {
-    const model = capsModel(await link.q('SYST:CAP?').catch(() => ''));
-    if (model) return set({ model });
-  }
+  const caps = fwHas(get().idn?.fw, 'v023') ? await link.q('SYST:CAP?').catch(() => '') : '';
+  set({ tone: capsData(caps, 'TONE') });
+  const model = capsModel(caps);
+  if (model) return set({ model });
   for (let i = 0; i < 3; i++) {
     const [volt, err] = await link.texts(['*CLS', 'SOUR:VOLT?', 'SYST:ERR?']).catch(() => ['', '']);
     const amplitude = Number.isFinite(parseFloat(volt));

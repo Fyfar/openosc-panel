@@ -147,6 +147,9 @@ export const decidesHigh = (x: { type: TrigType; slope: 'POS' | 'NEG' }) => (x.t
 // (bve/OpenOSC-ZT702S, SYST:CAP? MODEL=ZT702S,CHAN=1,GEN=PIN,DMM=9999,INTL=NONE, no BODE), measured on an XE-702S.
 export type Model = 'ZT702S' | 'ZT703S' | 'ZT706S';
 // SYST:CAP? (0.23 level): `KEY=value` fields, MODEL the board. null: no MODEL, or one this panel doesn't know.
+// SYST:CAP? DATA: the query families this firmware answers, `;`-separated (TONE: WAV:TONE?).
+export const capsData = (reply: string, family: string) =>
+  !!reply.split(',').find((f) => f.startsWith('DATA='))?.slice('DATA='.length).trim().split(';').includes(family);
 export function capsModel(reply: string): Model | null {
   const model = reply.split(',').find((f) => f.startsWith('MODEL='))?.slice('MODEL='.length).trim();
   return model === 'ZT702S' || model === 'ZT703S' || model === 'ZT706S' ? model : null;
@@ -306,9 +309,12 @@ export const bodeTimebase = (f: number) => TIMEBASES.find((tb) => tb * 10 >= 4 /
 // at least ~0.5 s of commands and transfer; the ZT706S module adds ~0.6 s per command.
 // Wi-Fi / Bluetooth (2048-sample points, ZT703S 0.22.20): records about one apart, 2.5 records + 0.2 s after
 // the settle (1 Hz 17.9 s, 13 Hz 1.7, ≥ 80 Hz 0.2–0.4; a 1 s record, 4 Hz, took 6.7 s: the meter's 1 s wait).
-export const bodeEta = (plan: number[], model: Model, via: LinkKind = 'usb') => plan.reduce((s, f) => {
-  const r = 10 * bodeTimebase(f), settle = Math.max(0.08, 5 / f);
-  const point = via === 'usb' ? Math.max(0.5, settle + 3 * (r + Math.min(r, 1.2))) : settle + 2.5 * r + 0.2;
+// `tone` (WAV:TONE?, ZT703S 0.23.31 USB): the settle, then two records ~1.25 r apart and the short replies (1 Hz
+// 17.7 s, 4 Hz 3.8, 13 Hz 1.7, 30 Hz 0.77, 100 Hz 0.25), plus the panel's point commands, OUTP? and re-ranging
+// (~0.07 s: owner bench 100 Hz–223 kHz at 50 a decade, 168 points, ~45 s); wireless adds its round trips.
+export const bodeEta = (plan: number[], model: Model, via: LinkKind = 'usb', tone = false) => plan.reduce((s, f) => {
+  const r = 10 * bodeTimebase(f), settle = Math.max(0.08, 5 / f), usb = via === 'usb';
+  const point = tone ? settle + 2.5 * r + (usb ? 0.17 : 0.4) : usb ? Math.max(0.5, settle + 3 * (r + Math.min(r, 1.2))) : settle + 2.5 * r + 0.2;
   return s + point + (model === 'ZT706S' ? 0.6 : 0);
 }, 0);
 
