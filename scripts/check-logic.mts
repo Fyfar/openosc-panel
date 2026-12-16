@@ -9,7 +9,7 @@ import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmForm
 import { addMeas, approxFreq, measure, phaseDelay, type MeasStat } from '../src/meas.ts';
 import { addStat, emptyStats, histogram, spanAtLeast, stdDev, windowExtent, heldIdx } from '../src/stats.ts';
 import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear, spectrum, spectrumOf, type FftWindow, type Thd } from '../src/fft.ts';
-import { pointTime, triggered, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
+import { AutoChoice, autoInputs, shownAs, pointTime, triggered, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
 import { bodeResults, impedance, rHint, zResonance, bodeTone, unwrapPhase, type ZPt } from '../src/bodeMath.ts';
 import { refsFromCsv, scopeCsv } from '../src/scopeCsv.ts';
 import { loadRefCsv, scopeData } from '../src/io/scopeData.ts';
@@ -871,6 +871,58 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
   const sw = parseFrame(Uint8Array.from([...head, ...data]), true);
   assert.deepEqual(sw.map((f) => [f.ch, f.xinc]), [[1, 1e-6], [0, 2e-6]], 'swapped: CHAN1 block is ch 1, CHAN2 block is ch 0');
   assert.deepEqual([...sw[1].hi!], [10, 5], 'and each keeps its own samples');
+}
+
+// --- MEAN frames (type 2: min, max, int16 LE mean in codes × 256) and the Samples choice --------------
+{
+  const enc = new TextEncoder();
+  const head = enc.encode('7,1\nCHAN1,0,2,2,1,4e-6,0,0,0.5,-28,128\n');
+  // bucket 0: min 100, max 120, mean +2.5 codes (640); bucket 1: min 10, max 12, mean −117 codes (−29952 = 0x8B00)
+  const data = Uint8Array.from([100, 120, 0x80, 0x02, 10, 12, 0x00, 0x8b]);
+  const [f] = parseFrame(Uint8Array.from([...head, ...data]));
+  assert.equal(f.mean, true);
+  assert.deepEqual([...f.lo!], [0, -45], 'MEAN min as PEAK: (code − 128 − (−28)) × 0.5');
+  assert.deepEqual([...f.hi!], [10, -44]);
+  assert.deepEqual([...f.volts], [15.25, -44.5], 'volts = (mean/256 − zero) × yinc, not the midpoint');
+  assert.throws(() => parseFrame(Uint8Array.from([...head, ...data.slice(0, 6)])), /cut short/, 'MEAN is 4 bytes a bucket');
+  const win = { first: 0, end: 8, interval: 1e-6, start: 0, len: 8 };
+  assert.equal(pointTime({ ...f, win }, 0), 1.5e-6, 'a mean sits at its bucket centre');
+  assert.equal(shownAs(f, 'PEAK'), f, 'Peak draws the envelope');
+  assert.equal(shownAs(f, 'MEAN').lo, undefined, 'HD mean draws the means');
+  assert.equal(shownAs({ ...f, mean: undefined }, 'MEAN').lo, f.lo, 'a PEAK frame keeps its envelope under HD');
+  assert.deepEqual(scopeDiff({ ...useDev.getState().scope }, { ...useDev.getState().scope, reduction: 'AUTO' }), ['DISP:CONT REDUCTION,2']);
+}
+
+// --- Auto (HD/Peak): the meter's AdaptiveChoice ----------------------------------------------
+{
+  const noisy = { noise: 6, band: 100, excursion: 8 }, pulse = { noise: 6, band: 100, excursion: 60 };
+  const c = new AutoChoice();
+  const step = (x: typeof noisy, at: number, fresh = true) => c.update(x.noise, x.band, x.excursion, fresh, at);
+  assert.equal(step(noisy, 0), true, 'the first record decides at once (clear of the margin)');
+  assert.equal(step(pulse, 10), false, 'a pulse takes Peak at once');
+  let t = 10;
+  // HD fell back to Peak 10 ms after it began: the hold doubles to 3 s
+  for (let k = 0; k < 7; k++) assert.equal(step(noisy, (t += 400)), false, `clean record ${k + 1} of 8 keeps Peak`);
+  assert.equal(step(noisy, (t += 100)), false, '8 clean records but 3 s not yet past');
+  assert.equal(step(noisy, (t += 300)), true, 'past the doubled hold: HD again');
+  assert.equal(step(pulse, t + 1, false), true, 'a repaint (not fresh) keeps the choice');
+  c.reset();
+  assert.equal(step(pulse, t + 2), false, 'after a reset the next record decides');
+  // inputs from buckets: flat noise of ±3 codes, then one spike
+  const lo = new Float32Array(100).fill(-3), hi = new Float32Array(100).fill(3), volts = new Float32Array(100);
+  const fr = { ch: 0 as const, seq: 1, xinc: 1, xorig: 0, volts, lo, hi, mean: true, scale: { yinc: 1, zero: 0, yref: 128 } };
+  assert.deepEqual(autoInputs(fr), { noise: 6, band: 6, excursion: 6 });
+  hi[50] = 60;
+  assert.equal(autoInputs(fr)!.excursion, 63, 'a spike in one bucket is its excursion');
+  // 1 kHz square, ±50 codes, ±3 codes of noise, an edge inside every 50th bucket (owner bench 0.50.0: the meter's
+  // Auto takes HD here): edges are trend, not excursion
+  const sq = (k: number) => (Math.floor(k / 50) % 2 ? 50 : -50);
+  for (let i = 0; i < 100; i++) { const a = sq(i), b = sq(i + 1); lo[i] = Math.min(a, b) - 3; hi[i] = Math.max(a, b) + 3; volts[i] = (a + b) / 2; }
+  const q = autoInputs(fr)!;
+  assert.ok(new AutoChoice().update(q.noise, q.band, q.excursion, true, 0), `a noisy square wave is HD: ${JSON.stringify(q)}`);
+  hi[20] = 90; // a glitch on the flat top
+  const g = autoInputs(fr)!;
+  assert.equal(new AutoChoice().update(g.noise, g.band, g.excursion, true, 0), false, `a glitch on it is Peak: ${JSON.stringify(g)}`);
 }
 
 // --- parseMeas: WAV:MEAS? field order; NAN stays NaN ----------------------------------------

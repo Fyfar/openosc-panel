@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace } from './device';
+import { fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
 import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
 import { emptyStats, type DmmStats } from './stats';
 import { IMP_R, type BodePt } from './bodeMath';
@@ -162,6 +162,7 @@ export type State = {
     mdepth: number;
     roll: boolean;
     interleave: 'OFF' | 'ON' | 'AUTO'; // AUTO: the firmware's rule (both boards, measured ZT703S 0.21.9)
+    reduction: Reduction; // the meter's Display → Samples (FW.mean); PEAK below it
   };
   scopeStatus: {
     stat: string; srate: number; lastSweep: 'AUTO' | 'NORM';
@@ -278,6 +279,7 @@ export const useDev = create<State>((set) => ({
     mdepth: 131072,
     roll: false,
     interleave: 'OFF',
+    reduction: 'PEAK',
   },
   scopeStatus: { stat: '—', srate: NaN, lastSweep: 'AUTO', fcnt: [NaN, NaN], qual: '', interleave: null, capture: { active: false, seq: NaN, since: 0 } },
 
