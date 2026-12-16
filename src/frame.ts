@@ -238,19 +238,20 @@ export class AutoChoice {
 }
 
 // The rule's inputs from a MEAN frame's buckets. ponytail: the meter measures its pixel columns and each column's
-// first/last sample; the panel has ~1024 buckets and no first/last, so a bucket's trend is half the step between
-// its neighbours' means. Auto can switch a little apart from the meter's screen; port the columns if that shows.
+// first/last sample; the panel has ~1024 buckets and no first/last, so they are taken as the neighbours' means
+// clamped into the bucket (a step or ramp: its whole span, as the meter's |last − first|; a lone pulse: none of it).
+// Auto can switch a little apart from the meter's screen; port the columns if that shows.
 export function autoInputs(f: Frame) {
   const { lo, hi, volts: m, scale } = f;
   if (!lo || !hi || !scale) return null;
   const n = lo.length, code = (v: number) => v / scale.yinc, spans = new Float32Array(n);
+  const edge = (i: number, j: number) => Math.min(hi[i], Math.max(lo[i], m[j]));
   let mn = Infinity, mx = -Infinity, excursion = 0;
   for (let i = 0; i < n; i++) {
     spans[i] = code(hi[i] - lo[i]);
     if (lo[i] < mn) mn = lo[i];
     if (hi[i] > mx) mx = hi[i];
-    const trend = Math.abs(code(m[Math.min(n - 1, i + 1)] - m[Math.max(0, i - 1)])) / 2;
-    excursion = Math.max(excursion, spans[i] - trend);
+    if (i > 0 && i < n - 1) excursion = Math.max(excursion, spans[i] - Math.abs(code(edge(i, i + 1) - edge(i, i - 1)))); // an end bucket has no neighbour to tell an edge
   }
   spans.sort();
   return { noise: Math.round(spans[n >> 1]), band: Math.round(code(mx - mn)), excursion: Math.round(excursion) };

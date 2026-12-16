@@ -914,6 +914,15 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
   assert.deepEqual(autoInputs(fr), { noise: 6, band: 6, excursion: 6 });
   hi[50] = 60;
   assert.equal(autoInputs(fr)!.excursion, 63, 'a spike in one bucket is its excursion');
+  // 1 kHz square, ±50 codes, ±3 codes of noise, an edge inside every 50th bucket (owner bench 0.50.0: the meter's
+  // Auto takes HD here): edges are trend, not excursion
+  const sq = (k: number) => (Math.floor(k / 50) % 2 ? 50 : -50);
+  for (let i = 0; i < 100; i++) { const a = sq(i), b = sq(i + 1); lo[i] = Math.min(a, b) - 3; hi[i] = Math.max(a, b) + 3; volts[i] = (a + b) / 2; }
+  const q = autoInputs(fr)!;
+  assert.ok(new AutoChoice().update(q.noise, q.band, q.excursion, true, 0), `a noisy square wave is HD: ${JSON.stringify(q)}`);
+  hi[20] = 90; // a glitch on the flat top
+  const g = autoInputs(fr)!;
+  assert.equal(new AutoChoice().update(g.noise, g.band, g.excursion, true, 0), false, `a glitch on it is Peak: ${JSON.stringify(g)}`);
 }
 
 // --- parseMeas: WAV:MEAS? field order; NAN stays NaN ----------------------------------------
