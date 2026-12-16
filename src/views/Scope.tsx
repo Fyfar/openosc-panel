@@ -158,7 +158,15 @@ const canvasClass = (short: boolean, cursors: CursorMode, xy: boolean) => clsx(
   xy ? 'mx-auto aspect-5/4 max-w-full' : 'w-full', // X-Y: square divisions, so a circle stays round
 );
 
+// The meter's footer marks (scope_footer.cpp): HD mean ' HD', Auto ' aHD' / ' aPk' per channel, Peak nothing.
+function reductionTag(s: State['scope'], ch: number) {
+  const f = io.scopeData.frames.find((x) => x.ch === ch);
+  if (s.reduction === 'PEAK' || f?.mean === undefined) return '';
+  return s.reduction === 'AUTO' ? (f.mean ? ' aHD' : ' aPk') : ' HD';
+}
+
 function ChannelLabels({ s, xy, refs }: { s: State['scope']; xy: boolean; refs: Refs }) {
+  useFrameTick(); // the Auto tags follow the frames
   const m = useDev((st) => st.math), shown = useDev(mathShown), math = shown ? m : null;
   const r = useDev((st) => st.mathR), axes = useDev((st) => st.xyAxes);
   const labels = xy ? xyLabels({ scope: s, xyAxes: axes, math: m, mathR: r }, shown) : null;
@@ -166,7 +174,7 @@ function ChannelLabels({ s, xy, refs }: { s: State['scope']; xy: boolean; refs: 
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex gap-4 px-3 py-1.5 font-mono text-[11px]">
       {labels?.map((l) => <span key={l.ch} style={{ color: l.ch === 'math' ? MATH_COLOR : CH_COLOR[l.ch] }}>{l.text}</span>)}
       {!xy && s.ch.map((c, i) => c.on && (
-        <span key={i} style={{ color: CH_COLOR[i] }}>CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}</span>
+        <span key={i} style={{ color: CH_COLOR[i] }}>CH{i + 1} {fmtVolt(vdiv(c))}/div {c.coup} ×{c.probe}{reductionTag(s, i)}</span>
       ))}
       {!xy && math && <span style={{ color: MATH_COLOR }}>{mathLabel(math, r)}</span>}
       {!xy && refs.map((r, i) => r && <span key={`r${i}`} className="opacity-60" style={{ color: CH_COLOR[i] }} title={t("Reference on CH{n}'s scale", { n: i + 1 })}>R{i + 1}</span>)}
@@ -576,7 +584,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, 
   s.ch.forEach((c, i) => {
     if (!c.on) return;
     const m = io.shownMeas()[i];
-    const parts = [xyText.find((l) => l.ch === i)?.text ?? `CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}`];
+    const parts = [xyText.find((l) => l.ch === i)?.text ?? `CH${i + 1} ${fmtVolt(vdiv(c))}/div ${c.coup} ×${c.probe}${reductionTag(s, i)}`];
     if (m) {
       parts.push(t('Freq {value}', { value: `${approxFreq(m.src) ? '≈ ' : ''}${fmtStable(m.freq, 'Hz', 5).text}` }), t('Vpp {value}', { value: fmtStable(m.vpp, 'V', 4).text }));
       if (m.clipped) notes.push(t('CH{n} clipped: Vpp reads low. Raise volts/div or move the trace.', { n: i + 1 }));
