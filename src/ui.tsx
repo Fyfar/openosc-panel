@@ -142,7 +142,7 @@ export function Panel({ title, right, children, className }: { title?: ReactNode
   return (
     <section className={clsx('rounded-lg border border-border bg-panel p-4', className)}>
       {(title || right) && (
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-fg">{title}</h2>
           {right}
         </div>
