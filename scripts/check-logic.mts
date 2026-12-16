@@ -515,6 +515,14 @@ assert.deepEqual(unwrapPhase([42]), [42]);
     return { ch, seq: 1, xinc: xinc * k, xorig: 0, lo, hi, volts: lo.map((l, i) => (l + hi[i]) / 2) };
   };
   near(phaseDelay(peak(0, 0), peak(1, -45)).phase, -45, 2, 'PEAK columns: 45° lag within ±2°');
+  // Unevenly spaced pulses, CH2 3 samples later: each CH1 rise pairs with its own CH2 rise, not one a period away.
+  const rises = Array.from({ length: 400 }, (_, k) => 40 * k + ((k * 7) % 23));
+  const train = (ch: 0 | 1, shift: number): Frame => {
+    const volts = new Float32Array(40 * 400 + 40);
+    for (const at of rises) volts.fill(1, at + shift, at + shift + 10);
+    return { ch, seq: 1, xinc: 1e-6, xorig: 0, volts };
+  };
+  near(phaseDelay(train(0, 0), train(1, 3)).delay, 3e-6, 1e-12, 'uneven pulses: delay 3 samples');
 }
 
 // --- MATH: sample by sample from one acquisition's pair; its own 1-2-5 scale -------------------------
@@ -540,6 +548,12 @@ assert.deepEqual(unwrapPhase([42]), [42]);
   near(y.v[1], 3e-3, 1e-9, 'MATH axis: (CH1 − CH2) ÷ R of the same pair');
   assert.deepEqual([y.scale, y.offsetDiv, x.v[0], x.scale, x.offsetDiv], [0.01, 0.5, 1, 0.2, -2], 'each axis keeps its own scale and offset');
   assert.equal(xySource(pair, 'MATH', chs, null), null, 'MATH not shown: no axis');
+  // Redraws of one held pair reuse its MATH; another R or pair computes it again.
+  assert.equal(xySource(pair, 'MATH', chs, mx)!.v, y.v, 'same pair and MATH: the same samples, not recomputed');
+  const r10 = xySource(pair, 'MATH', chs, { ...mx, r: 10 })!.v;
+  assert.ok(r10 !== y.v, 'another R: computed again');
+  near(r10[1], 0.03, 1e-8, 'another R: (CH1 − CH2) ÷ 10 Ω');
+  near(xySource([v(2), { ...v(1), ch: 1 }], 'MATH', chs, { ...mx, r: 10 })!.v[0], 0.1, 1e-7, 'another pair: computed again');
   // The samples near the pointer, averaged, in pixels on a 100 × 80 canvas (1 V a division, 0 V at the centre).
   const ax = xyAxis(1, 0, 100, 10), ay = xyAxis(1, 0, 80, 8), px = [0, 2, 2.2, -3], py = [0, 1, 0.8, -2];
   assert.deepEqual([meanNear(px, py, ax, ay, 80, 50, 40, 5, 0), meanNear(px, py, ax, ay, 80, 21, 61, 5, 0), meanNear(px, py, ax, ay, 80, 95, 5, 5)],

@@ -145,7 +145,14 @@ type XyAxisData = { v: Float32Array; scale: number; offsetDiv: number };
 export function xySource(pair: [Frame, Frame], src: XySrc, ch: readonly { scale: number; offsetDiv: number }[],
   math: { op: MathOp; scale: number; offsetDiv: number; r: number } | null): XyAxisData | null {
   if (src !== 'MATH') { const i = src === 'CH1' ? 0 : 1; return { v: pair[i].volts, ...ch[i] }; }
-  return math && { v: mathFrame(pair[0], pair[1], math.op, math.r).volts, scale: math.scale, offsetDiv: math.offsetDiv };
+  return math && { v: xyMath(pair, math.op, math.r), scale: math.scale, offsetDiv: math.offsetDiv };
+}
+// One slot: every redraw of a held pair (and a MATH-vs-MATH plot's second axis) reuses it.
+let xyMathOf: { a: Frame; b: Frame; op: MathOp; r: number; v: Float32Array } | null = null;
+function xyMath([a, b]: [Frame, Frame], op: MathOp, r: number) {
+  const c = xyMathOf;
+  if (c?.a !== a || c.b !== b || c.op !== op || c.r !== r) xyMathOf = { a, b, op, r, v: mathFrame(a, b, op, r).volts };
+  return xyMathOf!.v;
 }
 
 // MATH (the meter's ui/scope/source.cpp combines per sample too): CH1 op CH2 on the pair's own time axis.
