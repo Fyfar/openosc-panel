@@ -17,7 +17,7 @@ import { flushGen, readGen } from './gen';
 import { flushScope, forgetWav, scopeLoop } from './scope';
 
 export { alert, download, downloadCsv } from './core';
-export { clearDmmData, exportDmmLog, exportTestCsv } from './dmm';
+export { clearDmmData, exportDmmLog, exportTestCsv, setLoop } from './dmm';
 export { exportDecCsv } from './decoder';
 export { discardSaved, restoreSaved } from './saved';
 export { clearHistory, clearRef, freezeRef, historyOn, onHistory, loadRefCsv, scopeData, showHistory, shownMeas, stepHistory } from './scopeData';
@@ -126,7 +126,7 @@ async function handshake(probe: boolean) {
   link.onClose = onLinkClosed;
   // par: read again before a switch that needs it (SYST:PAR?), never at connect.
   link.swapped = false;
-  set({ ...identity(idn), via: link.kind, par: false, signal: SIGNAL_NONE, voltWarn: null });
+  set({ ...identity(idn), via: link.kind, par: false, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null });
   if (probe) await probeBoard();
   await readSwap();
 }

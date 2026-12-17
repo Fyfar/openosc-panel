@@ -11,6 +11,7 @@ import type { TcType } from './thermocouple';
 import { CAL_NONE, type CalView } from './cal';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
 import type { DbType } from './format';
+import type { LoopNames, LoopSet } from './loop';
 
 // Colour themes; their colours are in index.css. The first is the default.
 export const THEMES = [
@@ -77,6 +78,8 @@ export type State = {
   profile: Profile;
   via: LinkKind; // the link the session runs over (set when it opens)
   voltWarn: VoltWarn | null; // the meter's Voltage warning settings (0.23 level); null: the fixed ones; fresh per link
+  loopSet: LoopSet | null; // the meter's 4-20 mA loop settings, read while in the loop; null: unread; fresh per link
+  loopNames: LoopNames | null; // the meter's preset and unit names for them; fresh per link
   signal: Signal; // the Wireless Module's level and the panel's warning (0.23 level, Wi-Fi/BLE); fresh per link
   par: boolean; // SYST:PAR on (0.22 level): the meter serves scope and DMM in this session, whatever `profile`
   mode: Mode;
@@ -219,6 +222,8 @@ export const useDev = create<State>((set) => ({
   profile: 'DS1052',
   via: 'usb',
   voltWarn: null,
+  loopSet: null,
+  loopNames: null,
   signal: SIGNAL_NONE,
   par: false,
   mode: 'scope',

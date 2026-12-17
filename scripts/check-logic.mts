@@ -18,6 +18,7 @@ import { scopeDiff, trigDiff } from '../src/io/scopeSettings.ts';
 import { screenWindow } from '../src/io/scopeZoom.ts';
 import { genRestore, parseTone, pointCmds, frameSpan, rerange, scopeRestore, sweepScope, toneSpans } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
+import { endpointTenths, loopValue, mappedText, parseLoopSet, parseOptions, percentShown, percentText, type LoopSet } from '../src/loop.ts';
 import { curveTracePlan, genDiff, parseGen } from '../src/io/gen.ts';
 import { arbBlock, codesOf, fromTrace, parseArbCsv, PRESETS, presetTable, rateError } from '../src/arb.ts';
 import { initialTheme, mathBlocker, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
@@ -105,6 +106,85 @@ assert.deepEqual([dmmScale('TEMP', undefined, true).unit, dmmScale('DIOD', undef
   assert.deepEqual([wide.at(-1)?.kind, wide.at(-1)?.count, wide.length], ['over', 1, bins.length + 1], 'histogram over-range bin');
   near(wide.at(-1)!.value - wide.at(-2)!.value, lsd, 1e-12, 'over bin sits one step past the window (unique ordinal x)');
   assert.equal(histogram(new Map(), lsd, 5).length, 21, 'empty histogram frames the live value');
+}
+
+// --- dmmDiff: the 4-20 mA loop is a function of its own (CONF:LOOP, firmware 0.23.30)
+{
+  const base = useDev.getState().dmm;
+  assert.deepEqual(dmmDiff({ ...base, func: 'MADC' }, { ...base, func: 'LOOP' }), ['CONF:LOOP']);
+}
+
+// --- 4-20 mA loop (firmware 0.23.30 current_loop.cpp; numbers from its docs/DMM_CURRENT_LOOP.md)
+{
+  const def: LoopSet = { preset: 1, low: 0, high: 1000, unit: 0, whole: false, zeroBased: false, sqrt: false, namur: false, scaled: false };
+  const units = ['Auto', '%', '°F', '°C', 'psi', 'bar', 'Pa', 'kPa', '"WC', 'CFM', 'GPM', 'ppm', '%RH', 'Hz', 'A', 'kW'];
+  const at = (ma: number | null, s: Partial<LoopSet> = {}) => loopValue(ma === null ? null : ma / 1000, { ...def, ...s });
+  const pct = (ma: number, s: Partial<LoopSet> = {}) => percentText(at(ma, s).percent);
+  const mapped = (ma: number, s: Partial<LoopSet> = {}) => mappedText(at(ma, s).mapped, { ...def, ...s }, units);
+  const tag = (ma: number | null, s: Partial<LoopSet> = {}) => at(ma, s).tag;
+  // values
+  assert.equal(mapped(12), '50.0%', 'default span: 12 mA is 50.0%');
+  assert.equal(pct(3.5), '-3.1%');
+  assert.equal(pct(21), '106.3%');
+  assert.equal(mapped(12, { low: 320, high: 2120, unit: 2 }), '122.0 °F');
+  assert.equal(pct(12, { low: 320, high: 2120, unit: 2 }), '50.0%');
+  assert.equal(pct(8, { sqrt: true }), '50.0%', 'square root: 8 mA is 50% flow');
+  assert.equal(pct(2, { sqrt: true }), '0.0%', 'square root saturates below the span');
+  assert.equal(mapped(8, { low: 1000, high: 0 }), '75.0', 'inverse loop, no unit off 0..100');
+  assert.equal(mapped(12, { low: 0, high: 200000, unit: 9, whole: true }), '10000 CFM');
+  assert.equal(mapped(12, { low: -400, high: 1000, unit: 3 }), '30.0 °C');
+  assert.equal(mapped(12, { high: 2500 }), '125.0', 'Auto on another span: no unit');
+  assert.equal(mapped(12, { high: 2000, unit: 1 }), '100.0%');
+  assert.equal(mapped(12, { high: 1000, unit: 12 }), '50.0%RH', '%RH attaches like %');
+  assert.equal(pct(3.995), '0.0%', 'never -0.0');
+  assert.equal(mapped(3.9999, { high: 200000, unit: 9, whole: true }), '0 CFM', 'never -0');
+  assert.equal(pct(0.4, { zeroBased: true }), '2.0%', '0-20 mA input');
+  assert.equal(percentShown(def), false, 'Auto on 0..100: the percentage once');
+  assert.equal(percentShown({ ...def, high: 2000, unit: 1 }), false, 'unit %: once');
+  assert.equal(percentShown({ ...def, low: 320, high: 2120, unit: 2 }), true);
+  // tags, in classify's order, bounds with its epsilon
+  assert.equal(tag(12), null);
+  assert.equal(tag(0.4), 'OPEN');
+  assert.equal(at(0.4).percent, null, 'OPEN: no values');
+  assert.equal(tag(-0.5), 'OPEN');
+  assert.equal(tag(1), 'LOW', '1.0 mA is not OPEN');
+  assert.equal(tag(3.8), 'LOW');
+  assert.equal(tag(4), null);
+  assert.equal(tag(20), null);
+  assert.equal(tag(20.5), 'HIGH');
+  const namur = { namur: true };
+  assert.equal(tag(3, namur), 'FAULT LO');
+  assert.equal(tag(3.6, namur), 'FAULT LO');
+  assert.equal(tag(3.8, namur), 'LOW');
+  assert.equal(tag(21, namur), 'FAULT HI');
+  assert.equal(tag(21.5, namur), 'FAULT HI');
+  assert.equal(tag(20.5, namur), 'HIGH');
+  assert.equal(tag(-1.5, namur), 'LOW', 'reverse current is LOW before NAMUR');
+  // within the meter's 1 nA tolerance a bound still counts as its own side
+  assert.equal(tag(3.9999995), null);
+  assert.equal(tag(20.0000005), null);
+  assert.equal(tag(0.9999995), 'LOW');
+  assert.equal(tag(3.6000005, namur), 'FAULT LO');
+  assert.equal(tag(20.9999995, namur), 'FAULT HI');
+  assert.equal(tag(0.4, { zeroBased: true, namur: true }), null, '0-20 mA skips OPEN and NAMUR');
+  assert.equal(tag(null), null, 'OL / REL: no tag');
+  assert.equal(at(null).mapped, null);
+  // endpoints typed in units → tenths on the step, half away from zero
+  assert.equal(endpointTenths(12.5, true), 130);
+  assert.equal(endpointTenths(-12.5, true), -130);
+  assert.equal(endpointTenths(12.35, false), 124);
+  assert.equal(endpointTenths(-0.04, false), 0);
+  assert.equal(endpointTenths(100000, false), 1000000);
+  assert.equal(endpointTenths(200000, false), null);
+  assert.equal(endpointTenths(NaN, false), null);
+  // replies
+  const rows = ['3,"-40..100 °C"', '-400', '1000', '3,"°C"', '0,"0.1"', '0,"4-20 mA"', '1,"Square root"', '1,"On"', '1,"Scaled"'];
+  assert.deepEqual(parseLoopSet(rows), { preset: 3, low: -400, high: 1000, unit: 3, whole: false, zeroBased: false, sqrt: true, namur: true, scaled: true });
+  assert.equal(parseLoopSet(rows.map((r, i) => (i === 1 ? '-113,"Undefined header"' : r))), null, 'an error is not a number');
+  assert.equal(parseLoopSet(rows.map((r, i) => (i === 3 ? '-113,"Undefined header"' : r))), null, 'nor a choice');
+  assert.equal(parseLoopSet(rows.slice(1)), null);
+  assert.deepEqual(parseOptions(`12,2,"Custom","0..5 'WC"`), { total: 12, names: ['Custom', '0..5 "WC'] });
+  assert.equal(parseOptions('-113,"Undefined header"'), null);
 }
 
 // --- dmmDiff cold junction: a value selects Manual on the meter; NONE (back to DC mV) is never sent
@@ -837,6 +917,7 @@ for (const [fw, f, want] of [
   ['0.22.12', 'v022', true], ['0.22.15', 'v022', true], ['0.23.0', 'v022', true], ['0.22.11', 'v022', false],
   ['0.21.19', 'v022', false], [undefined, 'v022', false],
   ['0.23.7', 'v023', true], ['0.23.10', 'v023', true], ['0.23.6', 'v023', false], ['0.22.20', 'v023', false],
+  ['0.23.30', 'loop', true], ['0.23.32', 'loop', true], ['0.23.29', 'loop', false],
 ] as const) {
   assert.equal(fwHas(fw, f), want, `fwHas(${fw}, ${f})`);
 }

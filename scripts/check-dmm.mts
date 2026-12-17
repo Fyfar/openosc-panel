@@ -5,7 +5,7 @@ import { sleep } from '../src/link.ts';
 import { link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
 import { dmmRec, liveReading, logMatches, setDmmFunc, setThermocouple, startDmmLog } from '../src/dmmlog.ts';
-import { dmmLoop, flushDmm } from '../src/io/dmm.ts';
+import { dmmLoop, flushDmm, setLoop } from '../src/io/dmm.ts';
 import { clearBatch, setTestRef } from '../src/dmmtest.ts';
 import { useDev } from '../src/store.ts';
 import { distinct, dmmCsv, dmmPrefix, fakePort, freshDmm, IDN, recValues, until } from './fake-device.mts';
@@ -20,6 +20,13 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   'FUNC?': '"VOLT"', 'SYST:DMM:RANG:LIST?': '0', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0', 'SYST:DMM:HOLD:MODE?': 'MAN',
   'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0', ...over,
 });
+
+// The meter's 4-20 mA loop settings at their defaults (firmware 0.23.30 SYST:DMM:CONT? replies).
+const LOOP_CFG: Record<string, string> = {
+  'SYST:DMM:CONT? LOOPPRESET': '1,"0..100%"', 'SYST:DMM:CONT? LOOPLOW': '0', 'SYST:DMM:CONT? LOOPHIGH': '1000',
+  'SYST:DMM:CONT? LOOPUNIT': '0,"Auto"', 'SYST:DMM:CONT? LOOPRES': '0,"0.1"', 'SYST:DMM:CONT? LOOPINPUT': '0,"4-20 mA"',
+  'SYST:DMM:CONT? LOOPXFER': '0,"Linear"', 'SYST:DMM:CONT? LOOPNAMUR': '0,"Off"', 'SYST:DMM:CONT? LOOPDIGITS': '0,"mA"',
+};
 
 // --- the DMM loop keeps polling after a query times out (it used to die silently), and turns
 // on the secondary reading: the firmware reports it only after FUNC2 FREQ (session flag, off at boot)
@@ -408,6 +415,73 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await until(() => s().voltWarn?.on === false && s().voltWarn?.dc === 48, 'a change on the meter is followed', 4000);
   w.dc = '-113,"Undefined header"';
   await until(() => s().voltWarn === null, 'an unreadable setting: the fixed thresholds', 4000);
+  await stopLoop();
+  await link.close();
+  await freshDmm();
+}
+
+// --- 0.23.30: the 4-20 mA loop is function code 14 / FUNC? "LOOP": a live reading in amps, logged and charged
+// like mA DC (code 14 used to leave the readout blank); its settings are read only in it, followed, written and
+// read back; a code the panel doesn't know shows nothing and logs nothing
+{
+  const m = { id: 10, func: '"CURR"', seq: 600, err: '0,"No error"' };
+  const rows: Record<string, string> = { ...LOOP_CFG };
+  const presets = ['Custom', '0..100%', '0..60 Hz', '0..2000 ppm', '0..100%RH', '32..212 °F', '-40..100 °C', "0..5 'WC", '0..100 psi', '0..16 bar', '0..1000 A', '0..500 kW'];
+  const units = ['Auto', '%', '°F', '°C', 'psi', 'bar', 'Pa', 'kPa', "'WC", 'CFM', 'GPM', 'ppm', '%RH', 'Hz', 'A', 'kW'];
+  // OPT? in pages of 7: the panel asks again from the count it has
+  const opt = (names: string[], from: number) => `${names.length},${Math.min(7, names.length - from)},${names.slice(from, from + 7).map((n) => `"${n}"`).join(',')}`;
+  const { meter } = dmmPrefix();
+  const dev = fakePort((sent) => {
+    const c = meter(sent);
+    if (c === 'SYST:DMM:RES?') return `${m.id},0.012,0,NAN,0,1,1,0,0,${++m.seq},0`;
+    const o = /^SYST:DMM:CONT:OPT\? (LOOPPRESET|LOOPUNIT)(?:,(\d+))?$/.exec(c);
+    if (o) return opt(o[1] === 'LOOPPRESET' ? presets : units, +(o[2] ?? 0));
+    const w = /^SYST:DMM:CONT (LOOP\w+),(-?\d+)$/.exec(c);
+    if (w && m.err.startsWith('0,')) {
+      rows[`SYST:DMM:CONT? ${w[1]}`] = w[1] === 'LOOPPRESET' || w[1] === 'LOOPUNIT' ? `${w[2]},"x"` : w[2];
+      if (w[1] === 'LOOPPRESET' && w[2] === '6') Object.assign(rows, { 'SYST:DMM:CONT? LOOPLOW': '-400', 'SYST:DMM:CONT? LOOPUNIT': '3,"°C"' });
+    }
+    if (w) return null;
+    const cfg = dmmCfg({ 'FUNC?': m.func, 'SYST:DMM:RANG:LIST?': '2,0.025,0.25', 'SYST:DMM:TEMP:TYPE?': 'K', 'SYST:ERR?': m.err, ...rows });
+    return cfg[c] ?? null;
+  });
+  const s = () => useDev.getState();
+  const loopQueries = () => dev.written.filter((c) => c.includes('LOOP')).length;
+  await freshDmm();
+  useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.23.31' }, tc: null, reading: null, loopSet: null, loopNames: null });
+  remote('dmm', { func: 'MADC' }, true);
+  startDmmLog();
+  await link.open(dev.port);
+  runLoop('dmm', dmmLoop);
+  await until(() => liveReading(s())?.v === 0.012, 'mA DC reads', 4000);
+  await sleep(1700); // past one device-side read
+  assert.equal(loopQueries(), 0, 'no loop setting is read outside the loop');
+  Object.assign(m, { id: 14, func: '"LOOP"' }); // F4 on the meter
+  await until(() => s().dmm.func === 'LOOP', 'FUNC? "LOOP" is the loop function', 4000);
+  await until(() => liveReading(s())?.v === 0.012, 'a code-14 reading is live, in amps', 4000);
+  await until(() => s().loopSet !== null, 'the loop settings are read on entering it', 4000);
+  assert.deepEqual(s().loopSet, { preset: 1, low: 0, high: 1000, unit: 0, whole: false, zeroBased: false, sqrt: false, namur: false, scaled: false });
+  await until(() => s().loopNames !== null, 'and the names', 4000);
+  assert.deepEqual(s().loopNames?.presets, presets.map((n) => n.replace("'", '"')), 'every page, with "WC');
+  assert.equal(s().loopNames?.units.length, 16);
+  await until(() => dmmRec.valid >= 3, 'the loop is logged', 4000);
+  assert.ok(dmmRec.coulombs > 0, 'and charged');
+  rows['SYST:DMM:CONT? LOOPUNIT'] = '4,"psi"'; // changed in the meter's menu
+  await until(() => s().loopSet?.unit === 4, 'a change on the meter is followed', 4000);
+  assert.equal(await setLoop('LOOPPRESET', 6), null);
+  assert.deepEqual([s().loopSet?.preset, s().loopSet?.low, s().loopSet?.unit], [6, -400, 3], 'a write is read back with the rows it changed');
+  assert.ok(dev.written.includes('SYST:DMM:CONT LOOPPRESET,6'));
+  m.err = '-222,"Data out of range"';
+  const before = s().loopSet;
+  assert.match((await setLoop('LOOPHIGH', 5)) ?? '', /^-222/, 'a refusal comes back');
+  assert.deepEqual(s().loopSet, before, 'and leaves the settings as the meter has them');
+  m.err = '0,"No error"';
+  Object.assign(m, { id: 15, func: '"WHAT"' }); // a function newer than this panel
+  const logged = dmmRec.valid;
+  await until(() => s().reading?.func === undefined && (s().reading?.seq ?? 0) > m.seq - 2, 'an unknown code has no function', 4000);
+  await sleep(700);
+  assert.equal(liveReading(s()), null, 'so no view shows it');
+  assert.equal(dmmRec.valid, logged, 'and nothing logs it');
   await stopLoop();
   await link.close();
   await freshDmm();
