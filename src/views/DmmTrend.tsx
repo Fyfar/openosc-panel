@@ -6,11 +6,11 @@ import uPlot from 'uplot';
 import { dmmBase, dmmLabel, dmmLimits, MODELS, type dmmScale, type DmmFunc } from '../device';
 import { dmmRangeText, fmtStable } from '../format';
 import type { TcType } from '../thermocouple';
-import { fitTrendZoom, heldIdx, histogram, stepTrendZoom, spanAtLeast, windowExtent, type Span, type ZoomStep } from '../stats';
-import { dmmRec, liveTrig, shownFunc } from '../dmmlog';
+import { fitLevels, fitTrendZoom, heldIdx, histogram, stepTrendZoom, spanAtLeast, windowExtent, type Span, type ZoomStep } from '../stats';
+import { chartKey, dmmPreview, dmmRec, liveReading, liveTrig, shownFunc } from '../dmmlog';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, type Trace } from '../recording';
-import { useDev, type State } from '../store';
+import { NO_TRIG, useDev, type State, type Trig } from '../store';
 import { colors } from '../theme';
 import { N_, t } from '../i18n';
 import { Btn, Panel, Seg, Toggle, useNow } from '../ui';
@@ -47,24 +47,22 @@ export function Trend({ sc }: { sc: Scale }) {
   const { zoomable, zoom, setZoom, x0, x1 } = useZoom(kind === 'line' && !live, w0, w1);
   // `recRev` is the recording's change signal: `dmmRec` itself keeps its identity.
   const trace = useMemo(() => decimate(dmmRec, x0, x1), [recRev, x0, x1]);
+  const preview = usePreview(kind === 'line', x0, x1);
   const gaps = useRef(trace.gaps);
   gaps.current = trace.gaps;
+  const levels = useLevels(kind, sc, trace, preview, x0, x1, zoomable);
   const width = dstats.lsd || sc.lsd;
   const bins = useMemo(() => (kind === 'hist' ? histogram(dstats.counts, width, center) : []), [kind, dstats, width, center]);
   const hdp = Math.max(0, Math.round(-Math.log10(width / sc.div)));
 
   // Rebuilt only when the axis format or the theme changes: `sc` is a new object on every reading.
   const opts = useMemo(
-    () => ({ ...trendOpts(kind, sc, manual, hdp, zoomable), legend: legendIn(legend), ...(kind === 'line' ? { hooks: { draw: [gapTicks(gaps)], setSelect: [selectZoom(setZoom)] } } : {}) }),
-    [kind, sc.unit, sc.div, sc.dp, sc.lsd, manual, hdp, theme, zoomable, setZoom],
+    () => ({ ...trendOpts(kind, sc, manual, hdp, zoomable, lineHooks(gaps, levels, setZoom)), legend: legendIn(legend) }),
+    [kind, sc.unit, sc.div, sc.dp, sc.lsd, manual, hdp, theme, zoomable, setZoom, levels],
   );
   const data = useMemo<uPlot.AlignedData>(
-    () => (kind === 'hist'
-      ? [bins.map((b) => b.value), bins.map((b) => (b.kind === 'in' ? b.count : null)), bins.map((b) => (b.kind === 'in' ? null : b.count))]
-      // The last reading holds until now: a stepped line ends at its last point, so without this tail
-      // HOLD or a slow function (large CAP) scrolls the trace out of a short window.
-      : trace.v.at(-1) != null && end > trace.t.at(-1)! ? [[...trace.t, end], [...trace.v, trace.v.at(-1)!]] : [trace.t, trace.v]),
-    [kind, bins, trace, end],
+    () => (kind === 'hist' ? histData(bins) : lineData(trace, preview, end)),
+    [kind, bins, trace, preview, end],
   );
 
   return (
@@ -75,7 +73,7 @@ export function Trend({ sc }: { sc: Scale }) {
       right={
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           {/* One trace: clicking the legend must not hide it. */}
-          <div ref={legend} className="head-legend dmm-legend pointer-events-none font-mono text-xs" />
+          <div ref={legend} data-kind={kind} className="head-legend dmm-legend pointer-events-none font-mono text-xs" />
           <Seg size="xs" value={kind} options={KINDS.map((k) => ({ ...k, label: t(k.label) }))} onChange={setKind} />
           {kind === 'line' && <Seg size="xs" value={win} options={WINDOWS.map((w) => ({ ...w, label: w.id === 0 ? t(w.label) : w.label }))} onChange={(trendWin) => { setZoom(null); useDev.getState().set({ trendWin }); }} />}
         </div>
@@ -84,19 +82,134 @@ export function Trend({ sc }: { sc: Scale }) {
       <div className="relative @4xl/main:flex @4xl/main:flex-1 @4xl/main:flex-col">
         {/* contain:size: uPlot's canvas (sized from this box) must not count as content, or nothing can shrink. */}
         <Plot opts={opts} data={data} x={kind === 'line' ? [x0, x1] : undefined} className="h-64 @4xl/main:h-auto @4xl/main:min-h-64 @4xl/main:max-h-160 @4xl/main:flex-1 @4xl/main:[contain:size]" />
-        <ChartNotes manual={kind === 'line' ? manual : null} trace={trace} x0={x0} x1={x1} sc={sc} />
+        <ChartNotes manual={kind === 'line' ? manual : null} trace={trace} x0={x0} x1={x1} sc={sc} top={kind === 'line'} />
         {zoomable && <ZoomButtons view={[x0, x1]} zoomed={zoom !== null} k={(w1 - w0) / (x1 - x0)} onZoom={setZoom} />}
       </div>
       {kind === 'line' ? (
         <YControls manual={manual} setManual={setManual} sc={sc} shown={() => windowExtent(trace.t, trace.v, x0, x1)} />
       ) : (
-        <p className="mt-3 text-[11px] text-muted">{bins.some((b) => b.kind !== 'in') ? t('{n} readings recorded, one bar per display count · amber: beyond ±100 counts.', { n: dstats.n.toLocaleString('en') }) : t('{n} readings recorded, one bar per display count.', { n: dstats.n.toLocaleString('en') })}</p>
+        <HistNote beyond={bins.some((b) => b.kind !== 'in')} n={dstats.n} />
       )}
     </Panel>
   );
 }
 
+// The last reading holds until now: a stepped line ends at its last point, so without this tail HOLD or a slow
+// function (large CAP) scrolls the trace out of a short window.
+const held = ({ t, v }: Trace, end: number): [number[], (number | null)[]] =>
+  v.at(-1) != null && end > t.at(-1)! ? [[...t, end], [...v, v.at(-1)!]] : [t, v];
+
+// [time, recorded, armed preview]: the preview only exists while not logging, so it comes after every recorded
+// reading (a lap ends on a gap) and the two concatenate in time order.
+function lineData(trace: Trace, preview: Trace | null, end: number): uPlot.AlignedData {
+  if (!preview) { const [t, v] = held(trace, end); return [t, v, t.map(() => null)]; }
+  const [pt, pv] = held(preview, end);
+  return [[...trace.t, ...pt], [...trace.v, ...pt.map(() => null)], [...trace.t.map(() => null), ...pv]];
+}
+
+function HistNote({ beyond, n }: { beyond: boolean; n: number }) {
+  const count = n.toLocaleString('en');
+  return <p className="mt-3 text-[11px] text-muted">{beyond ? t('{n} readings recorded, one bar per display count · amber: beyond ±100 counts.', { n: count }) : t('{n} readings recorded, one bar per display count.', { n: count })}</p>;
+}
+
+// [bin value, count inside ±100 counts, count beyond].
+const histData = (bins: ReturnType<typeof histogram>): uPlot.AlignedData =>
+  [bins.map((b) => b.value), bins.map((b) => (b.kind === 'in' ? b.count : null)), bins.map((b) => (b.kind === 'in' ? null : b.count))];
+
+// The armed preview over the window, while the Line view shows; `previewRev` is its change signal.
+function usePreview(line: boolean, x0: number, x1: number) {
+  const rev = useDev((s) => s.previewRev);
+  return useMemo(() => (line && dmmPreview.length ? decimate(dmmPreview, x0, x1) : null), [line, rev, x0, x1]);
+}
+
+const lineHooks = (gaps: RefObject<number[]>, levels: ReturnType<typeof useLevels>, setZoom: (z: Span) => void): uPlot.Hooks.Arrays => ({
+  ready: [levels.bind], draw: [gapTicks(gaps), drawLevels(levels.drawn)], setSelect: [selectZoom(setZoom)],
+});
+
 type YRange = { lo: number; hi: number };
+
+// A trigger level as the chart draws it.
+type Level = { v: number; label: string; start: boolean };
+type Drawn = { levels: Level[]; below: number }; // `below`: CSS px kept clear at the top (the zoom buttons)
+
+// The trigger levels on the Line view: drawn only on a chart of the readings they were set in. A level edit
+// redraws at once (a stopped chart gets no new data) and fits the Y range unless the user typed one.
+function useLevels(kind: 'line' | 'hist', sc: Scale, trace: Trace, preview: Trace | null, x0: number, x1: number, zoomable: boolean) {
+  const trig = useDev(liveTrig);
+  const key = useDev(chartIdent);
+  const shown = kind === 'line' && trig.key === key ? trig : NO_TRIG;
+  const fmt = (c: NonNullable<Trig['start']>, start: boolean): Level => {
+    const value = fmtIn(c.v, sc);
+    const label = start ? (c.above ? t('Start > {value}', { value }) : t('Start < {value}', { value })) : c.above ? t('Stop > {value}', { value }) : t('Stop < {value}', { value });
+    return { v: c.v, label, start };
+  };
+  // Stable for the opts memo: `bind` (uPlot's ready hook) keeps the plot for the redraw.
+  const [state] = useState(() => {
+    const plot: { current: uPlot | null } = { current: null };
+    return { plot, drawn: { current: { levels: [], below: 0 } as Drawn }, bind: (u: uPlot) => { plot.current = u; } };
+  });
+  state.drawn.current = { levels: [...(shown.start ? [fmt(shown.start, true)] : []), ...(shown.stop ? [fmt(shown.stop, false)] : [])], below: zoomable ? 30 : 0 };
+  const labels = state.drawn.current.levels.map((l) => l.label).join('|');
+  useEffect(() => { state.plot.current?.redraw(false); }, [state, labels, zoomable]);
+
+  const start = trig.start?.v ?? null, stop = trig.stop?.v ?? null;
+  const prev = useRef({ key: trig.key, start, stop });
+  useEffect(() => {
+    const was = prev.current;
+    prev.current = { key: trig.key, start, stop };
+    // An edit in the charted function: not a mount, not a function change clearing the trigger, not a direction.
+    const edited = (was.key === trig.key || (was.start === null && was.stop === null)) && trig.key === key && (was.start !== start || was.stop !== stop);
+    if (!edited) return;
+    const s = useDev.getState(), y = s.trendY, mine = y?.key === key;
+    if (mine && !y.byTrig) return; // typed by the user: it stays
+    const extent = (tr: Trace | null): [number, number] => (tr ? windowExtent(tr.t, tr.v, x0, x1) : [Infinity, -Infinity]);
+    const [a, b] = extent(trace), [c, d] = extent(preview);
+    const fit = fitLevels([Math.min(a, c), Math.max(b, d)], liveReading(s)?.v ?? null, [start, stop].filter((v) => v !== null), 40 * sc.lsd);
+    if (!fit) { if (mine) s.set({ trendY: null }); return; }
+    const [lo, hi] = uPlot.rangeNum(...fit, 0.1, true) as [number, number];
+    s.set({ trendY: { key, lo, hi, byTrig: true } });
+  }, [trig.key, start, stop, key]); // the extent and the range are read at the edit, not followed
+  return state;
+}
+
+// Each level: a dashed line labelled at its left end, or, outside the Y range, a tag at the top or bottom edge.
+const drawLevels = (drawn: RefObject<Drawn>) => (u: uPlot) => {
+  const { levels, below } = drawn.current;
+  if (!levels.length) return;
+  const { ctx, bbox } = u, px = uPlot.pxRatio, c = colors(), { min = 0, max = 0 } = u.scales.y;
+  const left = bbox.left + 4 * px, top = bbox.top + below * px, bottom = bbox.top + bbox.height, row = 16 * px;
+  const edge = { top: top + 13 * px, bottom: bottom - 5 * px };
+  ctx.save();
+  ctx.font = `${11 * px}px "Geist Mono Variable", monospace`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.lineWidth = Math.max(1, px);
+  for (const l of levels) {
+    const color = l.start ? c.success : c.danger;
+    const inside = l.v >= min && l.v <= max;
+    let y: number, text = l.label;
+    if (inside) {
+      const at = Math.round(u.valToPos(l.v, 'y', true));
+      ctx.strokeStyle = color;
+      ctx.setLineDash([6 * px, 4 * px]);
+      ctx.beginPath();
+      ctx.moveTo(bbox.left, at);
+      ctx.lineTo(bbox.left + bbox.width, at);
+      ctx.stroke();
+      y = at - 4 * px < top + 11 * px ? at + 14 * px : at - 4 * px; // under the line when it runs along the top
+    } else if (l.v > max) {
+      y = edge.top; edge.top += row; text = `▲ ${text}`;
+    } else {
+      y = edge.bottom; edge.bottom -= row; text = `▼ ${text}`;
+    }
+    const w = ctx.measureText(text).width;
+    ctx.fillStyle = `${c.plot}d9`;
+    ctx.fillRect(left - 2 * px, y - 11 * px, w + 4 * px, 14 * px);
+    ctx.fillStyle = color;
+    ctx.fillText(text, left, y);
+  }
+  ctx.restore();
+};
 
 // Auto Y, or a manual Min / Max; turning Auto off starts from the range the window shows (`shown`).
 function YControls({ manual, setManual, sc, shown }: { manual: YRange | null; setManual: (r: YRange | null) => void; sc: Scale; shown: () => [number, number] }) {
@@ -147,8 +260,8 @@ function useTimeWindow(win: number) {
   const live = useDev((s) => s.logging || s.armed);
   useDev((s) => s.recRev); // re-read dmmRec when the recording changes
   const now = useNow(live);
-  const { first, last } = dmmRec;
-  const end = !live && last !== undefined ? last : Math.max(now, last ?? 0), t0 = first ?? end;
+  const { first, last } = dmmRec, p0 = dmmPreview.first;
+  const end = !live && last !== undefined ? last : Math.max(now, last ?? 0), t0 = Math.min(first ?? end, p0 ?? end);
   const x0 = win ? Math.max(t0, end - win) : t0, x1 = win ? x0 + win : Math.max(end, t0 + 10);
   return { end, live, x0, x1 };
 }
@@ -187,8 +300,8 @@ function ZoomButtons({ view, zoomed, k, onZoom }: { view: Span; zoomed: boolean;
 }
 
 // Text over the plot: how to fill an empty chart, and which side of a manual Y range cuts readings off.
-function ChartNotes({ manual, trace, x0, x1, sc }: { manual: YRange | null; trace: Trace; x0: number; x1: number; sc: Scale }) {
-  if (!dmmRec.length) return <EmptyNote sc={sc} />;
+function ChartNotes({ manual, trace, x0, x1, sc, top }: { manual: YRange | null; trace: Trace; x0: number; x1: number; sc: Scale; top: boolean }) {
+  if (!dmmRec.length) return <EmptyNote sc={sc} top={top} />;
   if (!manual) return null;
   const [lo, hi] = windowExtent(trace.t, trace.v, x0, x1);
   const value = (x: number) => fmtIn(x, sc);
@@ -204,7 +317,8 @@ function ChartNotes({ manual, trace, x0, x1, sc }: { manual: YRange | null; trac
 const fmtIn = (x: number, sc: Scale) => Object.values(dmmRangeText(x, sc)).join(' '); // chart text: the axis's unit
 
 // An empty chart names the start control as it reads now, or, armed, the condition it waits for.
-function EmptyNote({ sc }: { sc: Scale }) {
+// Armed in the Line view it sits at the top, clear of the preview.
+function EmptyNote({ sc, top }: { sc: Scale; top: boolean }) {
   const logging = useDev((s) => s.logging);
   const armed = useDev(shownArmed);
   const start = useDev((s) => liveTrig(s).start);
@@ -213,7 +327,7 @@ function EmptyNote({ sc }: { sc: Scale }) {
     ? (start.above ? t('Waiting for the start condition: above {value}', { value: fmtIn(start.v, sc) }) : t('Waiting for the start condition: below {value}', { value: fmtIn(start.v, sc) }))
     : start ? t('Press "Arm" to chart readings and collect statistics') : t('Press "Start logging" to chart readings and collect statistics');
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center pr-3 pb-6 pl-18">
+    <div className={clsx('pointer-events-none absolute inset-0 z-10 flex justify-center pr-3 pb-6 pl-18', armed && start && top ? 'items-start pt-2' : 'items-center')}>
       <p className="rounded-md border border-border bg-panel px-3 py-2 text-center text-sm text-muted">{text}</p>
     </div>
   );
@@ -232,13 +346,15 @@ export function unreadable(x: number, { func, tc }: { func: DmmFunc; tc: TcType 
 }
 
 const chartFunc = (s: State) => (s.recorded ? { func: s.recorded.func, tc: s.recorded.tc ?? null } : shownFunc(s));
+// The readings the chart shows: the recorded ones, or with none the shown function's.
+const chartIdent = (s: State) => {
+  const { func, tc } = chartFunc(s);
+  return chartKey(func, s.recorded?.fahrenheit ?? s.fahrenheit, tc);
+};
 
 // The manual Y range is in one unit: a chart of another function or unit drops back to auto.
 function useManualY() {
-  const key = useDev((s) => {
-    const { func, fahrenheit } = s.recorded ?? { func: s.dmm.func, fahrenheit: s.fahrenheit };
-    return `${func} ${dmmBase(func, fahrenheit)}`;
-  });
+  const key = useDev(chartIdent);
   const y = useDev((s) => s.trendY);
   return [y?.key === key ? y : null, (r: YRange | null) => useDev.getState().set({ trendY: r && { key, ...r } })] as const;
 }
@@ -247,7 +363,7 @@ function useManualY() {
 const yAuto = (mn: number, mx: number, lsd: number) => uPlot.rangeNum(...spanAtLeast(mn, mx, 40 * lsd), 0.1, true) as [number, number];
 
 // Line: time axis, x window set by Plot's `x`; Histogram: ordinal x over the bin values.
-function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: YRange | null, hdp: number, zoomable: boolean): Omit<uPlot.Options, 'width' | 'height'> {
+function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: YRange | null, hdp: number, zoomable: boolean, hooks: uPlot.Hooks.Arrays): Omit<uPlot.Options, 'width' | 'height'> {
   const cursor = { y: false, drag: { x: false } }, c = colors();
   // A histogram bin; the edge ones (series 2) hold everything beyond the window: ≤ / ≥ their value.
   const bin = (u: uPlot, v: number) => {
@@ -268,6 +384,7 @@ function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: YRange | null, hdp:
     ],
   };
   return {
+    hooks,
     // The value under the cursor is the one the stepped line shows there, with that reading's time.
     cursor: { ...cursor, drag: { x: zoomable, setScale: false }, dataIdx: (u, _series, near, x) => heldIdx(u.data[0], near, x) },
     scales: {
@@ -281,6 +398,7 @@ function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: YRange | null, hdp:
     series: [
       { label: t('Time'), value: legendValue((t) => CLOCK(new Date(t * 1000))) },
       { label: t('Value'), value: legendValue((v) => `${(v / sc.div).toFixed(sc.dp)} ${sc.unit}`), stroke: c.accent, width: 1.5, fill: `${c.accent}14`, paths: STEPPED, points: { show: false } },
+      { label: t('Waiting'), value: legendValue((v) => `${(v / sc.div).toFixed(sc.dp)} ${sc.unit}`), stroke: `${c.accent}73`, width: 1.5, paths: STEPPED, points: { show: false } },
     ],
   };
 }

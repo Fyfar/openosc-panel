@@ -12,6 +12,15 @@ const get = useDev.getState;
 export const dmmRec = new Recording();
 // Spread into the `set()` of every change to `dmmRec`, or the chart keeps drawing the old one.
 export const recChanged = () => ({ recRev: get().recRev + 1 });
+// While armed: the readings the trigger watches, charted but never recorded. `previewRev` is its change signal.
+// ponytail: grows while armed (~29 MB after 7 days at 3/s, like dmmRec); trim to the chart window if waits get that long.
+export const dmmPreview = new Recording();
+const previewChanged = () => ({ previewRev: get().previewRev + 1 });
+function clearPreview() {
+  if (!dmmPreview.length) return;
+  dmmPreview.clear();
+  set(previewChanged());
+}
 
 // What a reading of this function id is with the panel's type other than K: below the 0.22 level DC mV
 // converted here (the meter's own TEMP is then type K), on it the meter's TEMP of that type.
@@ -47,6 +56,7 @@ export function logReading(id: DmmFunc, v: number | null, range: number, joins: 
   }
   const { armed, trig } = get();
   const started = armed && watchStart(trig.start, v);
+  if (get().armed) preview(v, joins);
   if (!get().logging) return null;
   record({ func, tc }, v, range, joins);
   if (get().logging && meets(trig.stop, v)) { autoStop(); return 'stop'; }
@@ -72,6 +82,13 @@ function record({ func, tc }: { func: DmmFunc; tc: TcType | null }, v: number | 
   dmmRec.push(Date.now() / 1000, v, joins);
   set({ ...recChanged(), recorded: these, dstats: addStat(dstats, v, dmmScale(func, rangeMax).lsd) });
   if (atLimit(get())) stopDmmLog();
+}
+
+function preview(v: number | null, joins: boolean) {
+  const now = Date.now() / 1000;
+  if (v !== null) dmmPreview.push(now, v, joins);
+  else if (!dmmPreview.gap(now)) return;
+  set(previewChanged());
 }
 
 // One gap per run of OL, blank or paused (the chart draws the held step to it).
@@ -100,6 +117,7 @@ export function startDmmLog() {
 function beginLog() {
   if (!canStart()) return false;
   dmmRec.startLap();
+  clearPreview();
   set({ logging: true, armed: false, ...(get().dstats.n ? {} : { recorded: null }) });
   return true;
 }
@@ -109,6 +127,7 @@ export function stopDmmLog() {
   const { armed, logging } = get();
   if (!armed && !logging) return;
   dmmRec.endSession(Date.now() / 1000);
+  clearPreview();
   if (armed) set({ armed: false, ...recChanged() }); // recRev: the session's end shows
   if (logging) endLap();
 }
@@ -128,10 +147,12 @@ export function clearLog() {
 
 // ---------------------------------------------------------------- logging trigger
 
-const trigKey = (func: DmmFunc, fahrenheit: boolean, tc: TcType | null) => `${func}${tc ? ` ${tc}` : ''} ${dmmBase(func, fahrenheit)}`;
+// The identity of readings: function, thermocouple type and unit. The trigger's conditions and the trend's
+// manual Y range belong to one.
+export const chartKey = (func: DmmFunc, fahrenheit: boolean, tc: TcType | null) => `${func}${tc ? ` ${tc}` : ''} ${dmmBase(func, fahrenheit)}`;
 
 // Conditions entered in another function, unit or type don't apply (and are cleared by its first reading).
-const trigFits = (t: Trig, func: DmmFunc, fahrenheit: boolean, tc: TcType | null) => (!t.start && !t.stop) || t.key === trigKey(func, fahrenheit, tc);
+const trigFits = (t: Trig, func: DmmFunc, fahrenheit: boolean, tc: TcType | null) => (!t.start && !t.stop) || t.key === chartKey(func, fahrenheit, tc);
 
 // The trigger as the panel shows it: none while the meter measures something else.
 export const liveTrig = (s: State) => {
@@ -146,7 +167,7 @@ export function setTrig(p: Partial<Omit<Trig, 'key'>>) {
   const s = get();
   if ('start' in p && (s.armed || s.logging)) return;
   const { func, tc } = shownFunc(s);
-  set({ trig: { ...liveTrig(s), ...p, key: trigKey(func, s.fahrenheit, tc) } });
+  set({ trig: { ...liveTrig(s), ...p, key: chartKey(func, s.fahrenheit, tc) } });
 }
 
 const meets = (c: Cond | null, v: number | null) => c !== null && v !== null && (c.above ? v > c.v : v < c.v);
@@ -156,6 +177,7 @@ let outside = true;
 
 function arm(fresh: boolean) {
   outside = fresh;
+  clearPreview();
   set({ armed: true });
 }
 
