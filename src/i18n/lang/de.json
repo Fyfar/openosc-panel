@@ -891,5 +891,8 @@
   "Zoom in (or drag across the plot)": "Vergrößern (oder über das Diagramm ziehen)",
   "Back to the time window": "Zurück zum Zeitfenster",
   "Earlier in time": "Früher",
-  "Later in time": "Später"
+  "Later in time": "Später",
+  "dB level": "dB-Pegel",
+  "Set ref": "Ref. setzen",
+  "Set the live reading as 0 dB": "Aktuellen Messwert als 0 dB setzen"
 }

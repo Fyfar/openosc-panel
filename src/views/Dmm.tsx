@@ -2,17 +2,17 @@ import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { dmmBase, dmmLabel, dmmFormatter, dmmScale, funcInfo, fwHas, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
-import { fmtCharge, fmtDuration, type DmmFormat } from '../format';
+import { DB_TYPES, dbLevel, fmtCharge, fmtDuration, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
 import { stdDev } from '../stats';
 import * as io from '../io';
-import { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, setTrigSound, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
+import { acVolts, atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, setTrigSound, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 import { REC_MAX } from '../recording';
-import { useDev, type Cond, type SaveOff, type State } from '../store';
+import { set, useDev, type Cond, type SaveOff, type State } from '../store';
 import { unlockTone } from '../tone';
 import { N_, t } from '../i18n';
 import { CLOCK, shownArmed, Trend, unreadable, YInput, type Scale } from './DmmTrend';
-import { Btn, Panel, Refusal, Row, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from '../ui';
+import { Btn, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Stat, Toggle, useNow } from '../ui';
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
 // the mA jack). A pair is one button: clicking it again flips DC ⇄ AC.
@@ -68,6 +68,7 @@ function Readout({ sc }: { sc: Scale }) {
   const format = useDev((s) => dmmFormatter(s.idn?.fw, func));
   const shown = readoutText(reading, sc, format);
   const live = reading !== null && !reading.blank && !reading.over;
+  const acv = useDev(acVolts);
   return (
     <Panel title={dmmLabel(func, tc)} right={<ReadoutBadges live={live} />}>
       <div className="@container flex items-end justify-center gap-4 py-6">
@@ -86,10 +87,44 @@ function Readout({ sc }: { sc: Scale }) {
       <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
         <Meta label={t('Range')} value={rangeText(dmm, ranges)} />
         <Meta label={t('Secondary')} value={secondaryText(reading?.sec ?? null, dmm.func, tc)} />
+        {acv && <DbLevel />}
         <Meta label={t('Resolution')} value={`${(10 ** -sc.dp).toFixed(sc.dp)} ${sc.unit}`} />
         <Meta label={t('Samples')} value={n.toLocaleString('en')} />
       </div>
     </Panel>
+  );
+}
+
+// The reading as a dB level (computed here, the meter sends none), blank under the meter's REL as on its screen.
+const dbReading = (s: State) => (s.dmm.rel ? null : (liveReading(s)?.v ?? null));
+
+function DbLevel() {
+  const type = useDev((s) => s.dmmDb);
+  const level = useDev((s) => dbLevel(dbReading(s), s.dmmDb, s.dmmDbRef));
+  return <Meta label={DB_TYPES.find((d) => d.id === type)!.label} value={level === null ? '—' : level.toFixed(2)} />;
+}
+
+// The dB type, and dB rel's reference: the panel's own, apart from the meter's REL.
+function DbSettings() {
+  const type = useDev((s) => s.dmmDb);
+  const ref = useDev((s) => s.dmmDbRef);
+  const v = useDev(dbReading);
+  return (
+    <div className="mt-3 space-y-2">
+      <Row label={t('dB level')}>
+        <Select label={t('dB level')} value={type} options={DB_TYPES.map(({ id, label }) => ({ id, label }))} onChange={(dmmDb) => set({ dmmDb })} />
+      </Row>
+      {type === 'dBrel' && (
+        <Row label={t('Reference')}>
+          <span className="flex items-center gap-2">
+            <span className="font-mono">{ref === null ? '—' : siLabel(ref, 'V')}</span>
+            <Btn className="px-2 py-0.5" disabled={dbLevel(v, 'dBV', null) === null} title={ref === null ? t('Set the live reading as 0 dB') : undefined} onClick={() => set({ dmmDbRef: v })}>
+              {t('Set ref')}
+            </Btn>
+          </span>
+        </Row>
+      )}
+    </div>
   );
 }
 
@@ -299,6 +334,7 @@ function Statistics({ sc }: { sc: Scale }) {
 function FunctionPanel() {
   const func = useDev((s) => shownFunc(s).func); // °C lights up for an app thermocouple type too
   const junctionNeeded = useDev((s) => s.junctionNeeded);
+  const acv = useDev(acVolts);
   return (
     <Panel title={t('Function')}>
       <div className="grid grid-cols-3 gap-1.5">
@@ -326,6 +362,7 @@ function FunctionPanel() {
           );
         })}
       </div>
+      {acv && <DbSettings />}
       {junctionNeeded && (
         <p className="mt-2 text-[11px] text-amber">{t('Type K needs a cold junction: enter a manual junction below, or pick MCU in MENU → Measurement → Junction source on the meter. Then press °C again.')}</p>
       )}

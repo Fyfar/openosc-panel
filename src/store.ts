@@ -10,6 +10,7 @@ import { N_, t } from './i18n';
 import type { TcType } from './thermocouple';
 import { CAL_NONE, type CalView } from './cal';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
+import type { DbType } from './format';
 
 // Colour themes; their colours are in index.css. The first is the default.
 export const THEMES = [
@@ -107,6 +108,9 @@ export type State = {
     low: number; high: number; count: number; from: 'csv' | 'preset' | 'trace'; preset: string; trace: string;
   };
   trendWin: number;
+  // DMM readout's dB level in AC V/mV (panel-computed, kept) and dB rel's reference in volts (session only).
+  dmmDb: DbType;
+  dmmDbRef: number | null;
   trendY: TrendY | null;
   fft: boolean;
   fftWin: FftWindow;
@@ -234,6 +238,8 @@ export const useDev = create<State>((set) => ({
   test: { refs: {}, rows: [], captured: 0, dropped: 0, sound: false, phase: 'none' },
   arb: { source: 'NONE', points: 0, loaded: null, pending: null, low: 0, high: 4095, count: 200, from: 'preset', preset: 'sine', trace: 'r0' },
   trendWin: 60,
+  dmmDb: 'dBm50',
+  dmmDbRef: null,
   trendY: null,
   fft: false,
   fftWin: 'HANN',
