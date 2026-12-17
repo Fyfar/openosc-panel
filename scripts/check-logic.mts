@@ -7,7 +7,7 @@ import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, approxFreq, measure, phaseDelay, type MeasStat } from '../src/meas.ts';
-import { addStat, emptyStats, histogram, spanAtLeast, stdDev, windowExtent, heldIdx } from '../src/stats.ts';
+import { addStat, emptyStats, histogram, spanAtLeast, stdDev, windowExtent, heldIdx, fitTrendZoom, stepTrendZoom } from '../src/stats.ts';
 import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear, spectrum, spectrumOf, type FftWindow, type Thd } from '../src/fft.ts';
 import { AutoChoice, autoInputs, shownAs, pointTime, triggered, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
 import { bodeResults, impedance, rHint, zResonance, bodeTone, unwrapPhase, type ZPt } from '../src/bodeMath.ts';
@@ -161,6 +161,21 @@ assert.deepEqual(
   assert.equal(heldIdx(t, 4, 30), 4, 'on the last point');
   assert.equal(heldIdx(t, 0, -1), null, 'before the line starts');
   assert.equal(heldIdx(t, 4, 31), null, 'past its end');
+}
+
+// --- DMM trend zoom: inside the recording, at least 1 s, never wider than the recording -----------
+{
+  const first = 0, last = 100;
+  assert.deepEqual(stepTrendZoom([0, 100], 'in', first, last), [25, 75], '+ halves around the centre');
+  assert.deepEqual(stepTrendZoom([25, 75], 'out', first, last), [0, 100], '- doubles around the centre');
+  assert.deepEqual(stepTrendZoom([0, 100], 'out', first, last), [0, 100], '- stops at the whole recording');
+  assert.deepEqual(stepTrendZoom([40, 60], 'right', first, last), [50, 70], '> moves half a span later');
+  assert.deepEqual(stepTrendZoom([80, 100], 'right', first, last), [80, 100], '> stops at the last reading');
+  assert.deepEqual(stepTrendZoom([10, 30], 'left', first, last), [0, 20], '< stops at the first reading');
+  assert.deepEqual(stepTrendZoom([50, 51], 'in', first, last), [50, 51], '+ stops at 1 s');
+  assert.deepEqual(fitTrendZoom([50.4, 50.6], first, last), [50, 51], 'a 0.2 s drag widens to 1 s around its centre');
+  assert.deepEqual(fitTrendZoom([99.9, 100], first, last), [99, 100], 'widened at the end: stays inside');
+  assert.deepEqual(fitTrendZoom([0, 0.2], 0, 0.5), [0, 1], 'a recording under 1 s: 1 s from its first reading');
 }
 
 // --- windowExtent: what a stepped trend draws inside the window, including the value held into it ---
