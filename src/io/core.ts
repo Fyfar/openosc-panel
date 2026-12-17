@@ -1,7 +1,8 @@
 // Shared I/O plumbing: the one Link, command batches with error check, device → store
 // without echo, and loop control. Instrument modules build on this; index.ts wires them up.
-import type { Profile } from '../device';
+import { fwHas, type Profile } from '../device';
 import { t } from '../i18n';
+import { NOTES, tone, type Alert } from '../tone';
 import { headOf, Link, type Line } from '../link';
 import { set, useDev, type State } from '../store';
 
@@ -48,6 +49,14 @@ export async function ctl(cmds: Line[], timeout = ctlMs(), quiet = false): Promi
     if (!link.closed && !quiet) fail(t('{cmds} failed: {error}', { cmds: cmds.map(headOf).join('; '), error: errText(e) }));
     return errText(e) || t('failed');
   }
+}
+
+// An alert in the browser and on the meter's Wireless Module buzzer. Not awaited, never reported: a meter
+// without the module answers -221, older firmware gets nothing (bve OpenOSC docs/SCPI_DESKTOP.md).
+export function alert(kind: Alert) {
+  tone(kind);
+  if (link.closed || !fwHas(get().idn?.fw, 'buzz')) return;
+  void ctl([`SYST:WIRE:BUZZ ${NOTES[kind].flat().join(',')}`], undefined, true);
 }
 
 // ---- sync bookkeeping (the store subscription that sends edits lives in index.ts)

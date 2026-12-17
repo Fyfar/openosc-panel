@@ -879,5 +879,12 @@
   "Saved. To check it, ground the CH{n} tip, then Check.": "已保存。如需检查，请将 CH{n} 探头接地，然后点击检查。",
   "Check": "检查",
   "Skip": "跳过",
-  "Reading the grounded tip…": "正在读取接地探头…"
+  "Reading the grounded tip…": "正在读取接地探头…",
+  "Elapsed": "已用时间",
+  "Laps": "圈数",
+  "Lap times resolve to one reading (about 0.3 s).": "圈时间的分辨率为一次读数（约 0.3 秒）。",
+  "{n} · longest {time}": "{n} · 最长 {time}",
+  "Continue logging": "继续记录",
+  "Adds a new session to this recording; \"Clear data\" starts over.": "向此记录添加新的会话；“清除数据”将重新开始。",
+  "Sound on trigger start / stop": "触发开始 / 停止时发声"
 }

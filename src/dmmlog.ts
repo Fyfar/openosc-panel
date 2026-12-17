@@ -29,16 +29,23 @@ export const liveReading = (s: State) => {
   return r && r.func === shown.func && (r.tc ?? null) === shown.tc ? r : null;
 };
 
+// What the trigger did with a reading: started a lap on the start condition, or stopped one on the stop condition.
+type TrigEvent = 'start' | 'stop' | null;
+
 // One new reading of meter function `id` (`v` null = OL or blank): the trigger and the recording.
 // `range`: the reading's own range index, 1-based, 0 = unknown. `joins`: false under REL or HOLD.
-export function logReading(id: DmmFunc, v: number | null, range: number, joins: boolean) {
+export function logReading(id: DmmFunc, v: number | null, range: number, joins: boolean): TrigEvent {
   const { func, tc } = measuredAs(id, get().tc, nativeTc(get()));
-  if (!trigFits(get().trig, func, get().fahrenheit, tc)) set({ trig: NO_TRIG, armed: false });
+  if (!trigFits(get().trig, func, get().fahrenheit, tc)) {
+    if (get().armed) stopDmmLog();
+    set({ trig: NO_TRIG });
+  }
   const { armed, trig } = get();
-  if (armed) watchStart(trig.start, v);
-  if (!get().logging) return;
+  const started = armed && watchStart(trig.start, v);
+  if (!get().logging) return null;
   record({ func, tc }, v, range, joins);
-  if (get().logging && meets(trig.stop, v)) autoStop();
+  if (get().logging && meets(trig.stop, v)) { autoStop(); return 'stop'; }
+  return started ? 'start' : null;
 }
 
 // Whether a reading of this function, temperature unit and thermocouple type belongs with the recorded data.
@@ -79,20 +86,39 @@ export function startDmmLog() {
   if (!canStart()) return;
   // Asked on a click: Firefox shows a prompt for it. A refusal changes nothing else.
   if (!persistAsked) { persistAsked = true; navigator.storage?.persist?.().catch(() => {}); }
+  dmmRec.beginSession(Date.now() / 1000);
   if (liveTrig(get()).start) arm(true);
   else beginLog();
 }
 
+// A new lap; false when refused.
 function beginLog() {
-  if (canStart()) set({ logging: true, armed: false, ...(get().dstats.n ? {} : { recorded: null }) });
+  if (!canStart()) return false;
+  dmmRec.startLap();
+  set({ logging: true, armed: false, ...(get().dstats.n ? {} : { recorded: null }) });
+  return true;
 }
 
-// Also the disarm: every path that ends logging (button, function change, limit, lost link) comes here.
+// Also the disarm: every path that ends a session (button, function change, limit, lost link) comes here.
 export function stopDmmLog() {
-  if (get().armed) set({ armed: false });
-  if (!get().logging) return;
+  const { armed, logging } = get();
+  if (!armed && !logging) return;
+  dmmRec.endSession(Date.now() / 1000);
+  if (armed) set({ armed: false, ...recChanged() }); // recRev: the session's end shows
+  if (logging) endLap();
+}
+
+function endLap() {
   breakLine();
   set({ logging: false });
+}
+
+// Clear data: while logging or armed the session goes on, started again from now.
+export function clearLog() {
+  dmmRec.clear();
+  if (!get().logging && !get().armed) return;
+  dmmRec.beginSession(Date.now() / 1000);
+  if (get().logging) dmmRec.startLap();
 }
 
 // ---------------------------------------------------------------- logging trigger
@@ -107,6 +133,8 @@ export const liveTrig = (s: State) => {
   const { func, tc } = shownFunc(s);
   return trigFits(s.trig, func, s.fahrenheit, tc) ? s.trig : NO_TRIG;
 };
+
+export const setTrigSound = (trigSound: boolean) => set({ trigSound });
 
 // The start condition is locked while armed or logging; the stop condition and Repeat never are.
 export function setTrig(p: Partial<Omit<Trig, 'key'>>) {
@@ -126,17 +154,20 @@ function arm(fresh: boolean) {
   set({ armed: true });
 }
 
-// OL and blank (`v` null) meet nothing and leave `outside` as it is.
+// OL and blank (`v` null) meet nothing and leave `outside` as it is. True when logging began.
 function watchStart(start: Cond | null, v: number | null) {
-  if (v === null || !start) return;
+  if (v === null || !start) return false;
   if (!meets(start, v)) outside = true;
-  else if (outside) beginLog();
+  else if (outside) return beginLog();
+  return false;
 }
 
+// With Repeat the stop ends only the lap: the session goes on, armed.
 function autoStop() {
-  stopDmmLog();
   const { trig } = get();
-  if (trig.repeat && trig.start) arm(false);
+  if (!(trig.repeat && trig.start)) return stopDmmLog();
+  endLap();
+  arm(false);
 }
 
 // A recording holds one function and unit (`record`), so every row carries the same two.

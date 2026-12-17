@@ -134,6 +134,7 @@ export type State = {
   logging: boolean;
   armed: boolean; // waiting for `trig.start`; never while logging
   trig: Trig; // app-only: never in the `dmm` slice, which is diffed into SCPI
+  trigSound: boolean; // alerts on trigger starts and stops; off on every load, kept across function changes
   update: boolean; // a newer deploy exists (src/pwa.ts); the user decides when to reload
 
   // tcType: the meter's thermocouple type on the 0.22 level (SYST:DMM:TEMP:TYPE), null = K; unused below it.
@@ -255,6 +256,7 @@ export const useDev = create<State>((set) => ({
   logging: false,
   armed: false,
   trig: NO_TRIG,
+  trigSound: false,
 
   dmm: { func: 'VDC', auto: true, range: 0, hold: false, holdMode: 'MAN', rel: false, cj: null, tcType: null },
   ranges: [],

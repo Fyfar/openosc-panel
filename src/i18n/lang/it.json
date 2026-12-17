@@ -879,5 +879,12 @@
   "Saved. To check it, ground the CH{n} tip, then Check.": "Salvato. Per verificarlo, metti a massa la punta di CH{n}, poi Verifica.",
   "Check": "Verifica",
   "Skip": "Salta",
-  "Reading the grounded tip…": "Lettura della punta a massa…"
+  "Reading the grounded tip…": "Lettura della punta a massa…",
+  "Elapsed": "Trascorso",
+  "Laps": "Giri",
+  "Lap times resolve to one reading (about 0.3 s).": "I tempi dei giri hanno la risoluzione di una lettura (circa 0,3 s).",
+  "{n} · longest {time}": "{n} · il più lungo {time}",
+  "Continue logging": "Continua registrazione",
+  "Adds a new session to this recording; \"Clear data\" starts over.": "Aggiunge una nuova sessione a questa registrazione; \"Cancella dati\" ricomincia da capo.",
+  "Sound on trigger start / stop": "Suono all’avvio / arresto del trigger"
 }

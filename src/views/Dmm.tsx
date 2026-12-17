@@ -3,15 +3,16 @@ import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import uPlot from 'uplot';
 import { dmmBase, dmmLabel, dmmFormatter, dmmLimits, dmmScale, funcInfo, fwHas, hazard, HOLD_MODES, MODELS, scaleFor, type DmmFunc } from '../device';
-import { dmmRangeText, fmtCharge, fmtStable, type DmmFormat } from '../format';
+import { dmmRangeText, fmtCharge, fmtDuration, fmtStable, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
 import { heldIdx, histogram, spanAtLeast, stdDev, windowExtent } from '../stats';
 import * as io from '../io';
-import { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
+import { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, setTrigSound, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, REC_MAX, type Trace } from '../recording';
 import { useDev, type Cond, type SaveOff, type State } from '../store';
 import { colors } from '../theme';
+import { unlockTone } from '../tone';
 import { N_, t } from '../i18n';
 import { Btn, Panel, Refusal, Row, Seg, SIDE, SPLIT, Stat, Toggle, useNow } from '../ui';
 
@@ -644,6 +645,7 @@ function LogPanel({ sc }: { sc: Scale }) {
     <Panel title={t('Logging')}>
       <div className="space-y-2">
         <Row label={t('Logged rows')}><span className="font-mono">{logged.toLocaleString('en')}</span></Row>
+        <SessionRows />
         <SaveStatus />
         <TriggerRows sc={sc} />
         <StartButton blocked={blocked || null} />
@@ -657,17 +659,42 @@ function LogPanel({ sc }: { sc: Scale }) {
   );
 }
 
-// Start logging / Arm while idle (refused with the reason when `blocked`), Disarm / Stop logging after.
+// The session (Start/Arm to Stop/Disarm): Elapsed, and with a start condition its laps. `recRev` moves with
+// each reading and at a session's end; `now` ticks the running clocks.
+function SessionRows() {
+  useDev((s) => s.recRev);
+  const logging = useDev((s) => s.logging);
+  const arms = useDev((s) => liveTrig(s).start !== null);
+  useNow();
+  const now = Date.now() / 1000, elapsed = dmmRec.elapsed(now);
+  const laps = dmmRec.sessionLaps();
+  return (
+    <>
+      <Row label={t('Elapsed')}><span className="font-mono">{elapsed === null ? '—' : fmtDuration(elapsed)}</span></Row>
+      {(arms || laps > 1) && (
+        <Row label={t('Laps')}>
+          <span className="font-mono" title={t('Lap times resolve to one reading (about 0.3 s).')}>
+            {laps ? t('{n} · longest {time}', { n: laps, time: fmtDuration(dmmRec.longestLap(logging ? now : null), true) }) : '0'}
+          </span>
+        </Row>
+      )}
+    </>
+  );
+}
+
+// Start / Continue logging or Arm while idle (refused with the reason when `blocked`), Disarm / Stop logging after.
 function StartButton({ blocked }: { blocked: string | null }) {
   const logging = useDev((s) => s.logging);
   const armed = useDev(shownArmed);
   const arms = useDev((s) => liveTrig(s).start !== null);
+  const data = useDev((s) => s.dstats.n > 0);
   if (logging || armed) {
     return <Btn tone={logging ? 'danger' : 'amber'} className="w-full" onClick={stopDmmLog}><Pause size={13} /> {logging ? t('Stop logging') : t('Disarm')}</Btn>;
   }
+  const label = arms ? t('Arm') : data ? t('Continue logging') : t('Start logging');
   return (
     <>
-      <Btn tone="success" className="w-full" disabled={!!blocked} onClick={startDmmLog}><Play size={13} /> {arms ? t('Arm') : t('Start logging')}</Btn>
+      <Btn tone="success" className="w-full" disabled={!!blocked} title={data ? t('Adds a new session to this recording; "Clear data" starts over.') : undefined} onClick={startDmmLog}><Play size={13} /> {label}</Btn>
       {blocked && <p className="text-[11px] text-amber">{blocked}</p>}
     </>
   );
@@ -677,11 +704,13 @@ function StartButton({ blocked }: { blocked: string | null }) {
 function TriggerRows({ sc }: { sc: Scale }) {
   const trig = useDev(liveTrig);
   const locked = useDev((s) => s.armed || s.logging);
+  const sound = useDev((s) => s.trigSound);
   return (
     <div className="space-y-2 border-t border-border pt-2">
       <CondRow label={t('Start when')} c={trig.start} sc={sc} disabled={locked} onChange={(start) => setTrig({ start })} />
       <CondRow label={t('Stop when')} c={trig.stop} sc={sc} onChange={(stop) => setTrig({ stop })} />
       {trig.start && <Toggle label={t('Repeat (arm again after each stop)')} on={trig.repeat} onChange={(repeat) => setTrig({ repeat })} />}
+      {(trig.start || trig.stop) && <Toggle label={t('Sound on trigger start / stop')} on={sound} onChange={(trigSound) => { if (trigSound) unlockTone(); setTrigSound(trigSound); }} />}
     </div>
   );
 }

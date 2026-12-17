@@ -42,8 +42,8 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   assert.equal(useDev.getState().dmm.cj, 22.5, 'stored manual junction is read back');
 
   const csv = dmmCsv().trim().split('\n');
-  assert.equal(csv[0], 'time,function,value,unit');
-  assert.match(csv[1], /^\d{4}-\d\d-\d\dT[\d:.]+Z,AC Voltage,1\.234,V$/);
+  assert.equal(csv[0], 'time,function,value,unit,session,lap');
+  assert.match(csv[1], /^\d{4}-\d\d-\d\dT[\d:.]+Z,AC Voltage,1\.234,V,1,1$/);
 }
 
 // --- Type K hint: set only by a refused CONF:TEMP (no cold junction), cleared by a function change
@@ -150,14 +150,14 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   runLoop('dmm', dmmLoop);
   await shows(77, '25 °C shows as 77 °F');
   assert.equal(useDev.getState().dstats.min, 77, 'statistics are in °F too');
-  assert.match(dmmCsv().trim().split('\n').at(-1)!, /,Temperature,77,°F$/);
+  assert.match(dmmCsv().trim().split('\n').at(-1)!, /,Temperature,77,°F,\d+,\d+$/);
   rel = 1; value = 10;
   await shows(18, 'a REL difference converts without +32');
   rel = 0; value = 25; unit = 'C';
   await shows(25, 'back to °C after the unit changes on the meter');
   assert.equal(useDev.getState().logging, false, 'a unit change stops logging');
   assert.ok(recValues().every((v) => Number.isNaN(v) || v === 77 || v === 18) && useDev.getState().dstats.max === 77, 'no °C in the °F data');
-  assert.ok(dmmCsv().trim().split('\n').slice(1).every((row) => row.endsWith(',°F')));
+  assert.ok(dmmCsv().trim().split('\n').slice(1).every((row) => /,°F,\d+,\d+$/.test(row)));
   assert.equal(logMatches(useDev.getState().recorded, 'TEMP', false), false, '°C does not match °F data');
   await stopLoop();
   await link.close();
@@ -206,7 +206,7 @@ const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
   await until(() => Math.abs((useDev.getState().reading?.v ?? 0) - 100) < 0.01, 'type J: 5.269 mV with the junction at 0 °C reads 100 °C');
   assert.equal(useDev.getState().reading?.sec, 0.005269, 'the measured mV is the secondary value');
   assert.deepEqual([useDev.getState().recorded?.func, useDev.getState().recorded?.tc], ['TEMP', 'J'], 'recorded as temperature of type J');
-  assert.match(dmmCsv().trim().split('\n').at(-1)!, /,Temperature \(type J\),\d+\.?\d*,°C$/);
+  assert.match(dmmCsv().trim().split('\n').at(-1)!, /,Temperature \(type J\),\d+\.?\d*,°C,\d+,\d+$/);
   rel = 1;
   await until(() => useDev.getState().reading?.blank === true, 'REL: a mV difference is no temperature (blank)');
   rel = 0; value = '0.1';
