@@ -377,24 +377,21 @@ function RangePanel() {
   const base = funcInfo(dmm.func).base;
   if (!ranges.length) return null; // RANG:LIST? is empty for continuity, diode and Type K: nothing to choose
   return (
-    <Panel title={t('Range')}>
-      <div className="space-y-3">
-        <Toggle label={t('Auto range')} on={dmm.auto} onChange={(auto) => patch('dmm', { auto })} />
-        <div className="flex flex-wrap gap-1">
-          {ranges.map((r, i) => (
-            <button
-              key={i}
-              disabled={dmm.auto}
-              onClick={() => patch('dmm', { range: i })}
-              className={clsx(
-                'rounded border px-2 py-1 font-mono text-[11px] disabled:opacity-40',
-                i === dmm.range ? 'border-accent bg-accent/15 text-fg' : 'border-border text-muted hover:text-fg',
-              )}
-            >
-              {siLabel(r, base)}
-            </button>
-          ))}
-        </div>
+    <Panel title={t('Range')} right={<Toggle label={t('Auto range')} on={dmm.auto} onChange={(auto) => patch('dmm', { auto })} />}>
+      <div className="flex flex-wrap gap-1">
+        {ranges.map((r, i) => (
+          <button
+            key={i}
+            disabled={dmm.auto}
+            onClick={() => patch('dmm', { range: i })}
+            className={clsx(
+              'rounded border px-2 py-1 font-mono text-[11px] disabled:opacity-40',
+              i === dmm.range ? 'border-accent bg-accent/15 text-fg' : 'border-border text-muted hover:text-fg',
+            )}
+          >
+            {siLabel(r, base)}
+          </button>
+        ))}
       </div>
     </Panel>
   );
