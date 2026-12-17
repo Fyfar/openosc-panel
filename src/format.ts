@@ -22,6 +22,24 @@ export function fmtDuration(s: number, tenths = false): string {
   return h ? `${h}:${p(m)}:${p(sec)}` : `${m}:${p(sec)}`;
 }
 
+// dB levels of an AC voltage, each 20·log10(V / ref): dBm @R is 1 mW into R, so ref = √(R · 1 mW).
+// dB rel's ref is the one the user captured.
+export const DB_TYPES = [
+  { id: 'dBm50', label: 'dBm @50Ω', unit: 'dBm', ref: Math.sqrt(0.05) },
+  { id: 'dBm600', label: 'dBm @600Ω', unit: 'dBm', ref: Math.sqrt(0.6) },
+  { id: 'dBu', label: 'dBu', unit: 'dBu', ref: Math.sqrt(0.6) },
+  { id: 'dBV', label: 'dBV', unit: 'dBV', ref: 1 },
+  { id: 'dBrel', label: 'dB rel', unit: 'dB', ref: null },
+] as const;
+export type DbType = (typeof DB_TYPES)[number]['id'];
+export const DB_IDS = DB_TYPES.map((d) => d.id);
+
+// null for no level: a reading that is not a positive number, or dB rel without a reference.
+export function dbLevel(v: number | null, type: DbType, rel: number | null): number | null {
+  const ref = DB_TYPES.find((d) => d.id === type)!.ref ?? rel;
+  return v !== null && Number.isFinite(v) && v > 0 && ref !== null && ref > 0 ? 20 * Math.log10(v / ref) : null;
+}
+
 export function fmtVolt(v: number): string {
   const a = Math.abs(v);
   if (a !== 0 && a < 1) return `${+(v * 1e3).toPrecision(4)} mV`;

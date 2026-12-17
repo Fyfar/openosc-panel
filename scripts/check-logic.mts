@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { angleWidth, servoDuty, servoWidth, widthAngle, arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsData, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
-import { dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
+import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, approxFreq, measure, phaseDelay, type MeasStat } from '../src/meas.ts';
 import { addStat, emptyStats, histogram, spanAtLeast, stdDev, windowExtent, heldIdx, fitTrendZoom, stepTrendZoom } from '../src/stats.ts';
 import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear, spectrum, spectrumOf, type FftWindow, type Thd } from '../src/fft.ts';
@@ -150,6 +150,19 @@ assert.deepEqual(
   [measuredAs('MVDC', 'J', false), measuredAs('TEMP', 'J', false), measuredAs('TEMP', 'J', true), measuredAs('MVDC', 'J', true), measuredAs('TEMP', null, true)],
   [{ func: 'TEMP', tc: 'J' }, { func: 'TEMP', tc: null }, { func: 'TEMP', tc: 'J' }, { func: 'MVDC', tc: null }, { func: 'TEMP', tc: null }],
 );
+
+// --- dB rel reference: kept on AC V <-> AC mV (both volts), cleared on any other function ---------
+{
+  const st = useDev.getState(), dmm = st.dmm, func = (f: typeof dmm.func) => st.set({ dmm: { ...useDev.getState().dmm, func: f } });
+  func('VAC'); st.set({ dmmDbRef: 1 });
+  func('MVAC');
+  assert.equal(useDev.getState().dmmDbRef, 1, 'AC V to AC mV keeps the reference');
+  func('VDC');
+  assert.equal(useDev.getState().dmmDbRef, null, 'DC V clears the reference');
+  func('VAC');
+  assert.equal(useDev.getState().dmmDbRef, null, 'and it stays cleared back on AC V');
+  st.set({ dmm });
+}
 
 // --- heldIdx: the point a stepped line draws under the cursor, not the nearest one ---------------
 {
@@ -1454,7 +1467,7 @@ for (const [args, want] of [
   const good = {
     cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], scopeInterp: 'spline', persist: 65535, trendWin: 600,
     trendY: { key: 'VDC V', lo: -1, hi: 2.5 }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
-    workspace: { dmm: 'live', scope: 'trace', bode: 'impedance' }, servo: { angle: true, span: 'wide' }, bodeR: 99.2, mathR: 47,
+    workspace: { dmm: 'live', scope: 'trace', bode: 'impedance' }, servo: { angle: true, span: 'wide' }, bodeR: 99.2, mathR: 47, dmmDb: 'dBV',
   };
   assert.deepEqual(parsePrefs(JSON.stringify(good)), { ...good, scopeFolds: ['ch1', 'acq'] }, 'prefs round trip');
   for (const raw of [null, '', 'not json', '42', 'null', '[]']) {
@@ -1462,7 +1475,7 @@ for (const [args, want] of [
   }
   const bad = {
     cursors: 'X', fftWin: 'KAISER', fftScale: 'dB', fftSpan: 'HALF', scopeFolds: ['persistence'], scopeInterp: 'cubic', persist: 2000, trendWin: 30,
-    trendY: { key: 'VDC V', lo: 2, hi: 1 }, servo: { angle: true, span: 'huge' }, bodeR: 0, mathR: 0,
+    trendY: { key: 'VDC V', lo: 2, hi: 1 }, servo: { angle: true, span: 'huge' }, bodeR: 0, mathR: 0, dmmDb: 'dBW',
   };
   assert.deepEqual(parsePrefs(JSON.stringify(bad)), { scopeFolds: [] }, 'values this build does not offer are dropped');
   assert.deepEqual(parsePrefs('{"trendY":null}'), { trendY: null }, 'a cleared manual Y stays cleared');
@@ -1608,6 +1621,16 @@ for (const [args, want] of [
     [0.9994, '999 mAh'], [0.9996, '1.000 Ah'], [0.0005, '1 mAh'], [-0.0005, '-1 mAh'], [0.9995, '1.000 Ah'], [-0.9995, '-1.000 Ah'], [-1.5, '-1.500 Ah'], [0, '0 mAh'], [12.3456, '12.346 Ah'], [1234.5678, '1234.568 Ah'],
   ] as const) {
     assert.equal(fmtCharge(ah), text, `fmtCharge(${ah})`);
+  }
+  // dB levels as the spec gives them, 2 decimals; null where no level exists.
+  for (const [v, type, ref, text] of [
+    [1, 'dBm50', null, '13.01'], [1, 'dBm600', null, '2.22'], [1, 'dBu', null, '2.22'], [1, 'dBV', null, '0.00'],
+    [0.1, 'dBV', null, '-20.00'], [0.7071, 'dBrel', 1, '-3.01'], [0.5, 'dBrel', 1, '-6.02'],
+  ] as const) {
+    assert.equal(dbLevel(v, type, ref)?.toFixed(2), text, `dbLevel(${v}, ${type}, ${ref})`);
+  }
+  for (const [v, type, ref] of [[0, 'dBV', null], [-0.1, 'dBV', null], [NaN, 'dBV', null], [null, 'dBV', null], [1, 'dBrel', null], [1, 'dBrel', 0]] as const) {
+    assert.equal(dbLevel(v, type, ref), null, `no level: dbLevel(${v}, ${type}, ${ref})`);
   }
   // Elapsed (a session) and lap times: whole seconds, days past 24 h; laps in tenths under a minute.
   for (const [s, tenths, text] of [
