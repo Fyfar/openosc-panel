@@ -101,7 +101,7 @@ const dbReading = (s: State) => (s.dmm.rel ? null : (liveReading(s)?.v ?? null))
 function DbLevel() {
   const type = useDev((s) => s.dmmDb);
   const level = useDev((s) => dbLevel(dbReading(s), s.dmmDb, s.dmmDbRef));
-  return <Meta label={DB_TYPES.find((d) => d.id === type)!.label} value={level === null ? '—' : level.toFixed(2)} />;
+  return <Meta label={DB_TYPES.find((d) => d.id === type)!.label} value={level === null ? '—' : (Math.round(level * 100) / 100 || 0).toFixed(2)} />;
 }
 
 // The dB type, and dB rel's reference: the panel's own, apart from the meter's REL.
@@ -448,8 +448,8 @@ function SessionRows() {
   useDev((s) => s.recRev);
   const logging = useDev((s) => s.logging);
   const arms = useDev((s) => liveTrig(s).start !== null);
-  useNow();
-  const now = Date.now() / 1000, elapsed = dmmRec.elapsed(now);
+  const armed = useDev((s) => s.armed);
+  const now = useNow(logging || armed), elapsed = dmmRec.elapsed(now);
   const laps = dmmRec.sessionLaps();
   return (
     <>

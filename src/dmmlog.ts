@@ -31,7 +31,7 @@ export const liveReading = (s: State) => {
 
 // The dB level is of an AC voltage. dB rel's reference is in volts: kept on VAC ⇄ MVAC, cleared once the
 // panel shows any other function.
-export const acVolts = (s: State) => shownFunc(s).func === 'VAC' || shownFunc(s).func === 'MVAC';
+export const acVolts = (s: State) => ['VAC', 'MVAC'].includes(shownFunc(s).func);
 useDev.subscribe((s) => { if (s.dmmDbRef !== null && !acVolts(s)) set({ dmmDbRef: null }); });
 
 // What the trigger did with a reading: started a lap on the start condition, or stopped one on the stop condition.
