@@ -12,11 +12,11 @@ import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, type Trace } from '../recording';
 import { useDev, type State } from '../store';
 import { colors } from '../theme';
-import { t } from '../i18n';
+import { N_, t } from '../i18n';
 import { Btn, Panel, Seg, Toggle, useNow } from '../ui';
 
-const WINDOWS = [{ id: 10, label: '10s' }, { id: 60, label: '1m' }, { id: 600, label: '10m' }, { id: 3600, label: '1h' }, { id: 0, label: 'all' }];
-const KINDS = [{ id: 'line' as const, label: 'Line' }, { id: 'hist' as const, label: 'Histogram' }];
+const WINDOWS = [{ id: 10, label: '10s' }, { id: 60, label: '1m' }, { id: 600, label: '10m' }, { id: 3600, label: '1h' }, { id: 0, label: N_('all') }];
+const KINDS = [{ id: 'line' as const, label: N_('Line') }, { id: 'hist' as const, label: N_('Histogram') }];
 // A reading holds until the next one: the meter never shows the values a sloped segment would claim.
 const STEPPED = uPlot.paths.stepped!({ align: 1 });
 const BARS = uPlot.paths.bars!({ size: [0.92, 100] });
@@ -110,13 +110,13 @@ function YControls({ manual, setManual, sc, shown }: { manual: YRange | null; se
   };
   return (
     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-      <div className="w-36"><Toggle label={t("Auto Y")} on={!manual} onChange={(auto) => {
+      <div className="w-36"><Toggle label={t('Auto Y')} on={!manual} onChange={(auto) => {
         if (auto) return setManual(null);
         const [lo, hi] = yAuto(...shown(), sc.lsd);
         setManual({ lo, hi });
       }} /></div>
-      {manual && <YInput label={t("Min")} v={manual.lo} sc={sc} onCommit={(lo) => setY(lo, lo, manual.hi)} />}
-      {manual && <YInput label={t("Max")} v={manual.hi} sc={sc} onCommit={(hi) => setY(hi, manual.lo, hi)} />}
+      {manual && <YInput label={t('Min')} v={manual.lo} sc={sc} onCommit={(lo) => setY(lo, lo, manual.hi)} />}
+      {manual && <YInput label={t('Max')} v={manual.hi} sc={sc} onCommit={(hi) => setY(hi, manual.lo, hi)} />}
     </div>
   );
 }
@@ -181,13 +181,13 @@ function ZoomButtons({ view, zoomed, k, onZoom }: { view: Span; zoomed: boolean;
       <Btn onClick={() => step('out')} title={t('Zoom out')}>−</Btn>
       <Btn onClick={() => step('in')} title={t('Zoom in (or drag across the plot)')}>+</Btn>
       {zoomed && <Btn onClick={() => onZoom(null)} title={t('Back to the time window')}>{t('Reset')}</Btn>}
-      {zoomed && <span className="font-mono text-[11px] text-muted">zoom ×{k >= 10 ? Math.round(k) : +k.toPrecision(2)}</span>}
+      {zoomed && <span className="font-mono text-[11px] text-muted">{t('zoom ×{k}', { k: k >= 10 ? Math.round(k) : +k.toPrecision(2) })}</span>}
     </span>
   );
 }
 
 // Text over the plot: how to fill an empty chart, and which side of a manual Y range cuts readings off.
-function ChartNotes({ manual, trace, x0, x1, sc }: { manual: { lo: number; hi: number } | null; trace: Trace; x0: number; x1: number; sc: Scale }) {
+function ChartNotes({ manual, trace, x0, x1, sc }: { manual: YRange | null; trace: Trace; x0: number; x1: number; sc: Scale }) {
   if (!dmmRec.length) return <EmptyNote sc={sc} />;
   if (!manual) return null;
   const [lo, hi] = windowExtent(trace.t, trace.v, x0, x1);
@@ -240,14 +240,14 @@ function useManualY() {
     return `${func} ${dmmBase(func, fahrenheit)}`;
   });
   const y = useDev((s) => s.trendY);
-  return [y?.key === key ? y : null, (r: { lo: number; hi: number } | null) => useDev.getState().set({ trendY: r && { key, ...r } })] as const;
+  return [y?.key === key ? y : null, (r: YRange | null) => useDev.getState().set({ trendY: r && { key, ...r } })] as const;
 }
 
 // Never narrower than ±20 counts.
 const yAuto = (mn: number, mx: number, lsd: number) => uPlot.rangeNum(...spanAtLeast(mn, mx, 40 * lsd), 0.1, true) as [number, number];
 
 // Line: time axis, x window set by Plot's `x`; Histogram: ordinal x over the bin values.
-function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: { lo: number; hi: number } | null, hdp: number, zoomable: boolean): Omit<uPlot.Options, 'width' | 'height'> {
+function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: YRange | null, hdp: number, zoomable: boolean): Omit<uPlot.Options, 'width' | 'height'> {
   const cursor = { y: false, drag: { x: false } }, c = colors();
   // A histogram bin; the edge ones (series 2) hold everything beyond the window: ≤ / ≥ their value.
   const bin = (u: uPlot, v: number) => {
@@ -284,7 +284,6 @@ function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: { lo: number; hi: n
     ],
   };
 }
-
 
 // Typed in the display unit; an unparseable value, or one onCommit refuses (returning why), snaps back
 // to the current one with a note. The field shows rounded text, so left untouched it commits nothing.

@@ -894,5 +894,9 @@
   "Later in time": "更晚",
   "dB level": "dB 电平",
   "Set ref": "设为参考",
-  "Set the live reading as 0 dB": "将当前读数设为 0 dB"
+  "Set the live reading as 0 dB": "将当前读数设为 0 dB",
+  "Line": "折线",
+  "Histogram": "直方图",
+  "all": "全部",
+  "zoom ×{k}": "缩放 ×{k}"
 }

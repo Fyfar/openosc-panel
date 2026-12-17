@@ -880,13 +880,13 @@
   "Reading the grounded tip…": "Geerdete Spitze wird gelesen…",
   "Elapsed": "Verstrichen",
   "Laps": "Runden",
-  "Lap times resolve to one reading (about 0.3 s).": "Rundenzeiten lösen auf eine Messung auf (etwa 0,3 s).",
+  "Lap times resolve to one reading (about 0.3 s).": "Rundenzeiten sind auf eine Messung genau (etwa 0,3 s).",
   "{n} · longest {time}": "{n} · längste {time}",
   "Continue logging": "Protokollierung fortsetzen",
   "Adds a new session to this recording; \"Clear data\" starts over.": "Fügt dieser Aufzeichnung eine neue Sitzung hinzu; \"Daten löschen\" beginnt von vorn.",
   "Sound on trigger start / stop": "Ton bei Trigger-Start / -Stopp",
   "Keys locked": "Tasten gesperrt",
-  "Keys unlocked": "Tasten frei",
+  "Keys unlocked": "Tasten entsperrt",
   "Zoom out": "Verkleinern",
   "Zoom in (or drag across the plot)": "Vergrößern (oder über das Diagramm ziehen)",
   "Back to the time window": "Zurück zum Zeitfenster",
@@ -894,5 +894,9 @@
   "Later in time": "Später",
   "dB level": "dB-Pegel",
   "Set ref": "Ref. setzen",
-  "Set the live reading as 0 dB": "Aktuellen Messwert als 0 dB setzen"
+  "Set the live reading as 0 dB": "Aktuellen Messwert als 0 dB setzen",
+  "Line": "Linie",
+  "Histogram": "Histogramm",
+  "all": "alle",
+  "zoom ×{k}": "Zoom ×{k}"
 }
