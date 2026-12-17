@@ -894,5 +894,9 @@
   "Later in time": "Dopo",
   "dB level": "Livello in dB",
   "Set ref": "Imposta rif.",
-  "Set the live reading as 0 dB": "Imposta la lettura attuale come 0 dB"
+  "Set the live reading as 0 dB": "Imposta la lettura attuale come 0 dB",
+  "Line": "Linea",
+  "Histogram": "Istogramma",
+  "all": "tutto",
+  "zoom ×{k}": "zoom ×{k}"
 }
