@@ -3,6 +3,7 @@ import { fwHas, HOLD_MODES, LINK_LABEL, type DmmFunc, type VoltWarn } from '../d
 import { clearLog, dmmCsvParts, logReading, measuredAs, nativeTc, recChanged, shownFunc } from '../dmmlog';
 import { TEST_CSV_HEADER, testCsvLine, testReading } from '../dmmtest';
 import { emptyStats } from '../stats';
+import { LOOP_ROWS, parseLoopSet, parseOptions, type LoopRow } from '../loop';
 import { sleep } from '../link';
 import type { State } from '../store';
 import { tcCelsius, tcOf, type TcType } from '../thermocouple';
@@ -14,7 +15,7 @@ type Dmm = State['dmm'];
 const CONF: Record<DmmFunc, string> = {
   VDC: 'CONF:VOLT:DC', VAC: 'CONF:VOLT:AC', MVDC: 'CONF:MVOL:DC', MVAC: 'CONF:MVOL:AC',
   ADC: 'CONF:CURR:DC', AAC: 'CONF:CURR:AC', MADC: 'CONF:MCUR:DC', MAAC: 'CONF:MCUR:AC',
-  RES: 'CONF:RES', CONT: 'CONF:CONT', DIOD: 'CONF:DIOD', CAP: 'CONF:CAP', TEMP: 'CONF:TEMP',
+  RES: 'CONF:RES', CONT: 'CONF:CONT', DIOD: 'CONF:DIOD', CAP: 'CONF:CAP', TEMP: 'CONF:TEMP', LOOP: 'CONF:LOOP',
 };
 
 // v022: the meter has its own thermocouple types. The type goes before CONF:TEMP, so the first reading after
@@ -40,8 +41,9 @@ const toMeter = (lines: string[]) => (fwHas(get().idn?.fw, 'v022') ? lines.map((
 
 const typeCmd = (a: Dmm, b: Dmm, v022: boolean) => (v022 && a.tcType !== b.tcType ? [`SYST:DMM:TEMP:TYPE ${b.tcType ?? 'K'}`] : []);
 
-// dmm::Function, field 0 of SYST:DMM:RES?, in the firmware's order. 13 (Unknown) is none of these.
-const BY_ID: DmmFunc[] = ['VDC', 'VAC', 'RES', 'CONT', 'DIOD', 'CAP', 'ADC', 'AAC', 'MVDC', 'MVAC', 'MADC', 'MAAC', 'TEMP'];
+// Field 0 of SYST:DMM:RES?, in the firmware's order (scpi/meter.cpp resultCode). 13 is "unknown"; a code with
+// no entry gets no function, so no view shows its reading and nothing logs it.
+const BY_ID: (DmmFunc | undefined)[] = ['VDC', 'VAC', 'RES', 'CONT', 'DIOD', 'CAP', 'ADC', 'AAC', 'MVDC', 'MVAC', 'MADC', 'MAAC', 'TEMP', undefined, 'LOOP'];
 
 let discardNext = false;
 let confBusy = false; // our CONF is out: the meter answers the old function until it settles
@@ -78,7 +80,7 @@ function funcFromDevice(s: string, ranges: number[]): DmmFunc | null {
   const map: Record<string, DmmFunc> = {
     VOLT: small ? 'MVDC' : 'VDC', 'VOLT AC': small ? 'MVAC' : 'VAC',
     CURR: small ? 'MADC' : 'ADC', 'CURR AC': small ? 'MAAC' : 'AAC',
-    RES: 'RES', CONT: 'CONT', DIOD: 'DIOD', CAP: 'CAP', TEMP: 'TEMP',
+    RES: 'RES', CONT: 'CONT', DIOD: 'DIOD', CAP: 'CAP', TEMP: 'TEMP', LOOP: 'LOOP',
   };
   return map[f] ?? null;
 }
@@ -102,6 +104,7 @@ async function readDmmCfg() {
   const cj = num(cjun); // the stored manual junction; NAN (-230) when none is set
   remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), ...meterType(v022, type), auto: on(auto), hold: on(hold), rel: on(rel), cj: Number.isFinite(cj) ? cj : null }, true);
   typeInUse(v022, f);
+  await loopShown(f);
 }
 
 // The meter's Voltage warning (Measurement menu): WARNING answers `1,"On"`, the thresholds whole volts.
@@ -197,20 +200,78 @@ async function take(p: Poll, f: string[]) {
 // Remote ending (MENU hold) or starting from its menu.
 async function readDeviceSide() {
   const temp = shownFunc(get()).func === 'TEMP'; // also an app thermocouple type: °C / °F follows the meter
-  // The warning settings only where they apply (V DC / V AC), so they follow the meter's keys at no cost elsewhere.
-  const warn = fwHas(get().idn?.fw, 'v023') && /^V(DC|AC)$/.test(get().dmm.func);
-  const [func, rem, ...rest] = await link.texts(toMeter(['FUNC?', 'SYST:REM?', ...(warn ? WARN_Q : []), ...(temp ? [UNIT_Q] : [])]));
+  const menu = menuShown();
+  const [func, rem, ...rest] = await link.texts(toMeter(['FUNC?', 'SYST:REM?', ...MENU_Q[menu], ...(temp ? [UNIT_Q] : [])]));
   const unit = temp ? rest.at(-1) : undefined;
-  if (warn) set({ voltWarn: voltWarn(rest) });
+  applyMenu(menu, rest);
   if (rem !== 'NAN' && on(rem) !== get().remote) set({ remote: on(rem) });
   if (func !== lastFunc || (temp && (unit === 'F') !== get().fahrenheit)) await readDmmCfg();
+  else if (menu === 'loop' && !get().loopNames) await readLoopNames();
+}
+
+// Meter menu settings that belong to the shown function, read with FUNC? so they follow the meter's keys at no
+// cost elsewhere: the Voltage warning in V DC / V AC (0.23 level), the 4-20 mA loop's in the loop.
+type Menu = 'warn' | 'loop' | 'none';
+function menuShown(): Menu {
+  if (fwHas(get().idn?.fw, 'v023') && /^V(DC|AC)$/.test(get().dmm.func)) return 'warn';
+  return inLoop() ? 'loop' : 'none';
+}
+
+function applyMenu(menu: Menu, replies: string[]) {
+  if (menu === 'warn') set({ voltWarn: voltWarn(replies) });
+  if (menu === 'loop') set({ loopSet: parseLoopSet(replies.slice(0, LOOP_Q.length)) });
+}
+
+// The meter's 4-20 mA loop (0.23.30): its settings are the meter's, set on its menu too. Read while the loop shows
+// (readDeviceSide, every 1.5 s), once when it starts showing (readDmmCfg), and after the panel writes one.
+const LOOP_Q = LOOP_ROWS.map((row) => `SYST:DMM:CONT? ${row}`);
+const MENU_Q: Record<Menu, string[]> = { warn: WARN_Q, loop: LOOP_Q, none: [] };
+const inLoop = () => fwHas(get().idn?.fw, 'loop') && get().dmm.func === 'LOOP';
+
+// On entering the loop its rows are read once (after our CONF:LOOP the poll's code-14 config read finds them
+// read); on leaving they are dropped, so a return reads them again instead of showing the last visit's.
+async function loopShown(f: DmmFunc | null) {
+  if (f === 'LOOP' && inLoop() && !get().loopSet) await readLoop();
+  else if (f && f !== 'LOOP' && get().loopSet) set({ loopSet: null });
+}
+
+async function readLoop() {
+  set({ loopSet: parseLoopSet(await link.texts(LOOP_Q)) });
+  if (!get().loopNames) await readLoopNames();
+}
+
+// Preset and unit names, once per link (the meter's lists: the pickers never offer what it lacks).
+async function readLoopNames() {
+  const presets = await readOptions('LOOPPRESET');
+  const units = await readOptions('LOOPUNIT');
+  set({ loopNames: presets.length && units.length ? { presets, units } : null });
+}
+
+// SYST:DMM:CONT:OPT? pages a list: the next page starts at the count read so far. [] when unreadable.
+async function readOptions(row: string): Promise<string[]> {
+  const names: string[] = [];
+  for (;;) {
+    const page = parseOptions(await link.q(`SYST:DMM:CONT:OPT? ${row}${names.length ? `,${names.length}` : ''}`));
+    if (!page) return [];
+    names.push(...page.names);
+    if (!page.names.length || names.length >= page.total) return names;
+  }
+}
+
+// One loop setting, then all of them again: a preset sets four rows, the resolution rounds the endpoints, an
+// endpoint makes the preset Custom. LOOPRESET is an action (a value gets -108). `ctl` toasts a refusal.
+export async function setLoop(row: LoopRow, value?: number): Promise<string | null> {
+  const err = await ctl([value === undefined ? `SYST:DMM:CONT ${row}` : `SYST:DMM:CONT ${row},${value}`]);
+  await readLoop().catch(() => {}); // the loop's next device-side read catches up
+  return err;
 }
 
 type Reading = NonNullable<State['reading']>;
 
 // One SYST:DMM:RES? reply in the shown unit.
 function readingOf(f: string[], s: Pick<State, 'fahrenheit' | 'tc' | 'tcCj' | 'idn'>): Reading {
-  return { ...valueOf(f, s), ...(BY_ID[+f[0]] ? measuredAs(BY_ID[+f[0]], s.tc, nativeTc(s)) : {}) };
+  const func = BY_ID[+f[0]];
+  return { ...valueOf(f, s), ...(func ? measuredAs(func, s.tc, nativeTc(s)) : {}) };
 }
 
 function valueOf(f: string[], s: Pick<State, 'fahrenheit' | 'tc' | 'tcCj' | 'idn'>): Reading {
@@ -237,11 +298,12 @@ function tcReading(tc: TcType, raw: number, over: boolean, blank: boolean, f: st
 function pushReading(f: string[]) {
   const reading = readingOf(f, get());
   set({ reading });
+  const func = BY_ID[+f[0]];
+  if (!func) return;
   // REL and HOLD readings are not the current: the charge skips them, as the meter's does.
-  if (!BY_ID[+f[0]]) return;
-  const event = logReading(BY_ID[+f[0]], reading.v, +f[5], f[7] !== '1' && f[8] !== '1');
+  const event = logReading(func, reading.v, +f[5], f[7] !== '1' && f[8] !== '1');
   if (event && get().trigSound) alert(event === 'start' ? 'high' : 'low');
-  testReading(BY_ID[+f[0]], reading.v, +f[5]);
+  testReading(func, reading.v, +f[5]);
 }
 
 function clearReading() {

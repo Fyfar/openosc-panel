@@ -249,7 +249,8 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // Module its SCPI slot (bve#606). Both landed after 0.23.27; 0.23.28 assumed, not yet released (bench open).
 // mean: WAV:POIN:MODE MEAN (bve#609) and the Display menu's REDUCTION row over SCPI (0.23.28).
 // buzz: SYST:WIRE:BUZZ, the Wireless Module's buzzer (0.23.19); -221 without one, so it is sent quietly.
-export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20', cal: '0.23.28', mean: '0.23.28', buzz: '0.23.19' } as const;
+// loop: the DMM's 4-20 mA current loop, CONF:LOOP / RES? code 14 and SYST:DMM:CONT LOOP* (0.23.30, bve#276).
+export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20', cal: '0.23.28', mean: '0.23.28', buzz: '0.23.19', loop: '0.23.30' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all.
 export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);
@@ -356,7 +357,7 @@ export function bodeSweepPlan(b: { start: number; stop: number; custom: boolean;
 
 export type DmmFunc =
   | 'VDC' | 'VAC' | 'MVDC' | 'MVAC' | 'ADC' | 'AAC' | 'MADC' | 'MAAC'
-  | 'RES' | 'CONT' | 'DIOD' | 'CAP' | 'TEMP';
+  | 'RES' | 'CONT' | 'DIOD' | 'CAP' | 'TEMP' | 'LOOP';
 
 // Ranges come from the device (SYST:DMM:RANG:LIST?). `dp`: a function it lists none for shows one
 // layout, base unit and that many decimals (measured on the ZT703S; diode also OpenOSC dmm/scale.hpp).
@@ -374,6 +375,8 @@ const DMM_FUNCS: { id: DmmFunc; label: string; short: string; base: string; dp?:
   { id: 'DIOD', label: N_('Diode'), short: '→|', base: 'V', dp: 3 },
   { id: 'CAP', label: N_('Capacitance'), short: '⊣⊢', base: 'F' },
   { id: 'TEMP', label: N_('Temperature'), short: '°C', base: '°C', dp: 1 },
+  // The meter's 4-20 mA loop: mA DC with the span worked out from it (loop.ts). Its ranges are the mA ones.
+  { id: 'LOOP', label: N_('4-20 mA Loop'), short: '4-20', base: 'A' },
 ];
 export const funcInfo = (id: DmmFunc) => DMM_FUNCS.find((x) => x.id === id)!;
 
@@ -426,7 +429,7 @@ function dmmSpan(func: DmmFunc, top: number, counts: number, tc: TcType | null, 
   }
   if (func === 'DIOD') return [0, 3.3];
   if (func === 'CONT') return [0, counts / 100];
-  return [func.endsWith('DC') ? -top : 0, top];
+  return [func.endsWith('DC') || func === 'LOOP' ? -top : 0, top];
 }
 
 // A function's base unit; temperature follows the meter's °C/°F setting.

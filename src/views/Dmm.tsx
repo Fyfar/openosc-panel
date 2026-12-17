@@ -12,11 +12,15 @@ import { set, useDev, type Cond, type SaveOff, type State } from '../store';
 import { unlockTone } from '../tone';
 import { N_, t } from '../i18n';
 import { CLOCK, shownArmed, Trend, unreadable, YInput, type Scale } from './DmmTrend';
+import { LoopPanel, tagTone, useLoopReadout, type LoopReadout } from './DmmLoop';
+import { mappedText, percentShown, percentText, type LoopTag } from '../loop';
 import { Btn, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Stat, Toggle, useNow } from '../ui';
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
-// the mA jack). A pair is one button: clicking it again flips DC ⇄ AC.
+// the mA jack: mA DC → mA AC → 4-20 mA loop from 0.23.30). A group is one button: clicking it again steps on.
 const GROUPS: DmmFunc[][] = [['VDC', 'VAC'], ['RES'], ['CONT'], ['DIOD'], ['CAP'], ['ADC', 'AAC'], ['MVDC', 'MVAC'], ['TEMP'], ['MADC', 'MAAC']];
+const LOOP_GROUPS = GROUPS.map((g) => (g[0] === 'MADC' ? [...g, 'LOOP' as const] : g));
+const after = (g: DmmFunc[], id: DmmFunc) => g[(g.indexOf(id) + 1) % g.length];
 
 const siLabel = (v: number, base: string) => {
   const s = scaleFor(v, base);
@@ -51,6 +55,8 @@ export function Dmm() {
 
         <ThermocouplePanel />
 
+        <LoopPanel />
+
         <LogPanel sc={sc} />
       </aside>
     </div>
@@ -66,11 +72,13 @@ function Readout({ sc }: { sc: Scale }) {
   const tc = useDev((s) => shownFunc(s).tc);
   const func = tc ? 'TEMP' : dmm.func;
   const format = useDev((s) => dmmFormatter(s.idn?.fw, func));
-  const shown = readoutText(reading, sc, format);
+  const digits = readoutText(reading, sc, format);
+  const loop = useLoopReadout(reading, digits, dmmLabel(func, tc));
+  const shown = loop.shown;
   const live = reading !== null && !reading.blank && !reading.over;
   const acv = useDev(acVolts);
   return (
-    <Panel title={dmmLabel(func, tc)} right={<ReadoutBadges live={live} />}>
+    <Panel title={loop.title} right={<ReadoutBadges live={live} tag={loop.tag} />}>
       <div className="@container flex items-end justify-center gap-4 py-6">
         <span
           className={clsx(
@@ -88,6 +96,7 @@ function Readout({ sc }: { sc: Scale }) {
         <Meta label={t('Range')} value={rangeText(dmm, ranges)} />
         <Meta label={t('Secondary')} value={secondaryText(reading?.sec ?? null, dmm.func, tc)} />
         {acv && <DbLevel />}
+        <LoopMetas loop={loop} digits={digits} />
         <Meta label={t('Resolution')} value={`${(10 ** -sc.dp).toFixed(sc.dp)} ${sc.unit}`} />
         <Meta label={t('Samples')} value={n.toLocaleString('en')} />
       </div>
@@ -128,11 +137,24 @@ function DbSettings() {
   );
 }
 
-function ReadoutBadges({ live }: { live: boolean }) {
+// The loop's mapped value and percentage beside the current, or the current beside a scaled main reading.
+function LoopMetas({ loop, digits }: { loop: LoopReadout; digits: { text: string; unit: string } }) {
+  if (!loop.loop) return null;
+  const { set: ls, units, value } = loop.loop;
+  return (
+    <>
+      {loop.scaled ? <Meta label={t('Current')} value={`${digits.text} ${digits.unit}`} /> : <Meta label={t('Loop')} value={mappedText(value.mapped, ls, units)} />}
+      {percentShown(ls) && <Meta label={t('Span')} value={percentText(value.percent)} />}
+    </>
+  );
+}
+
+function ReadoutBadges({ live, tag }: { live: boolean; tag: LoopTag | null }) {
   const dmm = useDev((s) => s.dmm);
   const ranged = useDev((s) => s.ranges.length > 0);
   return (
     <div className="flex gap-1.5 text-xs font-semibold">
+      {tag && <Badge tone={tagTone(tag)}>{tag}</Badge>}
       {dmm.auto && ranged && <Badge tone="muted">{t('AUTO')}</Badge>}
       {dmm.rel && <Badge tone="accent">REL Δ</Badge>}
       {dmm.hold && <Badge tone="amber">{t('HOLD')}</Badge>}
@@ -156,6 +178,11 @@ function secondaryText(sec: number | null, func: DmmFunc, tc: TcType | null): st
   if (func.endsWith('AC')) return siLabel(sec, 'Hz');
   return tc ? `${(sec * 1000).toFixed(3)} mV` : String(sec);
 }
+
+const subLabel = (id: DmmFunc, zeroBased: boolean) => {
+  if (id === 'LOOP') return zeroBased ? '0-20' : '4-20';
+  return id.endsWith('AC') ? 'AC' : 'DC';
+};
 
 const HOLD_LABEL = { MAN: N_('Manual'), DEL: N_('Delay'), STAB: N_('Stable'), AUTO: 'Auto' };
 
@@ -252,7 +279,7 @@ function JunctionField({ label, value, onCommit }: { label: string; value: numbe
   );
 }
 
-const CURRENT: DmmFunc[] = ['ADC', 'AAC', 'MADC', 'MAAC'];
+const CURRENT: DmmFunc[] = ['ADC', 'AAC', 'MADC', 'MAAC', 'LOOP'];
 const PROBE_WARN_MS = 2000;
 
 // Hazardous voltage while it lasts; the probe reminder for 2 s after leaving A / mA (panel or meter keys).
@@ -305,8 +332,8 @@ function useRecordedScale(live: Scale): Scale {
   return recorded ? dmmScale(recorded.func, recorded.rangeMax, recorded.fahrenheit) : live;
 }
 
-// The meter counts charge on DC current only (A and mA inputs).
-const CHARGED: DmmFunc[] = ['ADC', 'MADC'];
+// The meter counts charge on DC current only (A and mA inputs, the 4-20 mA loop too).
+const CHARGED: DmmFunc[] = ['ADC', 'MADC', 'LOOP'];
 
 function Statistics({ sc }: { sc: Scale }) {
   const dstats = useDev((s) => s.dstats);
@@ -335,27 +362,29 @@ function FunctionPanel() {
   const func = useDev((s) => shownFunc(s).func); // °C lights up for an app thermocouple type too
   const junctionNeeded = useDev((s) => s.junctionNeeded);
   const acv = useDev(acVolts);
+  const groups = useDev((s) => (fwHas(s.idn?.fw, 'loop') ? LOOP_GROUPS : GROUPS));
+  const zeroBased = useDev((s) => !!s.loopSet?.zeroBased);
   return (
     <Panel title={t('Function')}>
       <div className="grid grid-cols-3 gap-1.5">
-        {GROUPS.map((g) => {
+        {groups.map((g) => {
           const active = g.includes(func);
           const cur = funcInfo(active ? func : g[0]);
-          const next = active && g.length > 1 ? g[1 - g.indexOf(func)] : g[0];
+          const next = active ? after(g, func) : g[0];
           return (
             <button
               key={g[0]}
-              title={g.length > 1 ? t('{label} · click again for {next}', { label: cur.label, next: funcInfo(g[1 - g.indexOf(cur.id)]).label }) : cur.label}
+              title={g.length > 1 ? t('{label} · click again for {next}', { label: cur.label, next: funcInfo(after(g, cur.id)).label }) : cur.label}
               onClick={() => setDmmFunc(next)}
               className={clsx(
                 'flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-md border font-mono text-sm font-semibold transition-colors',
                 active ? 'border-accent bg-accent/15 text-fg' : 'border-border bg-canvas text-muted hover:text-fg',
               )}
             >
-              {g.length > 1 ? cur.short.replace(/[⎓~]/, '') : cur.short}
+              {g.length > 1 ? funcInfo(g[0]).short.replace(/[⎓~]/, '') : cur.short}
               {g.length > 1 && (
                 <span className="flex gap-1.5 text-xs">
-                  {g.map((id) => <span key={id} className={id === func ? 'font-bold text-accent' : 'font-normal text-muted'}>{id.endsWith('AC') ? 'AC' : 'DC'}</span>)}
+                  {g.map((id) => <span key={id} className={id === func ? 'font-bold text-accent' : 'font-normal text-muted'}>{subLabel(id, zeroBased)}</span>)}
                 </span>
               )}
             </button>
@@ -377,24 +406,21 @@ function RangePanel() {
   const base = funcInfo(dmm.func).base;
   if (!ranges.length) return null; // RANG:LIST? is empty for continuity, diode and Type K: nothing to choose
   return (
-    <Panel title={t('Range')}>
-      <div className="space-y-3">
-        <Toggle label={t('Auto range')} on={dmm.auto} onChange={(auto) => patch('dmm', { auto })} />
-        <div className="flex flex-wrap gap-1">
-          {ranges.map((r, i) => (
-            <button
-              key={i}
-              disabled={dmm.auto}
-              onClick={() => patch('dmm', { range: i })}
-              className={clsx(
-                'rounded border px-2 py-1 font-mono text-[11px] disabled:opacity-40',
-                i === dmm.range ? 'border-accent bg-accent/15 text-fg' : 'border-border text-muted hover:text-fg',
-              )}
-            >
-              {siLabel(r, base)}
-            </button>
-          ))}
-        </div>
+    <Panel title={t('Range')} right={<Toggle label={t('Auto range')} on={dmm.auto} onChange={(auto) => patch('dmm', { auto })} />}>
+      <div className="flex flex-wrap gap-1">
+        {ranges.map((r, i) => (
+          <button
+            key={i}
+            disabled={dmm.auto}
+            onClick={() => patch('dmm', { range: i })}
+            className={clsx(
+              'rounded border px-2 py-1 font-mono text-[11px] disabled:opacity-40',
+              i === dmm.range ? 'border-accent bg-accent/15 text-fg' : 'border-border text-muted hover:text-fg',
+            )}
+          >
+            {siLabel(r, base)}
+          </button>
+        ))}
       </div>
     </Panel>
   );
