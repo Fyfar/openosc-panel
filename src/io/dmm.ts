@@ -104,7 +104,7 @@ async function readDmmCfg() {
   const cj = num(cjun); // the stored manual junction; NAN (-230) when none is set
   remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), ...meterType(v022, type), auto: on(auto), hold: on(hold), rel: on(rel), cj: Number.isFinite(cj) ? cj : null }, true);
   typeInUse(v022, f);
-  if (f === 'LOOP' && inLoop()) await readLoop();
+  await loopShown(f);
 }
 
 // The meter's Voltage warning (Measurement menu): WARNING answers `1,"On"`, the thresholds whole volts.
@@ -223,10 +223,17 @@ function applyMenu(menu: Menu, replies: string[]) {
 }
 
 // The meter's 4-20 mA loop (0.23.30): its settings are the meter's, set on its menu too. Read while the loop shows
-// (readDeviceSide), when it starts showing (readDmmCfg), and after the panel writes one.
+// (readDeviceSide, every 1.5 s), once when it starts showing (readDmmCfg), and after the panel writes one.
 const LOOP_Q = LOOP_ROWS.map((row) => `SYST:DMM:CONT? ${row}`);
 const MENU_Q: Record<Menu, string[]> = { warn: WARN_Q, loop: LOOP_Q, none: [] };
 const inLoop = () => fwHas(get().idn?.fw, 'loop') && get().dmm.func === 'LOOP';
+
+// On entering the loop its rows are read once (after our CONF:LOOP the poll's code-14 config read finds them
+// read); on leaving they are dropped, so a return reads them again instead of showing the last visit's.
+async function loopShown(f: DmmFunc | null) {
+  if (f === 'LOOP' && inLoop() && !get().loopSet) await readLoop();
+  else if (f && f !== 'LOOP' && get().loopSet) set({ loopSet: null });
+}
 
 async function readLoop() {
   set({ loopSet: parseLoopSet(await link.texts(LOOP_Q)) });

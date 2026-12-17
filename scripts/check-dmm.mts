@@ -436,6 +436,7 @@ const LOOP_CFG: Record<string, string> = {
     if (c === 'SYST:DMM:RES?') return `${m.id},0.012,0,NAN,0,1,1,0,0,${++m.seq},0`;
     const o = /^SYST:DMM:CONT:OPT\? (LOOPPRESET|LOOPUNIT)(?:,(\d+))?$/.exec(c);
     if (o) return opt(o[1] === 'LOOPPRESET' ? presets : units, +(o[2] ?? 0));
+    if (c === 'CONF:LOOP') Object.assign(m, { id: 14, func: '"LOOP"' });
     const w = /^SYST:DMM:CONT (LOOP\w+),(-?\d+)$/.exec(c);
     if (w && m.err.startsWith('0,')) {
       rows[`SYST:DMM:CONT? ${w[1]}`] = w[1] === 'LOOPPRESET' || w[1] === 'LOOPUNIT' ? `${w[2]},"x"` : w[2];
@@ -447,8 +448,10 @@ const LOOP_CFG: Record<string, string> = {
   });
   const s = () => useDev.getState();
   const loopQueries = () => dev.written.filter((c) => c.includes('LOOP')).length;
+  // Reads of the rows outside the device-side poll (there they follow SYST:REM?): entering, a write
+  const ownReads = () => dev.written.filter((c, i) => c === 'SYST:DMM:CONT? LOOPPRESET' && dev.written[i - 1] !== 'SYST:REM?').length;
   await freshDmm();
-  useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.23.31' }, tc: null, reading: null, loopSet: null, loopNames: null });
+  useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.23.31' }, tc: null, reading: null, loopSet: null, loopNames: null, link: 'connected' });
   remote('dmm', { func: 'MADC' }, true);
   startDmmLog();
   await link.open(dev.port);
@@ -456,11 +459,13 @@ const LOOP_CFG: Record<string, string> = {
   await until(() => liveReading(s())?.v === 0.012, 'mA DC reads', 4000);
   await sleep(1700); // past one device-side read
   assert.equal(loopQueries(), 0, 'no loop setting is read outside the loop');
-  Object.assign(m, { id: 14, func: '"LOOP"' }); // F4 on the meter
-  await until(() => s().dmm.func === 'LOOP', 'FUNC? "LOOP" is the loop function', 4000);
+  setDmmFunc('LOOP'); // the panel's mA button: CONF:LOOP
+  await until(() => s().dmm.func === 'LOOP' && m.id === 14, 'CONF:LOOP switches the meter', 4000);
   await until(() => liveReading(s())?.v === 0.012, 'a code-14 reading is live, in amps', 4000);
   await until(() => s().loopSet !== null, 'the loop settings are read on entering it', 4000);
   assert.deepEqual(s().loopSet, { preset: 1, low: 0, high: 1000, unit: 0, whole: false, zeroBased: false, sqrt: false, namur: false, scaled: false });
+  await until(() => (s().reading?.seq ?? 0) > m.seq - 1 && dmmRec.valid >= 2, 'the poll has seen code 14', 4000);
+  assert.equal(ownReads(), 1, 'entering the loop reads its rows once (after CONF, not again when the poll sees code 14)');
   await until(() => s().loopNames !== null, 'and the names', 4000);
   assert.deepEqual(s().loopNames?.presets, presets.map((n) => n.replace("'", '"')), 'every page, with "WC');
   assert.equal(s().loopNames?.units.length, 16);
@@ -476,6 +481,11 @@ const LOOP_CFG: Record<string, string> = {
   assert.match((await setLoop('LOOPHIGH', 5)) ?? '', /^-222/, 'a refusal comes back');
   assert.deepEqual(s().loopSet, before, 'and leaves the settings as the meter has them');
   m.err = '0,"No error"';
+  Object.assign(m, { id: 10, func: '"CURR"' }); // F4 on the meter: back to mA DC
+  await until(() => s().dmm.func === 'MADC', 'the meter leaving the loop is followed', 4000);
+  assert.equal(s().loopSet, null, 'leaving drops the settings: a return reads them again');
+  Object.assign(m, { id: 14, func: '"LOOP"' }); // and F4 to the loop again
+  await until(() => s().loopSet !== null, 'a return to the loop reads them again', 4000);
   Object.assign(m, { id: 15, func: '"WHAT"' }); // a function newer than this panel
   const logged = dmmRec.valid;
   await until(() => s().reading?.func === undefined && (s().reading?.seq ?? 0) > m.seq - 2, 'an unknown code has no function', 4000);
