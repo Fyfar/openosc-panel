@@ -330,7 +330,6 @@
   "LIVE": "ЖИВОЙ",
   "Live": "Живой",
   "Load CSV…": "Загрузить CSV…",
-  "Local": "Локально",
   "Logged rows": "Записано строк",
   "Logging": "Запись",
   "Logic level, about 3 V": "Логический уровень, около 3 V",
@@ -508,7 +507,6 @@
   "refused at {f} Hz": "отклонено на {f} Hz",
   "Reliable points": "Надёжные точки",
   "Reload": "Перезагрузить",
-  "Remote": "Удалённо",
   "Repeat (arm again after each stop)": "Повтор (снова взводить после каждой остановки)",
   "Reset": "Сброс",
   "Resistance": "Сопротивление",
@@ -886,5 +884,7 @@
   "{n} · longest {time}": "{n} · самый долгий {time}",
   "Continue logging": "Продолжить запись",
   "Adds a new session to this recording; \"Clear data\" starts over.": "Добавляет новую сессию к этой записи; «Очистить данные» начинает заново.",
-  "Sound on trigger start / stop": "Звук при старте / остановке по триггеру"
+  "Sound on trigger start / stop": "Звук при старте / остановке по триггеру",
+  "Keys locked": "Клавиши заблокированы",
+  "Keys unlocked": "Клавиши разблокированы"
 }

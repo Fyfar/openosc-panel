@@ -330,7 +330,6 @@
   "LIVE": "实时",
   "Live": "实时",
   "Load CSV…": "加载 CSV…",
-  "Local": "本地",
   "Logged rows": "已记录行数",
   "Logging": "记录",
   "Logic level, about 3 V": "逻辑电平，约 3 V",
@@ -508,7 +507,6 @@
   "refused at {f} Hz": "在 {f} Hz 时被拒绝",
   "Reliable points": "可靠点",
   "Reload": "重新加载",
-  "Remote": "远程",
   "Repeat (arm again after each stop)": "重复（每次停止后再次预备）",
   "Reset": "重置",
   "Resistance": "电阻",
@@ -886,5 +884,7 @@
   "{n} · longest {time}": "{n} · 最长 {time}",
   "Continue logging": "继续记录",
   "Adds a new session to this recording; \"Clear data\" starts over.": "向此记录添加新的会话；“清除数据”将重新开始。",
-  "Sound on trigger start / stop": "触发开始 / 停止时发声"
+  "Sound on trigger start / stop": "触发开始 / 停止时发声",
+  "Keys locked": "按键已锁定",
+  "Keys unlocked": "按键未锁定"
 }

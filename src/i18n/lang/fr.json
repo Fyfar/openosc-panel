@@ -330,7 +330,6 @@
   "LIVE": "DIRECT",
   "Live": "Direct",
   "Load CSV…": "Charger un CSV…",
-  "Local": "Local",
   "Logged rows": "Lignes enregistrées",
   "Logging": "Enregistrement",
   "Logic level, about 3 V": "Niveau logique, environ 3 V",
@@ -508,7 +507,6 @@
   "refused at {f} Hz": "refusé à {f} Hz",
   "Reliable points": "Points fiables",
   "Reload": "Recharger",
-  "Remote": "Distant",
   "Repeat (arm again after each stop)": "Répéter (réarmer après chaque arrêt)",
   "Reset": "Réinitialiser",
   "Resistance": "Résistance",
@@ -886,5 +884,7 @@
   "{n} · longest {time}": "{n} · le plus long {time}",
   "Continue logging": "Poursuivre l’enregistrement",
   "Adds a new session to this recording; \"Clear data\" starts over.": "Ajoute une nouvelle session à cet enregistrement ; \"Effacer les données\" repart de zéro.",
-  "Sound on trigger start / stop": "Son au départ / à l’arrêt du déclenchement"
+  "Sound on trigger start / stop": "Son au départ / à l’arrêt du déclenchement",
+  "Keys locked": "Touches verrouillées",
+  "Keys unlocked": "Touches libres"
 }
