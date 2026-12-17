@@ -886,5 +886,10 @@
   "Adds a new session to this recording; \"Clear data\" starts over.": "Aggiunge una nuova sessione a questa registrazione; \"Cancella dati\" ricomincia da capo.",
   "Sound on trigger start / stop": "Suono all’avvio / arresto del trigger",
   "Keys locked": "Tasti bloccati",
-  "Keys unlocked": "Tasti liberi"
+  "Keys unlocked": "Tasti liberi",
+  "Zoom out": "Riduci",
+  "Zoom in (or drag across the plot)": "Ingrandisci (o trascina sul grafico)",
+  "Back to the time window": "Torna alla finestra temporale",
+  "Earlier in time": "Prima",
+  "Later in time": "Dopo"
 }

@@ -886,5 +886,10 @@
   "Adds a new session to this recording; \"Clear data\" starts over.": "Ajoute une nouvelle session à cet enregistrement ; \"Effacer les données\" repart de zéro.",
   "Sound on trigger start / stop": "Son au départ / à l’arrêt du déclenchement",
   "Keys locked": "Touches verrouillées",
-  "Keys unlocked": "Touches libres"
+  "Keys unlocked": "Touches libres",
+  "Zoom out": "Dézoomer",
+  "Zoom in (or drag across the plot)": "Zoomer (ou glisser sur le graphique)",
+  "Back to the time window": "Retour à la fenêtre de temps",
+  "Earlier in time": "Plus tôt",
+  "Later in time": "Plus tard"
 }

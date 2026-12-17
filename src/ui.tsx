@@ -68,12 +68,14 @@ export function useChangedDraw(tick: () => { key: unknown[]; draw: () => void } 
 }
 
 // Wall-clock seconds, re-rendering every second.
-export function useNow() {
+export function useNow(on = true) {
   const [t, setT] = useState(() => Date.now() / 1000);
   useEffect(() => {
+    if (!on) return;
+    setT(Date.now() / 1000);
     const id = setInterval(() => setT(Date.now() / 1000), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [on]);
   return t;
 }
 

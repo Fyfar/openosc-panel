@@ -71,6 +71,25 @@ export function windowExtent(t: number[], v: (number | null)[], x0: number, x1: 
   return [lo, hi];
 }
 
+// A zoom span of the stopped DMM trend: at least ZOOM_MIN s, inside the recording [first, last], never wider.
+export type Span = [number, number];
+const ZOOM_MIN = 1;
+export function fitTrendZoom([a, b]: Span, first: number, last: number): Span {
+  const len = Math.max(ZOOM_MIN, b - a);
+  if (len >= last - first) return [first, Math.max(last, first + ZOOM_MIN)];
+  const lo = Math.min(Math.max(first, (a + b - len) / 2), last - len);
+  return [lo, lo + len];
+}
+
+// The zoom buttons: pan by half the span, halve or double it around its centre.
+export type ZoomStep = 'left' | 'right' | 'in' | 'out';
+export function stepTrendZoom([a, b]: Span, step: ZoomStep, first: number, last: number): Span {
+  const len = b - a, mid = (a + b) / 2;
+  const next: Span = step === 'left' ? [a - len / 2, b - len / 2] : step === 'right' ? [a + len / 2, b + len / 2]
+    : step === 'in' ? [mid - len / 4, mid + len / 4] : [mid - len, mid + len];
+  return fitTrendZoom(next, first, last);
+}
+
 // The point a stepped line draws at x: the last one at or before it (`near` is the closest one), null
 // where there is no line.
 export function heldIdx(t: ArrayLike<number>, near: number, x: number): number | null {

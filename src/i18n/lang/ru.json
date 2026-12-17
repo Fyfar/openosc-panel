@@ -886,5 +886,10 @@
   "Adds a new session to this recording; \"Clear data\" starts over.": "Добавляет новую сессию к этой записи; «Очистить данные» начинает заново.",
   "Sound on trigger start / stop": "Звук при старте / остановке по триггеру",
   "Keys locked": "Клавиши заблокированы",
-  "Keys unlocked": "Клавиши разблокированы"
+  "Keys unlocked": "Клавиши разблокированы",
+  "Zoom out": "Уменьшить",
+  "Zoom in (or drag across the plot)": "Увеличить (или протяните по графику)",
+  "Back to the time window": "Назад к временному окну",
+  "Earlier in time": "Раньше",
+  "Later in time": "Позже"
 }

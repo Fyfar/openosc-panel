@@ -886,5 +886,10 @@
   "Adds a new session to this recording; \"Clear data\" starts over.": "向此记录添加新的会话；“清除数据”将重新开始。",
   "Sound on trigger start / stop": "触发开始 / 停止时发声",
   "Keys locked": "按键已锁定",
-  "Keys unlocked": "按键未锁定"
+  "Keys unlocked": "按键未锁定",
+  "Zoom out": "缩小",
+  "Zoom in (or drag across the plot)": "放大（或在图上拖动）",
+  "Back to the time window": "返回时间窗口",
+  "Earlier in time": "更早",
+  "Later in time": "更晚"
 }
