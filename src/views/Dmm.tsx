@@ -305,7 +305,7 @@ function Statistics({ sc }: { sc: Scale }) {
         <Stat label={t('Maximum')} value={fmt(dstats.max)} tone="text-danger" />
         <Stat label={t('Peak to peak')} value={fmt(dstats.max - dstats.min)} />
         <Stat label={t('Std dev σ')} value={fmt(stdDev(dstats), 2)} />
-        <Stat label={t('Count')} value={n ? n.toLocaleString('en') : '—'} />
+        <Stat label={t('Samples')} value={n ? n.toLocaleString('en') : '—'} />
         {/* `dstats` moves with every recorded reading, so this re-renders with the recording. */}
         {charged && <Stat label={t('Charge')} value={fmtCharge(dmmRec.coulombs / 3600)} />}
       </div>

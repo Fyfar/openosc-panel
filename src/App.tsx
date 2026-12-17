@@ -116,7 +116,7 @@ function Header() {
         </span>
         <LinkStatus />
         <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={t('SYST:REM — lock the device keys')}>
-          {remote ? <Lock size={13} /> : <LockOpen size={13} />} {remote ? t('Remote') : t('Local')}
+          {remote ? <Lock size={13} /> : <LockOpen size={13} />} {remote ? t('Keys locked') : t('Keys unlocked')}
         </Btn>
         <Btn onClick={() => set({ shot: true })} title={t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>
         <Btn active={con} onClick={() => set({ console: !con })} title={t('SCPI console')}><SquareTerminal size={14} /></Btn>
@@ -489,12 +489,15 @@ function ScreenshotDialog() {
   const [url, setUrl] = useState<string | null>(null);
   const [ms, setMs] = useState(0);
   const [size, setSize] = useState('');
+  const [busy, setBusy] = useState(false); // DISP:DATA? takes 2-3 s: no second request while one is out
   const img = useRef<HTMLImageElement>(null);
   const open = useRef(true); // closed while DISP:DATA? was out: no blob URL that no cleanup would revoke
   const take = async () => {
+    setBusy(true);
     const start = performance.now();
     const blob = await io.screenshot();
     if (!open.current) return;
+    setBusy(false);
     setMs(Math.round(performance.now() - start));
     setUrl(blob ? URL.createObjectURL(blob) : null);
   };
@@ -523,7 +526,7 @@ function ScreenshotDialog() {
         {url ? <img ref={img} src={url} alt={t('Device screen')} onLoad={(e) => setSize(`· ${e.currentTarget.naturalWidth}×${e.currentTarget.naturalHeight}`)} className="h-full w-full object-contain [image-rendering:pixelated]" /> : <Loader2 className="animate-spin text-muted" />}
       </div>
       <div className="mt-3 flex justify-end gap-2">
-        <Btn onClick={() => void take()}><RotateCcw size={13} /> {t('Retake')}</Btn>
+        <Btn onClick={() => void take()} disabled={busy}>{busy ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />} {t('Retake')}</Btn>
         <Btn tone="accent" onClick={save} disabled={!url}><Download size={13} /> {t('Save PNG')}</Btn>
       </div>
     </Modal>

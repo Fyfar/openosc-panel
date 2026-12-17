@@ -330,7 +330,6 @@
   "LIVE": "EN VIVO",
   "Live": "En vivo",
   "Load CSV…": "Cargar CSV…",
-  "Local": "Local",
   "Logged rows": "Filas registradas",
   "Logging": "Registro",
   "Logic level, about 3 V": "Nivel lógico, unos 3 V",
@@ -508,7 +507,6 @@
   "refused at {f} Hz": "rechazado a {f} Hz",
   "Reliable points": "Puntos fiables",
   "Reload": "Recargar",
-  "Remote": "Remoto",
   "Repeat (arm again after each stop)": "Repetir (armar de nuevo tras cada parada)",
   "Reset": "Restablecer",
   "Resistance": "Resistencia",
@@ -886,5 +884,7 @@
   "{n} · longest {time}": "{n} · la más larga {time}",
   "Continue logging": "Continuar registro",
   "Adds a new session to this recording; \"Clear data\" starts over.": "Añade una nueva sesión a este registro; \"Borrar datos\" empieza de cero.",
-  "Sound on trigger start / stop": "Sonido al iniciar / detener el disparo"
+  "Sound on trigger start / stop": "Sonido al iniciar / detener el disparo",
+  "Keys locked": "Teclas bloqueadas",
+  "Keys unlocked": "Teclas libres"
 }
