@@ -58,6 +58,14 @@ export function spanAtLeast(min: number, max: number, span: number): [number, nu
   return [min - pad, max + pad];
 }
 
+// The Y span a trend needs to show the trigger `levels` with its readings: the window's extent, or the current
+// reading when the window shows none, widened to at least `span`. Null without levels (Auto Y then).
+export function fitLevels(extent: [number, number], current: number | null, levels: number[], span: number): [number, number] | null {
+  if (!levels.length) return null;
+  const [lo, hi] = extent[0] <= extent[1] ? extent : current === null ? [Infinity, -Infinity] : [current, current];
+  return spanAtLeast(Math.min(lo, ...levels), Math.max(hi, ...levels), span);
+}
+
 // Min/max of what a stepped trend draws inside [x0, x1]: the readings taken there and the one still held
 // at x0.
 export function windowExtent(t: number[], v: (number | null)[], x0: number, x1: number): [number, number] {

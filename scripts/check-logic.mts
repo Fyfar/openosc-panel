@@ -7,7 +7,7 @@ import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
 import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, approxFreq, measure, phaseDelay, type MeasStat } from '../src/meas.ts';
-import { addStat, emptyStats, histogram, spanAtLeast, stdDev, windowExtent, heldIdx, fitTrendZoom, stepTrendZoom } from '../src/stats.ts';
+import { addStat, emptyStats, fitLevels, histogram, spanAtLeast, stdDev, windowExtent, heldIdx, fitTrendZoom, stepTrendZoom } from '../src/stats.ts';
 import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear, spectrum, spectrumOf, type FftWindow, type Thd } from '../src/fft.ts';
 import { AutoChoice, autoInputs, shownAs, pointTime, triggered, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
 import { bodeResults, impedance, rHint, zResonance, bodeTone, unwrapPhase, type ZPt } from '../src/bodeMath.ts';
@@ -25,7 +25,7 @@ import { loadPrefs, parsePrefs } from '../src/prefs.ts';
 import { setSound, setTestRef } from '../src/dmmtest.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
 import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
-import { measuredAs } from '../src/dmmlog.ts';
+import { chartKey, measuredAs } from '../src/dmmlog.ts';
 import { addRecord, clearPersistence, colourize, newPersistence, PERSIST_COLS, PERSIST_ROWS } from '../src/persist.ts';
 import { dragPatch, plotHandles } from '../src/views/plotHandles.ts';
 
@@ -199,6 +199,22 @@ assert.deepEqual(
   assert.deepEqual(windowExtent(t, v, -5, 0.5), [5, 5], 'later readings are outside');
   assert.deepEqual(windowExtent([0, 1, 1], [5, 5, null], 10, 20), [Infinity, -Infinity], 'a gap holds nothing');
   assert.deepEqual(windowExtent([], [], 0, 1), [Infinity, -Infinity], 'no data');
+}
+
+// --- chartKey: the identity of readings, thermocouple type included ---
+assert.equal(chartKey('TEMP', false, 'J'), chartKey('TEMP', false, 'J'), 'the same function, unit and type');
+assert.notEqual(chartKey('TEMP', false, 'J'), chartKey('TEMP', false, null), 'another thermocouple type');
+assert.notEqual(chartKey('TEMP', false, null), chartKey('TEMP', true, null), 'another temperature unit');
+
+// --- fitLevels: the trend's Y span for the trigger levels with the readings ---
+{
+  const none: [number, number] = [Infinity, -Infinity];
+  assert.equal(fitLevels([0, 1], 0.5, [], 0.01), null, 'no levels: Auto Y');
+  assert.deepEqual(fitLevels(none, 0, [1], 0.01), [0, 1], 'open probes at 0 V and Start at 1 V: both');
+  assert.deepEqual(fitLevels([0.2, 0.4], 0, [1, 5], 0.01), [0.2, 5], 'Stop above Start: up to the higher');
+  assert.deepEqual(fitLevels([3, 4], 3.5, [2.5], 0.01), [2.5, 4], 'a level below the readings');
+  assert.deepEqual(fitLevels(none, 3.3, [3.3], 0.04), [3.28, 3.32], 'a level at the reading: at least the span');
+  assert.deepEqual(fitLevels(none, null, [1], 0.04), [0.98, 1.02], 'no readings at all: the level');
 }
 
 // --- bodePlan: log-spaced, both ends included ---------------------------------------------
@@ -1466,7 +1482,7 @@ for (const [args, want] of [
 {
   const good = {
     cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], scopeInterp: 'spline', persist: 65535, trendWin: 600,
-    trendY: { key: 'VDC V', lo: -1, hi: 2.5 }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
+    trendY: { key: 'VDC V', lo: -1, hi: 2.5, byTrig: true }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
     workspace: { dmm: 'live', scope: 'trace', bode: 'impedance' }, servo: { angle: true, span: 'wide' }, bodeR: 99.2, mathR: 47, dmmDb: 'dBV',
   };
   assert.deepEqual(parsePrefs(JSON.stringify(good)), { ...good, scopeFolds: ['ch1', 'acq'] }, 'prefs round trip');
@@ -1479,6 +1495,7 @@ for (const [args, want] of [
   };
   assert.deepEqual(parsePrefs(JSON.stringify(bad)), { scopeFolds: [] }, 'values this build does not offer are dropped');
   assert.deepEqual(parsePrefs('{"trendY":null}'), { trendY: null }, 'a cleared manual Y stays cleared');
+  assert.deepEqual(parsePrefs('{"trendY":{"key":"VDC V","lo":0,"hi":1,"byTrig":1}}'), { trendY: { key: 'VDC V', lo: 0, hi: 1 } }, 'a malformed byTrig: a typed range');
   // Workspaces: each instrument's id is kept only if this build lists it for that instrument.
   const ws = { dmm: 'trace', scope: 'trace', gen: 5, bode: null, logic: 'live' };
   assert.deepEqual(parsePrefs(JSON.stringify({ workspace: ws })), { workspace: { scope: 'trace' } }, 'workspace ids per instrument');

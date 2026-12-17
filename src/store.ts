@@ -54,7 +54,7 @@ export const MEAS_PICKS = [
 export type MeasPick = (typeof MEAS_PICKS)[number];
 export const MEAS_MAX = 8;
 export const TREND_WINDOWS = [10, 60, 600, 3600, 0] as const; // DMM trend, seconds (0: all)
-type TrendY = { key: string; lo: number; hi: number }; // `key`: the function and unit it was set in
+type TrendY = { key: string; lo: number; hi: number; byTrig?: true }; // `key`: chartKey it was set in; `byTrig`: fitted to the trigger levels
 export type XyStyle = 'dots' | 'lines';
 export const FFT_SCALES = ['DBV', 'DBFS', 'LIN'] as const;
 export type FftScale = (typeof FFT_SCALES)[number];
@@ -151,6 +151,7 @@ export type State = {
   tcCj: number;
   // `func`/`tc`: what the meter measured it as (`RES?` field 0, the app type), which lags a click by the CONF.
   reading: { v: number | null; over: boolean; blank: boolean; sec: number | null; seq: number; func?: DmmFunc; tc?: TcType | null } | null;
+  previewRev: number; // moves on every change of the armed preview (dmmlog.ts `dmmPreview`)
   recRev: number; // moves on every change of the recording (dmmlog.ts `dmmRec`, kept out of the store)
   dstats: DmmStats; // of every recorded reading; `n` is the recording's count
   recorded: { func: DmmFunc; fahrenheit: boolean; rangeMax?: number; tc?: TcType } | null; // what the recording holds (no `tc`: type K)
@@ -270,6 +271,7 @@ export const useDev = create<State>((set) => ({
   tc: null,
   tcCj: 25,
   reading: null,
+  previewRev: 0,
   recRev: 0,
   dstats: emptyStats(),
   recorded: null,

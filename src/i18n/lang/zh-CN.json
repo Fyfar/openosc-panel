@@ -898,5 +898,10 @@
   "Line": "折线",
   "Histogram": "直方图",
   "all": "全部",
-  "zoom ×{k}": "缩放 ×{k}"
+  "zoom ×{k}": "缩放 ×{k}",
+  "Start > {value}": "开始 > {value}",
+  "Start < {value}": "开始 < {value}",
+  "Stop > {value}": "停止 > {value}",
+  "Stop < {value}": "停止 < {value}",
+  "Waiting": "等待"
 }

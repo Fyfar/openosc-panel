@@ -898,5 +898,10 @@
   "Line": "Linea",
   "Histogram": "Istogramma",
   "all": "tutto",
-  "zoom ×{k}": "zoom ×{k}"
+  "zoom ×{k}": "zoom ×{k}",
+  "Start > {value}": "Avvio > {value}",
+  "Start < {value}": "Avvio < {value}",
+  "Stop > {value}": "Arresto > {value}",
+  "Stop < {value}": "Arresto < {value}",
+  "Waiting": "Attesa"
 }

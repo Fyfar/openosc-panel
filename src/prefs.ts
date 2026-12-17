@@ -27,7 +27,7 @@ type Obj = Record<string, unknown>;
 function trendY(v: unknown): Prefs['trendY'] | undefined {
   const y = v as Obj | null;
   if (y === null) return null;
-  return typeof y?.key === 'string' && num(y.lo) && num(y.hi) && y.lo < y.hi ? { key: y.key, lo: y.lo, hi: y.hi } : undefined;
+  return typeof y?.key === 'string' && num(y.lo) && num(y.hi) && y.lo < y.hi ? { key: y.key, lo: y.lo, hi: y.hi, ...(y.byTrig === true ? { byTrig: true as const } : {}) } : undefined;
 }
 
 function bode(v: unknown): Bode | undefined {

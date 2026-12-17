@@ -898,5 +898,10 @@
   "Line": "Линия",
   "Histogram": "Гистограмма",
   "all": "всё",
-  "zoom ×{k}": "масштаб ×{k}"
+  "zoom ×{k}": "масштаб ×{k}",
+  "Start > {value}": "Старт > {value}",
+  "Start < {value}": "Старт < {value}",
+  "Stop > {value}": "Стоп > {value}",
+  "Stop < {value}": "Стоп < {value}",
+  "Waiting": "Ожидание"
 }
