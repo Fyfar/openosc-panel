@@ -2,7 +2,7 @@
 // measurements panel and its part of the PNG export. All of them show the same `model()`.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import uPlot from 'uplot';
-import { LINK_LABEL, ONE_INPUT, oneInput, vdiv } from '../device';
+import { linkLabel, ONE_INPUT, oneInput, vdiv, isWireless } from '../device';
 import { clamp, fmtHz, fmtStable, fmtTime, fmtVolt } from '../format';
 import { extent, type Frame } from '../frame';
 import { FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, harmonics, MIN_FFT_SAMPLES, peakNear, spectrumOf, THD_FLOOR_PCT, THD_MAX_H, THD_MIN_PP_CODES, type FftNote, type FftWindow, type Spectrum, type Thd } from '../fft';
@@ -117,9 +117,9 @@ function useSpectrum() {
 function notes({ f, swing, vd, peak, spanHz, thd }: Model): string[] {
   if (!f) return [];
   const samples = f.volts.length, screen = f.screen ?? samples, via = useDev.getState().via;
-  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: via !== 'usb' && samples <= io.WIRELESS_FFT_MAX, thd });
+  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: isWireless(via) && samples <= io.WIRELESS_FFT_MAX, thd });
   return ids.map((id) => t(NOTE[id]).replace('{n}', String(Math.round((100 * samples) / screen)))
-    .replace('{a}', fmtTime(samples * f.xinc)).replace('{s}', fmtTime(screen * f.xinc)).replace('{link}', LINK_LABEL[via]));
+    .replace('{a}', fmtTime(samples * f.xinc)).replace('{s}', fmtTime(screen * f.xinc)).replace('{link}', linkLabel(via)));
 }
 
 // --- readouts (measurements panel and PNG) --------------------------------------------------

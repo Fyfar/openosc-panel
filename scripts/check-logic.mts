@@ -1562,7 +1562,7 @@ for (const [args, want] of [
 // is dropped, never handed to a view that would draw or sweep with it ---
 {
   const good = {
-    cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], scopeInterp: 'spline', persist: 65535, trendWin: 600,
+    allPorts: true, cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], scopeInterp: 'spline', persist: 65535, trendWin: 600,
     trendY: { key: 'VDC V', lo: -1, hi: 2.5, byTrig: true }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
     workspace: { dmm: 'live', scope: 'trace', bode: 'impedance' }, servo: { angle: true, span: 'wide' }, bodeR: 99.2, mathR: 47, dmmDb: 'dBV',
   };

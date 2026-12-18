@@ -921,5 +921,19 @@
   "Large digits": "Grands chiffres",
   "Scaled": "Mis à l'échelle",
   "Not a number: the value is unchanged.": "Pas un nombre: la valeur est inchangée.",
-  "{v} is outside −100000 … 100000: unchanged.": "{v} est hors de −100000 … 100000: inchangé."
+  "{v} is outside −100000 … 100000: unchanged.": "{v} est hors de −100000 … 100000: inchangé.",
+  "Show all serial ports": "Afficher tous les ports série",
+  "For Hantek 2C42, 2C72, 2D42 and 2D72 scopes with the hantek2xx2-fw firmware": "Pour les oscilloscopes Hantek 2C42, 2C72, 2D42 et 2D72 avec le firmware hantek2xx2-fw",
+  "Not available on the Hantek scopes": "Non disponible sur les oscilloscopes Hantek",
+  "0 to 2 V": "0 à 2 V",
+  "The test signal cannot be switched off": "Le signal de test ne peut pas être désactivé",
+  "The test signal is a square wave from 0 to 2 V. Its level can't be set.": "Le signal de test est un carré de 0 à 2 V. Son niveau n’est pas réglable.",
+  "Level as set on the scope": "Niveau réglé sur l’oscilloscope",
+  "Set the amplitude and the offset on the scope: the panel does not change them yet.": "Réglez l’amplitude et l’offset sur l’oscilloscope : le panneau ne les modifie pas encore.",
+  "Simulator": "Simulateur",
+  "Connect to the simulator": "Se connecter au simulateur",
+  "The virtual scope of the hantek2xx2-fw firmware, running on this computer. Start it with {command}": "L’oscilloscope virtuel du firmware hantek2xx2-fw sur cet ordinateur. Démarrage : {command}",
+  "the simulator closed the connection": "le simulateur a fermé la connexion",
+  "no connection to the simulator. Start it and allow this page to access the local network if the browser asks": "pas de connexion au simulateur. Démarrez-le et autorisez cette page à accéder au réseau local si le navigateur le demande",
+  "no answer from the simulator. Close any other program connected to it": "pas de réponse du simulateur. Fermez tout autre programme qui y est connecté"
 }

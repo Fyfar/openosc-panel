@@ -921,5 +921,19 @@
   "Large digits": "Великі цифри",
   "Scaled": "Масштабоване",
   "Not a number: the value is unchanged.": "Не число: значення не змінено.",
-  "{v} is outside −100000 … 100000: unchanged.": "{v} поза межами −100000 … 100000: не змінено."
+  "{v} is outside −100000 … 100000: unchanged.": "{v} поза межами −100000 … 100000: не змінено.",
+  "Show all serial ports": "Показати всі порти",
+  "For Hantek 2C42, 2C72, 2D42 and 2D72 scopes with the hantek2xx2-fw firmware": "Для осцилографів Hantek 2C42, 2C72, 2D42 і 2D72 з прошивкою hantek2xx2-fw",
+  "Not available on the Hantek scopes": "Недоступно на осцилографах Hantek",
+  "0 to 2 V": "0–2 В",
+  "The test signal cannot be switched off": "Тестовий сигнал вимкнути не можна",
+  "The test signal is a square wave from 0 to 2 V. Its level can't be set.": "Тестовий сигнал — меандр від 0 до 2 В. Його рівень не регулюється.",
+  "Level as set on the scope": "Рівень задано на приладі",
+  "Set the amplitude and the offset on the scope: the panel does not change them yet.": "Амплітуду та зміщення задавайте на приладі: панель їх поки не змінює.",
+  "Simulator": "Симулятор",
+  "Connect to the simulator": "Під’єднатися до симулятора",
+  "The virtual scope of the hantek2xx2-fw firmware, running on this computer. Start it with {command}": "Віртуальний осцилограф прошивки hantek2xx2-fw на цьому комп’ютері. Запуск: {command}",
+  "the simulator closed the connection": "симулятор закрив з’єднання",
+  "no connection to the simulator. Start it and allow this page to access the local network if the browser asks": "немає з’єднання із симулятором. Запустіть його та дозвольте сторінці доступ до локальної мережі, якщо браузер запитає",
+  "no answer from the simulator. Close any other program connected to it": "симулятор не відповідає. Закрийте інші під’єднані до нього програми"
 }

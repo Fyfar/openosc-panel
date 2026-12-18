@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { AudioWaveform, ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fwHas, REDUCTIONS, type Reduction, genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
+import { fwHas, REDUCTIONS, type Reduction, genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, interleaveBlocker, isHantek, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
 import { approxFreq } from '../meas';
 import { timeWindow, type Interp, type Refs } from '../frame';
 import { clamp, fmtStable, fmtTime, fmtVolt } from '../format';
@@ -391,8 +391,9 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
   const model = useDev((st) => st.model);
   const halved = genHalvesScope(model, useDev((st) => st.gen));
   const { depths: memory, interleave } = MODELS[model];
-  const depths = memory.map((d) => (s.ch[0].on && s.ch[1].on ? d / 2 : d));
-  const why = interleave ? undefined : t(ONE_INPUT); // INTL=NONE
+  const shared = s.ch[0].on && s.ch[1].on && !isHantek(model); // a Hantek scope has its points for each channel
+  const depths = memory.map((d) => (shared ? d / 2 : d));
+  const why = interleaveBlocker(model) ?? undefined;
   return (
     <div className="space-y-3">
       <Row label={t('Points / channel')}>
@@ -412,7 +413,7 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
       {interleave ? <>
         <InterleaveState requested={s.interleave} state={status.interleave} />
         <p className="text-[11px] text-muted">{model === 'ZT703S' ? t('On: CH1 at 200 MSa/s with CH2 off (experimental on the ZT703S). Auto: CH1 alone at 10 or 25 ns/div.') : t('On: CH1 at 200 MSa/s with CH2 off. Auto: CH1 alone at 10 or 25 ns/div.')}</p>
-      </> : <p className="text-[11px] text-muted">{t('{why}: no interleave.', { why: t(ONE_INPUT) })}</p>}
+      </> : <p className="text-[11px] text-muted">{t('{why}: no interleave.', { why: why ?? '' })}</p>}
     </div>
   );
 }

@@ -1,0 +1,228 @@
+// Self-check for Hantek scopes on hantek2xx2-fw: the port chosen without known USB IDs (src/io/ports.ts), the
+// identification, and SYST:MODE switching inside one serial session, against a fake that answers as its
+// docs/scpi.md says. Run: `npm run check:hantek`.
+import { assert, passed } from './assert.mts';
+import { arbBlocker, bodeBlocker, fwHas, hantekModel, isIdn, parseIdn, screenOf, shapeBlocker, workspaceBlocker } from '../src/device.ts';
+import { sleep } from '../src/link.ts';
+import { connect, disconnect, setMode } from '../src/io/index.ts';
+import { scopeData } from '../src/io/scopeData.ts';
+import { timeWindow, type Frame } from '../src/frame.ts';
+import { startDmmLog } from '../src/dmmlog.ts';
+import { onDecoder, useDev } from '../src/store.ts';
+import { type Answer, enc, fakePort, IDN, until } from './fake-device.mts';
+
+const HANTEK = 'hantek2xx2-fw,2C72,CN2204001-70,v0.1.0-12-g4a513f1';
+const st = useDev.getState;
+
+// --- identification ---------------------------------------------------------------------------
+{
+  assert.deepEqual([IDN, HANTEK, 'hantek2xx2-gui,1', '1.234', undefined].map(isIdn), [true, true, false, false, false]);
+  const id = parseIdn(HANTEK);
+  assert.deepEqual([id.model, id.serial, id.build], ['2C72', 'CN2204001-70', 'v0.1.0-12-g4a513f1']);
+  assert.equal(parseIdn(IDN).build, undefined, 'OpenOSC has no build of its own');
+  assert.deepEqual((['min', 'desktop', 'qualTrig', 'v022', 'v023', 'mean'] as const).map((f) => fwHas(id.fw, f)), [true, true, false, false, false, false],
+    'gates of the OpenOSC level it answers like, whatever its own version');
+  // The generator, not the name: SYST:AWG:FORC ON makes a 2C a 2D. No SYST:CAP? answer: the model's letter.
+  assert.deepEqual(['MODEL=2C72,GEN=PIN,DATA=WAVE', 'MODEL=2C72,GEN=AWG', ''].map((c) => hantekModel(id, c)), ['2Cx2', '2Dx2', '2Cx2']);
+  assert.equal(hantekModel({ ...id, model: '2Dx2' }, ''), '2Dx2');
+  assert.deepEqual(['SCOP', 'DMM', 'GEN', 'NAN', ''].map(screenOf), ['scope', 'dmm', 'gen', null, null]);
+  for (const why of [bodeBlocker('2Dx2'), arbBlocker('2Dx2', id.fw), workspaceBlocker('decoder', '2Dx2', id.fw), shapeBlocker('2Cx2', 'SIN')]) assert.match(why ?? '', /Hantek/);
+  assert.deepEqual([shapeBlocker('2Dx2', 'SIN'), workspaceBlocker('trace', '2Cx2', id.fw), bodeBlocker('ZT703S')], [null, null, null]);
+  // The Decoder saved with another meter: the Trace is shown, and the loop reads it.
+  const saved = { workspace: { scope: 'decoder' as const }, idn: id };
+  assert.deepEqual([onDecoder({ ...saved, model: '2Cx2' }), onDecoder({ ...saved, model: 'ZT703S' })], [false, true]);
+}
+
+// --- a scope in one serial session: the screen is state of the scope, unknown queries answer NAN ----------
+// `wave`: it captures, CH1 only: 3072 points at 1 MSa/s and 100 us/div, so 1000 of them are the screen. Every WAV:FRAM?
+// is a new capture whose trigger is a few points off the last one's, and no capture is kept between two queries.
+type Wave = { star: number; stop: number; poin: number; seq: number; trig: number };
+type Scope = { screen: 'SCOP' | 'DMM' | 'GEN'; sent: string[]; seq: number; wave: Wave | null };
+const CAPTURING: Record<string, string> = {
+  'TIM:SCAL?': '1e-4', 'ACQ:SRAT?': '1e6', 'ACQ:MDEP?': '3072', 'TRIG:POS?': '50', 'TRIG:STAT?': 'TD', 'TRIG:SWE?': 'AUTO', 'TRIG:EDGE:SOUR?': 'CHAN1',
+  'CHAN1:DISP?': '1', 'CHAN2:DISP?': '0', 'CHAN1:PROB?': '1', 'CHAN1:SCAL?': '1', 'CHAN1:OFFS?': '0',
+};
+const JITTER = [0, 2, -1, 3, -2];
+const block = (payload: Uint8Array) => Uint8Array.from([...enc.encode(`#9${String(payload.length).padStart(9, '0')}`), ...payload, 10]);
+function capture(w: Wave, c: string): Answer | undefined {
+  const [head, arg] = c.split(' ');
+  if (head === 'WAV:STAR') w.star = +arg;
+  else if (head === 'WAV:STOP') w.stop = +arg;
+  else if (head === 'WAV:POIN') w.poin = +arg;
+  else if (!head.startsWith('WAV:') || !c.endsWith('?') || c.startsWith('WAV:MEAS?')) return CAPTURING[c];
+  else {
+    w.trig = 1536 + JITTER[++w.seq % JITTER.length]; // the capture of this query
+    const n = w.stop - w.star + 1, bytes = new Uint8Array(n).fill(140);
+    if (w.poin && n > w.poin) return 'NAN'; // buckets: not asked for here
+    if (c === 'WAV:SEQ?') return String(w.seq);
+    if (c === 'WAV:PRE?') return `0,0,3072,1,1e-6,${-1e-6 * w.trig},0,0.01,0,128`;
+    if (c === 'WAV:DATA?') return block(bytes);
+    if (c === 'WAV:FRAM?') return block(Uint8Array.from([...enc.encode(`${w.seq},1\nCHAN1,0,0,${n},1,1e-6,${1e-6 * (w.star - 1 - w.trig)},0,0.01,0,128\n`), ...bytes]));
+  }
+  return c.endsWith('?') ? 'NAN' : null;
+}
+const FIXED: Record<string, string> = {
+  '*IDN?': HANTEK, 'SYST:ERR?': '0,"No error"', 'SYST:CAP?': 'MODEL=2C72,FW=v0.1.0,CHAN=2,GEN=PIN,DATA=WAVE;ENV;FRAM;MEAS;SPEC', 'SYST:REM?': '0',
+  'SOUR:FUNC?': 'SQU', 'SOUR:FREQ?': '1000', 'TRIG:STAT?': 'STOP',
+};
+function scope(screen: Scope['screen'], ids: SerialPortInfo = { usbVendorId: 0x1209, usbProductId: 1 }) {
+  const m: Scope = { screen, sent: [], seq: 0, wave: null };
+  const dev = fakePort((c): Answer => {
+    m.sent.push(c);
+    if (c === 'SYST:MODE?') return m.screen;
+    if (c.startsWith('SYST:MODE ')) { m.screen = c.endsWith('DMM') ? 'DMM' : 'SCOP'; return null; }
+    if (c === 'SYST:DMM:RES?') return m.screen === 'DMM' ? `0,1.5,0,NAN,0,0,1,0,0,${++m.seq},0` : `0,NAN,1,NAN,0,0,-1,0,0,${m.seq},0`;
+    const wave = m.wave && capture(m.wave, c);
+    if (wave !== undefined && wave !== null || (m.wave && c.startsWith('WAV:') && !c.includes('?'))) return wave ?? null;
+    return c.includes('?') ? FIXED[c] ?? 'NAN' : null;
+  });
+  dev.port.getInfo = () => ids;
+  return { m, dev };
+}
+// navigator.serial that records what the chooser was asked for. `granted`: what getPorts lists; `pick`: the user's choice.
+const asked: unknown[] = [];
+let granted: SerialPort[] = [], pick: SerialPort;
+Object.defineProperty(navigator, 'serial', { configurable: true, value: {
+  getPorts: async () => [...granted],
+  requestPort: async (o: unknown) => { asked.push(o); if (!granted.includes(pick)) granted.push(pick); return pick; },
+} });
+const saved = new Map<string, string>();
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) } });
+const open = (mode: 'scope' | 'dmm' | 'gen' | 'bode') => { useDev.setState({ link: 'disconnected', mode, error: null, fwWarn: null }); return connect(); };
+const modes = (m: Scope) => m.sent.filter((c) => c.startsWith('SYST:MODE '));
+
+// --- which port: OpenOSC's without the checkbox; with it any, then the one that answered, without asking ------
+{
+  const other = fakePort(() => null); // a board that is no instrument, granted to this page earlier
+  other.port.getInfo = () => ({ usbVendorId: 0x2341, usbProductId: 0x43 });
+  const a = scope('SCOP');
+  granted = [other.port];
+  pick = a.dev.port;
+
+  useDev.setState({ allPorts: true });
+  await open('scope');
+  assert.deepEqual([st().link, st().error, st().model, st().par], ['connected', null, '2Cx2', true]);
+  assert.deepEqual(asked, [{}], 'every port is offered');
+  assert.equal(other.written.length, 0, 'a port nobody identified is never opened unasked');
+  await disconnect();
+  granted = [other.port, scope('SCOP').dev.port]; // plugged in again: a new SerialPort (a fake opens once)
+  await open('scope');
+  assert.equal(st().link, 'connected');
+  assert.equal(asked.length, 1, 'the port that answered is found again without the chooser');
+  await disconnect();
+
+  // Other USB IDs after a firmware update: not found, so the user is asked once more.
+  const b = scope('SCOP', { usbVendorId: 0x1209, usbProductId: 0x7777 });
+  granted = [other.port];
+  pick = b.dev.port;
+  await open('scope');
+  assert.deepEqual([st().link, asked.length, other.written.length], ['connected', 2, 0]);
+  await disconnect();
+
+  // Without the checkbox the remembered port is left alone and the chooser lists OpenOSC's vendor only.
+  useDev.setState({ allPorts: false });
+  const unused = scope('SCOP', { usbVendorId: 0x1209, usbProductId: 0x7777 });
+  granted = [unused.dev.port];
+  pick = scope('SCOP').dev.port;
+  await open('scope');
+  assert.equal(unused.m.sent.length, 0);
+  assert.deepEqual(asked.at(-1), { filters: [{ usbVendorId: 0x0483 }] });
+  await disconnect();
+}
+
+// --- the screen at connect, the panel's own switches, and the scope's keys ----------------------------------
+{
+  useDev.setState({ allPorts: true });
+  const links: string[] = [];
+  const attach = (screen: Scope['screen']) => { const s = scope(screen); granted = []; pick = s.dev.port; return s; };
+  const unsub = useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
+
+  const { m } = attach('DMM');
+  await open('scope'); // the scope was left on its multimeter: the view follows it
+  assert.deepEqual([st().mode, st().profile], ['dmm', 'XDM1041']);
+  await until(() => st().reading?.v === 1.5, 'readings');
+  links.length = 0;
+
+  await setMode('scope');
+  assert.deepEqual([m.screen, st().mode, st().profile], ['SCOP', 'scope', 'DS1052']);
+  await setMode('gen'); // keeps the screen, so the scope goes on measuring
+  assert.equal(m.screen, 'SCOP');
+  await setMode('dmm');
+  assert.deepEqual([m.screen, st().mode], ['DMM', 'dmm']);
+  assert.deepEqual(modes(m), ['SYST:MODE SCOPe', 'SYST:MODE DMM']);
+  await sleep(1800); // a poll of the screen passes: nothing to follow
+  assert.equal(st().mode, 'dmm', 'the panel does not undo its own switch');
+
+  startDmmLog();
+  m.sent.length = 0;
+  m.screen = 'SCOP'; // the Scope key
+  await until(() => st().mode === 'scope', 'the view follows the key', 4000);
+  assert.deepEqual([st().logging, st().profile, modes(m)], [false, 'DS1052', []], 'the log ends; the scope is told nothing');
+  m.screen = 'GEN'; // the AWG key
+  await until(() => st().mode === 'gen', 'and to the generator', 4000);
+  m.screen = 'DMM';
+  await until(() => st().profile === 'XDM1041', 'seen in the Generator view', 4000);
+  assert.equal(st().mode, 'gen', 'which works over every screen and stays');
+  assert.deepEqual(links, [], 'one session: never a reconnect');
+  for (const c of ['SYST:PAR?', 'SYST:SET? "display.swap_channels"', 'ACQ:STAT?', 'WAV:VIEW? 1024', 'SOUR:ARB:SRAT?']) assert.ok(!m.sent.includes(c), `${c} is not for this firmware`);
+  await disconnect();
+
+  attach('GEN');
+  await open('scope');
+  assert.equal(st().mode, 'gen', 'left on the generator');
+  await disconnect();
+  attach('SCOP');
+  await open('bode');
+  assert.equal(st().mode, 'scope', 'no Bode here');
+  await disconnect();
+  unsub();
+}
+
+// --- captures: each drawn by its own x origin, the spectrum from a frame of its own, nothing held or let go --------
+{
+  useDev.setState({ allPorts: true, fft: false, workspace: { scope: 'decoder' } }); // the Decoder: saved with another meter
+  const { m, dev } = scope('SCOP');
+  m.wave = { star: 1, stop: 3072, poin: 0, seq: 0, trig: 1536 };
+  granted = [];
+  pick = dev.port;
+  const sent = m.sent, count = (c: string) => sent.filter((x) => x === c).length;
+  await open('scope');
+  await until(() => count('WAV:FRAM?') >= 8 && scopeData.frames.length === 1, 'frames, though the Decoder was the workspace saved');
+  const shown = () => scopeData.frames[0], at = (f: Frame) => Math.round(-f.xorig / f.xinc) + f.win!.first; // the trigger's point in its capture
+  const f = shown();
+  assert.equal(count('WAV:DATA?'), 1, 'a trigger a few points off is no reason for a second read: only the first pass reads WAV:DATA?');
+  assert.ok(JITTER.some((j) => at(f) === 1536 + j), 'the frame keeps its own x origin');
+  const t = timeWindow(st().scope, f, null);
+  assert.deepEqual([+(t.t0 * 1e6).toFixed(3), +(t.span * 1e6).toFixed(3)], [-500, 1000], 'and its trigger is in the middle of the screen');
+  const seqs = new Set<number>();
+  const unsub = setInterval(() => seqs.add(shown().seq), 1);
+  await until(() => seqs.size >= 5, 'every capture is drawn');
+  clearInterval(unsub);
+
+  useDev.setState({ fft: true });
+  await until(() => scopeData.fft !== null, 'a spectrum while the scope runs');
+  const fft = scopeData.fft! as Frame & { clipped: boolean };
+  assert.deepEqual([fft.volts.length, fft.clipped, +fft.volts[0].toFixed(2)], [f.win!.end - f.win!.first, false, 0.12]);
+  assert.equal(count('WAV:DATA?'), 1, 'from one WAV:FRAM?: a WAV:DATA? after it would be of a later capture');
+  await setMode('gen');
+  assert.ok(!sent.includes('WAV:SNAP'), 'no WAV:SNAP: the next query would wait for a capture, 30 s at 1 s/div');
+  await disconnect();
+  useDev.setState({ fft: false, workspace: {} });
+}
+
+// --- the cable: the scope is found again by its own IDs ------------------------------------------------------
+{
+  const a = scope('SCOP'), back = scope('SCOP');
+  granted = [];
+  pick = a.dev.port;
+  await open('gen');
+  granted = [];
+  a.dev.drop();
+  setTimeout(() => granted.push(back.dev.port), 200);
+  await until(() => st().link === 'reconnecting', 'reconnecting');
+  await until(() => st().link === 'connected', 'reconnected', 5000);
+  assert.ok(back.m.sent.includes('*IDN?'));
+  await disconnect();
+}
+
+passed('check-hantek');

@@ -1,6 +1,6 @@
 // Which part of a record goes on screen: the normal 10-div window, a stopped record's zoom, and the stopped pass's
 // wake-up on a zoom change.
-import { type State, useDev } from '../store';
+import { onDecoder, type State, useDev } from '../store';
 import { TIMEBASES } from '../device';
 import { clamp } from '../format';
 import { get, set } from './core';
@@ -84,7 +84,7 @@ export const resetZoom = () => set({ zoom: null });
 // (remote() leaves the slice alone when nothing changed), X-Y, the Decoder, another instrument. Run, Single and a
 // new record (publish) too.
 useDev.subscribe((s, prev) => {
-  if (s.zoom && (s.scope !== prev.scope || s.xy || s.mode !== 'scope' || s.workspace.scope === 'decoder')) resetZoom();
+  if (s.zoom && (s.scope !== prev.scope || s.xy || s.mode !== 'scope' || onDecoder(s))) resetZoom();
   if (s.zoom !== prev.zoom) wake();
 });
 // A stopped pass sleeps until a zoom change wakes it: a pan doesn't wait the full sleep for its detail.

@@ -1,6 +1,6 @@
 // Oscilloscope: status/settings reads, windowed frame fetch, the live loop, persistence, run control, export.
 // Settings codec in scopeSettings.ts, shared data and history in scopeData.ts, screen/zoom windows in scopeZoom.ts.
-import { fwHas, isRolling, LINK_LABEL, PERSIST_INFINITE, TIMEBASES } from '../device';
+import { fwHas, isHantek, isRolling, linkLabel, PERSIST_INFINITE, TIMEBASES, isWireless } from '../device';
 import { addMeas, measure, phaseDelay, type Meas } from '../meas';
 import { AutoChoice, autoInputs, type Frame, type RecordWindow } from '../frame';
 import { scopeCsvParts } from '../scopeCsv';
@@ -8,7 +8,7 @@ import { t } from '../i18n';
 import { sleep, type Reply, type Run } from '../link';
 import { addRecord, clearPersistence } from '../persist';
 import { sigrokSession } from '../srzip';
-import { mathShown, type State } from '../store';
+import { mathShown, onDecoder, type State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
 import { alive, ctl, download, downloadCsv, errText, fail, get, link, now, num, on, remote, set } from './core';
 import { clamp } from '../format';
@@ -42,7 +42,7 @@ const MEAS_MS = 300;
 //   3.2 fps, 2048 → 11.6, 1024 → 20.5 queued). A figure with many periods on screen gets visibly polygonal.
 const WIRELESS_PTS = 320, BLE_PTS = 512, WIRELESS_VIEWS = 3, WIRELESS_MEAS_MS = 500, WIRELESS_XY_PTS = 1024;
 export const WIRELESS_FFT_MAX = 8192;
-const wireless = () => link.kind !== 'usb';
+const wireless = () => isWireless(link.kind);
 const running = () => wireless() && get().scopeStatus.stat !== 'STOP';
 const livePts = () => (!running() ? LIVE_PTS : link.kind === 'ble' ? BLE_PTS : WIRELESS_PTS);
 const xyPts = () => (running() ? WIRELESS_XY_PTS : XY_PTS);
@@ -109,7 +109,9 @@ export async function flushScope(a: Scope, b: Scope) {
 // window and the next frame read gets that record: 10 queries 383 → 46 ms (ZT703S, 0.21.19). With no
 // newer record it waits up to 1 s (-230, cleared by the *CLS); the first frame waits for one anyway.
 async function readScope(force = false, settings = true, lease = false) {
-  const r = await readScopeReplies(settings, lease ? ['WAV:SEQ?'] : []);
+  // Not for hantek2xx2-fw: it holds no record, and with no capture to give (Normal, no trigger) its WAV:SEQ? waits
+  // for one, 31.7 s at 1 s/div with nothing else answered (seen on a 2C72), so every return to the scope hung.
+  const r = await readScopeReplies(settings, lease && !isHantek(get().model) ? ['WAV:SEQ?'] : []);
   if (!r) return;
   const swe = r.status.swe.toUpperCase();
   if (r.settings) remote('scope', { ...settingsOf(r.settings, r.qual, r.view), sweep: sweepOf(swe) }, force);
@@ -294,11 +296,18 @@ async function fetchFrame(geo: Geo, pts: number, mode: PointMode, view = false, 
   if (!got.length) return got;
   geo.origin0 = origin0(got[0]);
   if (placed(got)) return got;
+  if (isHantek(get().model)) return ownPlace(got, windowOf(got[0]));
   geo.moved = trigKey();
   return view ? [] : reread(geo, got, windowOf(got[0]), pts, mode);
 }
 
 const trigKey = () => JSON.stringify(get().scope.trig);
+
+// hantek2xx2-fw does not align its captures: the trigger is a few points earlier or later from one to the next, and
+// it keeps none for a second read (its docs/scpi.md, "Differences from OpenOSC"). The frame is drawn as read, by its
+// own x origin, on the screen `v` its trigger gives: a few points at one edge are missing.
+const ownPlace = (got: Frame[], v: ReturnType<typeof screenWindow>) =>
+  got.map((f) => ({ ...f, win: { ...f.win!, start: v.start, len: v.len } }));
 
 // The window of the record a WAV:FRAM? holds, by WAV:DATA? (it reads the held record, never a newer one).
 async function reread(geo: Geo, got: Frame[], w: ReturnType<typeof screenWindow>, pts: number, mode: PointMode): Promise<Frame[]> {
@@ -411,7 +420,7 @@ export async function scopeLoop(id: number) {
     while (alive(id)) {
       if (paused) { await sleep(50); continue; }
       try {
-        if (get().workspace.scope === 'decoder') await decoderPass(st);
+        if (onDecoder(get())) await decoderPass(st);
         else { st.decoder = false; await livePass(st); }
       } catch {
         if (!alive(id)) break; // stopped meanwhile: no readWaiting on the way out (a stalled link takes seconds)
@@ -423,21 +432,22 @@ export async function scopeLoop(id: number) {
       if (now() - st.winT > 1000) showStats(st);
     }
   } finally {
-    // Release the held frame, or the device's capture stays paused (and its AUTO key is refused).
-    if (!link.closed) await link.run(['WAV:SNAP']).catch(() => {});
+    // Release the held frame, or the device's capture stays paused (and its AUTO key is refused). A Hantek holds
+    // none, and after WAV:SNAP its next query waits for a capture: 30 s at 1 s/div, with nothing else answered.
+    if (!link.closed && !isHantek(get().model)) await link.run(['WAV:SNAP']).catch(() => {});
   }
 }
 
 function showStats(st: Live) {
   if (st.decoder) {
-    set({ stats: t('{link} · decoder {rate} checks/s · errors {errors}', { link: LINK_LABEL[link.kind], rate: ((st.winN * 1000) / (now() - st.winT)).toFixed(1), errors: get().errors }) });
+    set({ stats: t('{link} · decoder {rate} checks/s · errors {errors}', { link: linkLabel(link.kind), rate: ((st.winN * 1000) / (now() - st.winT)).toFixed(1), errors: get().errors }) });
     st.winN = 0;
     st.winT = now();
     return;
   }
   const pct = st.seen ? Math.round((100 * st.seen) / (st.seen + st.missed)) : 100;
   const how = st.viewN ? t('VIEW {pts} pairs/ch · {pct}% of frames', { pts: livePts(), pct: Math.round((100 * st.viewN) / st.winN) }) : st.how;
-  set({ stats: t('{link} · {fps} fps · {pct}% frames seen · {how} · errors {errors}', { link: LINK_LABEL[link.kind], fps: ((st.winN * 1000) / (now() - st.winT)).toFixed(1), pct, how, errors: get().errors }) });
+  set({ stats: t('{link} · {fps} fps · {pct}% frames seen · {how} · errors {errors}', { link: linkLabel(link.kind), fps: ((st.winN * 1000) / (now() - st.winT)).toFixed(1), pct, how, errors: get().errors }) });
   st.winN = st.viewN = 0;
   st.winT = now();
 }
@@ -664,6 +674,7 @@ async function readSpectrum(st: Live, got: Frame[]) {
   if (!spectrumDue(st, live, win)) return;
   st.fftCh = live.ch;
   st.fftDue = now() + FFT_MS; // from the attempt: a dropped or failed read can't repeat every pass
+  if (st.geo && isHantek(get().model)) return frameSpectrum(st.geo, live, win);
   const [data, seq] = await wavRun(
     [`WAV:SOUR CHAN${live.ch + 1}`, `WAV:STAR ${win.first + 1}`, `WAV:STOP ${win.end}`, 'WAV:POIN 0', 'WAV:DATA?', 'WAV:SEQ?'], 1500);
   const bytes = data.bin, points = win.end - win.first;
@@ -673,6 +684,24 @@ async function readSpectrum(st: Live, got: Frame[]) {
     ...toFrame(live.ch, live.seq, { type: 0, points, xinc: win.interval, xorig, ...live.scale }, bytes),
     win, screen: live.win.end - live.win.first, clipped: bytes.includes(0) || bytes.includes(255),
   };
+}
+
+// hantek2xx2-fw keeps no capture between two queries, so WAV:DATA? after the trace's WAV:FRAM? is of a later one and
+// was dropped nearly every time under SYST:REM. The samples come in a WAV:FRAM? of their own: the next capture while
+// the scope runs, the same one when stopped. Only where the trace is read so too (frameGeo): a longer capture would
+// hold the link for its whole time, and changes slowly enough for the read above.
+async function frameSpectrum(geo: Geo, live: Frame, win: RecordWindow) {
+  const points = win.end - win.first;
+  const [r] = await wavRun([`WAV:STAR ${win.first + 1}`, `WAV:STOP ${win.end}`, 'WAV:POIN 0', 'WAV:FRAM?'], 1500 + recordMs(geo));
+  const f = r.bin && parseFrame(r.bin, link.swapped).find((x) => x.ch === live.ch);
+  if (!f || f.volts.length !== points) return;
+  scopeData.fft = { ...f, win, screen: live.win!.end - live.win!.first, clipped: clipped(f) };
+}
+
+// A sample at either end of the ADC's range (code 0 or 255), from the volts a frame was scaled to.
+function clipped(f: Frame) {
+  const { yinc, zero, yref } = f.scale!;
+  return f.volts.some((v) => { const code = Math.round(v / yinc + yref + zero); return code <= 0 || code >= 255; });
 }
 
 // Suspends live frame reads (the loop keeps running) for work that must not race them.

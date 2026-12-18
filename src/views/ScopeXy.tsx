@@ -1,6 +1,6 @@
 import { Activity } from 'lucide-react';
 import { useEffect, useRef, type PointerEvent, type RefObject } from 'react';
-import { fwHas, ONE_INPUT, oneInput, vdiv, XY_TB_MAX, type Model } from '../device';
+import { fwHas, ONE_INPUT, oneInput, shapeBlocker, vdiv, XY_TB_MAX, type Model } from '../device';
 import { ADC_PER_DIV, mathUnit, meanNear, xyAxis, xyPair, xyRatio, xySource, type Frame, type MathOp, type XySrc } from '../frame';
 import { fmtStable, fmtVolt } from '../format';
 import { mathBlocker, mathShown, useDev, type CursorMode, type State, type XyStyle } from '../store';
@@ -26,7 +26,8 @@ export function XyControls() {
   const s = useDev((st) => st.scope);
   const xy = useDev((st) => st.xy);
   const style = useDev((st) => st.xyStyle);
-  const why = blocker(s, useDev((st) => st.idn?.fw), useDev((st) => st.model));
+  const model = useDev((st) => st.model);
+  const why = blocker(s, useDev((st) => st.idn?.fw), model), noTriangle = shapeBlocker(model, 'TRI'); // curve trace plays one
   const choose = (on: boolean) => {
     const { set, patch } = useDev.getState();
     if (on) patch('scope', { sweep: 'AUTO', tb: Math.min(s.tb, XY_TB_MAX) });
@@ -42,7 +43,7 @@ export function XyControls() {
         <AxisPicker axis="x" />
         <AxisPicker axis="y" />
         <Seg size="xs" value={style} options={STYLES.map((o) => ({ ...o, label: t(o.label), title: t(o.title) }))} onChange={(xyStyle) => useDev.getState().set({ xyStyle })} />
-        <Btn onClick={() => void io.curveTrace()} title={t(TRACE_HINT)}><Activity size={13} /> <span className="@max-6xl/bar:sr-only">{t('Curve trace')}</span></Btn>
+        <Btn onClick={() => void io.curveTrace()} disabled={!!noTriangle} title={noTriangle ?? t(TRACE_HINT)}><Activity size={13} /> <span className="@max-6xl/bar:sr-only">{t('Curve trace')}</span></Btn>
       </>}
     </>
   );

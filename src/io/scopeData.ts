@@ -1,7 +1,7 @@
 // The scope's data outside React: the frames shown, readouts, references, the record history and its subscription.
 import { mathFrame, trigShift, type Frame, type MathOp, type Refs, xyPair } from '../frame';
 import { measure, phaseDelay, type Meas, type MeasStat } from '../meas';
-import { mathShown, type State, useDev } from '../store';
+import { mathShown, onDecoder, type State, useDev } from '../store';
 import { get, set } from './core';
 import { isRolling, oneInput } from '../device';
 import { newPersistence } from '../persist';
@@ -114,6 +114,6 @@ export const traceKey = () => ({ ...get().scope, sweep: '', xy: get().xy, math: 
 
 // A history frame is shown only while it can step (historyOn), in the Trace (Run, Single, Roll, the meter's keys end it).
 useDev.subscribe((s) => {
-  if (s.scopeHistory && (!historyOn(s) || s.mode !== 'scope' || s.workspace.scope === 'decoder')) showHistory(0);
+  if (s.scopeHistory && (!historyOn(s) || s.mode !== 'scope' || onDecoder(s))) showHistory(0);
 });
 
