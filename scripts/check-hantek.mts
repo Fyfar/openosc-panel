@@ -81,7 +81,7 @@ const st = useDev.getState;
 // `wave`: it captures, CH1 only: 3072 points at 1 MSa/s and 100 us/div, so 1000 of them are the screen. Every WAV:FRAM?
 // is a new capture whose trigger is a few points off the last one's, and no capture is kept between two queries.
 type Wave = { star: number; stop: number; poin: number; seq: number; trig: number };
-type Scope = { screen: 'SCOP' | 'DMM' | 'GEN'; sent: string[]; seq: number; rem: boolean; caps: string; wave: Wave | null };
+type Scope = { screen: 'SCOP' | 'DMM' | 'GEN'; sent: string[]; seq: number; rem: boolean; caps: string; wave: Wave | null; func: [number, string] };
 const CAPTURING: Record<string, string> = {
   'TIM:SCAL?': '1e-4', 'ACQ:SRAT?': '1e6', 'ACQ:MDEP?': '3072', 'TRIG:POS?': '50', 'TRIG:STAT?': 'TD', 'TRIG:SWE?': 'AUTO', 'TRIG:EDGE:SOUR?': 'CHAN1',
   'CHAN1:DISP?': '1', 'CHAN2:DISP?': '0', 'CHAN1:PROB?': '1', 'CHAN1:SCAL?': '1', 'CHAN1:OFFS?': '0',
@@ -110,7 +110,7 @@ const FIXED: Record<string, string> = {
   'SOUR:FUNC?': 'SQU', 'SOUR:FREQ?': '1000', 'TRIG:STAT?': 'STOP',
 };
 function scope(screen: Scope['screen'], ids: SerialPortInfo = { usbVendorId: 0x1209, usbProductId: 1 }) {
-  const m: Scope = { screen, sent: [], seq: 0, rem: false, caps: FIXED['SYST:CAP?'], wave: null };
+  const m: Scope = { screen, sent: [], seq: 0, rem: false, caps: FIXED['SYST:CAP?'], wave: null, func: [0, 'NAN'] };
   const dev = fakePort((c): Answer => {
     m.sent.push(c);
     if (c === 'SYST:MODE?') return m.screen;
@@ -119,7 +119,8 @@ function scope(screen: Scope['screen'], ids: SerialPortInfo = { usbVendorId: 0x1
     if (c.startsWith('SYST:REM ')) { m.rem = c.endsWith('ON'); return null; }
     if (c === 'DISP:DATA?') return new TextEncoder().encode(m.rem ? '#17message\n' : '#16traces\n');
     if (c.startsWith('SYST:MODE ')) { m.screen = c.endsWith('DMM') ? 'DMM' : 'SCOP'; return null; }
-    if (c === 'SYST:DMM:RES?') return m.screen === 'DMM' ? `0,1.5,0,NAN,0,0,1,0,0,${++m.seq},0` : `0,NAN,1,NAN,0,0,-1,0,0,${m.seq},0`;
+    if (c === 'SYST:DMM:RES?') return m.screen === 'DMM' ? `${m.func[0]},1.5,0,NAN,0,0,1,0,0,${++m.seq},0` : `${m.func[0]},NAN,1,NAN,0,0,-1,0,0,${m.seq},0`;
+    if (c === 'FUNC?') return m.func[1];
     const wave = m.wave && capture(m.wave, c);
     if (wave !== undefined && wave !== null || (m.wave && c.startsWith('WAV:') && !c.includes('?'))) return wave ?? null;
     return c.includes('?') ? FIXED[c] ?? 'NAN' : null;
@@ -295,6 +296,19 @@ const modes = (m: Scope) => m.sent.filter((c) => c.startsWith('SYST:MODE '));
   assert.ok(!sent.includes('WAV:SNAP'), 'no WAV:SNAP: the next query would wait for a capture, 30 s at 1 s/div');
   await disconnect();
   useDev.setState({ fft: false, workspace: {} });
+}
+
+// --- the multimeter's function, as this firmware names it ---------------------------------------------------
+{
+  const { m, dev } = scope('DMM');
+  m.func = [1, 'VOLT:AC']; // left on AC voltage
+  granted = [];
+  pick = dev.port;
+  await open('dmm');
+  await until(() => st().dmm.func === 'VAC' && st().reading?.v === 1.5, 'a reading of the function the scope is on');
+  m.func = [8, 'MVOL:DC']; // its Mode key
+  await until(() => st().dmm.func === 'MVDC' && st().reading?.v === 1.5, 'and of the one chosen on its keys', 4000);
+  await disconnect();
 }
 
 // --- the cable: the scope is found again by its own IDs ------------------------------------------------------

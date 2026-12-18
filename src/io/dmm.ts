@@ -81,6 +81,8 @@ function funcFromDevice(s: string, ranges: number[]): DmmFunc | null {
     VOLT: small ? 'MVDC' : 'VDC', 'VOLT AC': small ? 'MVAC' : 'VAC',
     CURR: small ? 'MADC' : 'ADC', 'CURR AC': small ? 'MAAC' : 'AAC',
     RES: 'RES', CONT: 'CONT', DIOD: 'DIOD', CAP: 'CAP', TEMP: 'TEMP', LOOP: 'LOOP',
+    // hantek2xx2-fw answers the function as in its CONF command (its docs/scpi.md).
+    'VOLT:DC': 'VDC', 'VOLT:AC': 'VAC', 'MVOL:DC': 'MVDC', 'CURR:DC': 'ADC', 'CURR:AC': 'AAC', 'MCUR:DC': 'MADC', 'MCUR:AC': 'MAAC',
   };
   return map[f] ?? null;
 }
