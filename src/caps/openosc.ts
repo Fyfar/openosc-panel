@@ -1,10 +1,10 @@
 // The OpenOSC adapter: its SYST:CAP? fields (0.23 level) or the SOUR:VOLT? probe name the board; the board table and
 // the firmware level fill in what OpenOSC doesn't report.
-import { FW, fwHas, MODELS, NO_BODE, ONE_INPUT, SQUARE_ONLY, TIMEBASES, TRIG_TYPES, VDIV_MV, genMaxHz, probesFor, type Model } from '../device';
+import { capsModel, FW, fwHas, MODELS, NO_BODE, ONE_INPUT, SQUARE_ONLY, TIMEBASES, TRIG_TYPES, VDIV_MV, genMaxHz, probesFor, type Model } from '../device';
 import { DEC_PROTOCOLS } from '../decoder';
 import { N_ } from '../i18n';
 import { parseCaps, words } from './fields';
-import type { Caps, Feature, Msg } from '.';
+import type { Caps, Feature, Link, Msg } from '.';
 
 const msg = (text: string, values?: Msg['values']): Msg => ({ text, values });
 
@@ -84,4 +84,24 @@ export function openoscCaps(model: Model, fw: string | undefined, capReply = '')
     tone: words(parseCaps(capReply), 'DATA', ['TONE'] as const).length > 0,
     why: reasons(m, has),
   };
+}
+
+// *IDN? names only the emulated instrument. On the 0.23 level SYST:CAP? names the board; a reply without a known
+// MODEL (a leftover one too) falls back to the probe: SOUR:VOLT (module amplitude) exists on the ZT706S only, which
+// answers a number and no error, the ZT703S NAN and -241 "Hardware missing". Both replies must agree: one left over
+// from the module's previous client shifts them, and a NAN read as the error made a ZT703S a ZT706S (Bode offered
+// 10 MHz). Otherwise resync and ask again; never clear, the ZT703S, whose limits are the lower ones.
+async function probeBoard(link: Link): Promise<Model> {
+  for (let i = 0; i < 3; i++) {
+    const [volt, err] = await link.texts(['*CLS', 'SOUR:VOLT?', 'SYST:ERR?']).catch(() => ['', '']);
+    const amplitude = Number.isFinite(parseFloat(volt));
+    if (amplitude ? err.startsWith('0,') : err.startsWith('-241')) return amplitude ? 'ZT706S' : 'ZT703S';
+    await link.identify(3).catch(() => null);
+  }
+  return 'ZT703S';
+}
+
+export async function learnOpenosc(link: Link, fw: string | undefined): Promise<Caps> {
+  const cap = fwHas(fw, 'v023') ? await link.q('SYST:CAP?').catch(() => '') : '';
+  return openoscCaps(capsModel(cap) ?? (await probeBoard(link)), fw, cap);
 }

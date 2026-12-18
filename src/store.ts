@@ -9,6 +9,8 @@ import type { Interp, MathOp, XySrc } from './frame';
 import { N_, t } from './i18n';
 import type { TcType } from './thermocouple';
 import { CAL_NONE, type CalView } from './cal';
+import type { Caps } from './caps';
+import { openoscCaps } from './caps/openosc';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
 import type { DbType } from './format';
 import type { LoopNames, LoopSet } from './loop';
@@ -73,6 +75,7 @@ export type State = {
   errors: number;
   idn: { model: string; serial: string; fw: string } | null;
   fwWarn: string | null; // firmware below FW.min or unreadable ('' then): connect waits for answerFw
+  caps: Caps; // what the connected device can do (src/caps), learned on connect
   model: Model; // detected on connect (SOUR:VOLT? exists on ZT706S only)
   tone: boolean; // SYST:CAP? DATA lists TONE: Bode points measured by WAV:TONE? (bve#614)
   profile: Profile;
@@ -217,6 +220,7 @@ export const useDev = create<State>((set) => ({
   errors: 0,
   idn: null,
   fwWarn: null,
+  caps: openoscCaps('ZT703S', undefined),
   model: 'ZT703S',
   tone: false,
   profile: 'DS1052',

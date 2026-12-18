@@ -2,7 +2,8 @@
 // SCPI sync subscription, and system commands. Instruments live in ./dmm ./scope ./gen ./bode,
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
-import { capsData, capsModel, fwHas, LINK_LABEL, nextSignal, oneInput, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
+import { fwHas, LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Model, type Profile } from '../device';
+import { learnCaps } from '../caps';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
@@ -134,8 +135,7 @@ async function handshake(probe: boolean) {
 // Swap CH1/CH2 is a display setting of the meter; SCPI keeps the physical inputs, so the link maps them (Link.swapped).
 // Read once per link: a change made on the meter meanwhile shows after the next connect, and never misroutes a command.
 async function readSwap() {
-  const { idn, model } = get();
-  if (fwHas(idn?.fw, 'v023') && !oneInput(model)) link.swapped = parseSwap(await link.q('SYST:SET? "display.swap_channels"').catch(() => ''));
+  if (get().caps.scope.swap) link.swapped = parseSwap(await link.q('SYST:SET? "display.swap_channels"').catch(() => ''));
 }
 
 function identity(idn: string) {
@@ -143,24 +143,10 @@ function identity(idn: string) {
   return { idn: { model, serial, fw }, profile: (model === 'XDM1041' ? 'XDM1041' : 'DS1052') as Profile };
 }
 
-// *IDN? names only the emulated instrument. SOUR:VOLT (module amplitude) exists on the ZT706S
-// only: it answers a number and no error, the ZT703S NAN and -241 "Hardware missing". Generator commands
-// work in both profiles. Both replies must agree: one reply left over from the module's previous client
-// shifts them, and a NAN read as the error made a ZT703S a ZT706S (Bode offered 10 MHz). Otherwise
-// resync and ask again; never clear, the ZT703S, whose limits are the lower ones. On the 0.23 level
-// SYST:CAP? names the board; a reply without a known MODEL (a leftover one too) falls back to the probe.
+// ponytail: model and tone mirror caps until their last readers move to it (device-capabilities 1.7/1.8).
 async function probeBoard() {
-  const caps = fwHas(get().idn?.fw, 'v023') ? await link.q('SYST:CAP?').catch(() => '') : '';
-  set({ tone: capsData(caps, 'TONE') });
-  const model = capsModel(caps);
-  if (model) return set({ model });
-  for (let i = 0; i < 3; i++) {
-    const [volt, err] = await link.texts(['*CLS', 'SOUR:VOLT?', 'SYST:ERR?']).catch(() => ['', '']);
-    const amplitude = Number.isFinite(parseFloat(volt));
-    if (amplitude ? err.startsWith('0,') : err.startsWith('-241')) return set({ model: amplitude ? 'ZT706S' : 'ZT703S' });
-    await link.identify(3).catch(() => null);
-  }
-  set({ model: 'ZT703S' });
+  const caps = await learnCaps(link, get().idn?.fw);
+  set({ caps, model: caps.board as Model, tone: caps.tone });
 }
 
 // Below FW.min or an unreadable version: the user decides before anything polls the meter.

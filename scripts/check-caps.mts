@@ -56,6 +56,8 @@ import { derivedOff } from '../src/caps/derive.ts';
   assert.deepEqual(Object.keys(z703.why), [], '703 on 0.23.31: nothing off');
   assert.deepEqual(z703.decoder.protocols.length, 17);
   assert.match(msgText(z703.scope.interleaveNote)!, /experimental on the ZT703S/);
+  const tone = (cap: string) => openoscCaps('ZT703S', '0.23.31', cap).tone;
+  assert.deepEqual([tone(`MODEL=ZT703S,${CAP}`), tone('DATA=WAVE;TON'), tone(CAP.replace(';TONE', '')), tone('')], [true, false, false, false], 'TONE: only that word in DATA');
 
   const z706 = openoscCaps('ZT706S', '0.23.31', `MODEL=ZT706S,CHAN=2,${CAP}`);
   assert.deepEqual([z706.gen.level, z706.gen.ack, z706.gen.settleS, z706.gen.sineByAmp, z706.gen.halvesScope], ['amp', true, 0.6, true, false]);

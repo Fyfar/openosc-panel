@@ -2,6 +2,18 @@
 import type { Shape, TrigType } from '../device';
 import { t } from '../i18n';
 
+import { learnOpenosc } from './openosc';
+
+// The link as the adapters use it (io's Link), so src/caps/ needs nothing from src/io/.
+export type Link = {
+  q(cmd: string): Promise<string>;
+  texts(cmds: string[]): Promise<string[]>;
+  identify(tries?: number): Promise<unknown>;
+};
+
+// Once per connect and reconnect, after *IDN?, before the panel opens.
+export const learnCaps = (link: Link, fw: string | undefined) => learnOpenosc(link, fw);
+
 // A reason or note, translated where it is shown (the language can change while connected).
 export type Msg = { text: string; values?: Record<string, string | number> };
 export const msgText = (m: Msg | undefined) => (m ? t(m.text, m.values) : undefined);

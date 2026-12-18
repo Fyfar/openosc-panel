@@ -539,6 +539,20 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.deepEqual(await probe('0.23.6', 'MODEL=ZT706S,CHAN=2'), { model: 'ZT706S', cap: false, volt: true }, 'below the 0.23 level: no SYST:CAP?');
 }
 
+// --- the capability record is learned on each connect: a second device keeps nothing of the first ---
+{
+  const capsAfter = async (fw: string, cap: string, volt: string, err: string) => {
+    await connectBoard(fw, (c) => (c === 'SYST:CAP?' ? cap : c === 'SOUR:VOLT?' ? volt : c === 'SYST:ERR?' ? err : undefined));
+    return useDev.getState().caps;
+  };
+  const first = await capsAfter('0.23.31', 'MODEL=ZT706S,CHAN=2,DATA=WAVE;TONE', '3e+0', '0,"No error"');
+  assert.deepEqual([first.board, first.tone, first.gen.ack, first.scope.swap], ['ZT706S', true, true, true], 'first: a ZT706S on 0.23.31 with TONE');
+  const second = await capsAfter('0.21.9', '', 'NAN', '-241,"Hardware missing"');
+  assert.deepEqual([second.board, second.firmware, second.tone, second.gen.ack, second.scope.swap, second.scope.trigTypes, Object.keys(second.why).sort()],
+    ['ZT703S', 'OpenOSC 0.21.9', false, false, false, ['EDGE'], ['arb', 'cal', 'decoderSetup', 'qualTrig']], 'second: a ZT703S on 0.21.9, nothing left of the first');
+  assert.deepEqual([useDev.getState().model, useDev.getState().tone], ['ZT703S', false], 'model and tone follow the record');
+}
+
 // --- Swap CH1/CH2: SCPI keeps the physical inputs, so a swapped link exchanges CHAN1 and CHAN2 on the way out, and a
 // bare channel name on the way back; nothing else about a line or a reply changes ----------------------------------
 {

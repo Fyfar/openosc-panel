@@ -147,9 +147,6 @@ export const decidesHigh = (x: { type: TrigType; slope: 'POS' | 'NEG' }) => (x.t
 // (bve/OpenOSC-ZT702S, SYST:CAP? MODEL=ZT702S,CHAN=1,GEN=PIN,DMM=9999,INTL=NONE, no BODE), measured on an XE-702S.
 export type Model = 'ZT702S' | 'ZT703S' | 'ZT706S';
 // SYST:CAP? (0.23 level): `KEY=value` fields, MODEL the board. null: no MODEL, or one this panel doesn't know.
-// SYST:CAP? DATA: the query families this firmware answers, `;`-separated (TONE: WAV:TONE?).
-export const capsData = (reply: string, family: string) =>
-  !!reply.split(',').find((f) => f.startsWith('DATA='))?.slice('DATA='.length).trim().split(';').includes(family);
 export function capsModel(reply: string): Model | null {
   const model = reply.split(',').find((f) => f.startsWith('MODEL='))?.slice('MODEL='.length).trim();
   return model === 'ZT702S' || model === 'ZT703S' || model === 'ZT706S' ? model : null;
