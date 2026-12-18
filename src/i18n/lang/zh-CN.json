@@ -921,5 +921,10 @@
   "Large digits": "大数字",
   "Scaled": "缩放值",
   "Not a number: the value is unchanged.": "不是数字：值保持不变。",
-  "{v} is outside −100000 … 100000: unchanged.": "{v} 超出 −100000 … 100000：保持不变。"
+  "{v} is outside −100000 … 100000: unchanged.": "{v} 超出 −100000 … 100000：保持不变。",
+  "Needs two inputs": "需要两个输入",
+  "Needs both channels from one capture (WAV:FRAM?)": "需要来自同一次采集的两个通道 (WAV:FRAM?)",
+  "The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer": "舵机测试需要 50 Hz 方波，占空比步进不大于 0.5 %",
+  "Bode needs a sine generator": "波特图需要正弦信号发生器",
+  "Bode needs two inputs": "波特图需要两个输入"
 }

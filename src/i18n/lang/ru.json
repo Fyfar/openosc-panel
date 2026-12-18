@@ -921,5 +921,10 @@
   "Large digits": "Крупные цифры",
   "Scaled": "Масштабированное",
   "Not a number: the value is unchanged.": "Не число: значение не изменено.",
-  "{v} is outside −100000 … 100000: unchanged.": "{v} вне диапазона −100000 … 100000: не изменено."
+  "{v} is outside −100000 … 100000: unchanged.": "{v} вне диапазона −100000 … 100000: не изменено.",
+  "Needs two inputs": "Нужны два входа",
+  "Needs both channels from one capture (WAV:FRAM?)": "Нужны оба канала из одного захвата (WAV:FRAM?)",
+  "The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer": "Тестеру сервоприводов нужен меандр 50 Гц с шагом скважности 0,5 % или мельче",
+  "Bode needs a sine generator": "Для Боде нужен генератор синуса",
+  "Bode needs two inputs": "Для Боде нужны два входа"
 }

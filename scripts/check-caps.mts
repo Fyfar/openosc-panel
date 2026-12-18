@@ -2,7 +2,8 @@
 import { assert, passed } from './assert.mts';
 import { nums, parseCaps, text, words } from '../src/caps/fields.ts';
 import { openoscCaps } from '../src/caps/openosc.ts';
-import { msgText } from '../src/caps/index.ts';
+import { msgText, type Caps } from '../src/caps/index.ts';
+import { derivedOff } from '../src/caps/derive.ts';
 
 // --- SYST:CAP? parser: the OpenOSC 0.23 line and hantek2xx2-fw's (its docs/scpi.md "Capabilities")
 {
@@ -43,9 +44,8 @@ import { msgText } from '../src/caps/index.ts';
   assert.deepEqual(Object.entries(z702.gen.maxHz).filter(([, v]) => v), [['SQU', 5_000_000]], '702: square only, to 5 MHz');
   assert.deepEqual([z702.gen.level, z702.gen.minHz, z702.gen.duty.step, z702.gen.arb, z702.dmm.counts], ['fixed', 0.1, 0.5, null, 9999]);
   assert.deepEqual([z702.session.oneSession, z702.gen.ack, z702.gen.halvesScope], [true, false, false]);
-  assert.deepEqual(Object.keys(z702.why).sort(), ['arb', 'bode', 'ch2', 'math', 'shapes', 'xy']);
+  assert.deepEqual(Object.keys(z702.why).sort(), ['arb', 'bode', 'ch2', 'shapes']);
   assert.equal(msgText(z702.why.ch2), 'The ZT702S has one input');
-  assert.equal(msgText(z702.why.xy), 'The ZT702S has one input', 'one input outranks the firmware level');
   assert.equal(msgText(z702.scope.interleaveNote), 'The ZT702S has one input: no interleave.');
 
   const z703 = openoscCaps('ZT703S', '0.23.31', `MODEL=ZT703S,CHAN=2,${CAP}`);
@@ -77,7 +77,30 @@ import { msgText } from '../src/caps/index.ts';
   assert.deepEqual(Object.keys(mid.why), ['cal'], '0.22.12: only calibration off');
 
   const ancient = openoscCaps('ZT703S', '0.20.9');
-  assert.deepEqual([ancient.scope.frames, ancient.scope.trigTypes, msgText(ancient.why.xy)], [false, ['EDGE'], 'X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)']);
+  assert.deepEqual([ancient.scope.frames, ancient.scope.trigTypes], [false, ['EDGE']]);
+}
+
+// --- Derived features (src/caps/derive.ts): today's results on the OpenOSC boards, then a part missing at a time
+{
+  const off = (c: Caps) => Object.fromEntries(Object.entries(derivedOff(c)).map(([k, m]) => [k, msgText(m ?? undefined) ?? null]));
+  const ONE = 'The ZT702S has one input';
+  assert.deepEqual(off(openoscCaps('ZT702S', '0.23.31')), { xy: ONE, math: ONE, bode: 'Bode needs a sine generator and CH2: the ZT702S has neither', servo: null }, '702: one input outranks the rest; servo at 0.5 % steps');
+  assert.deepEqual(off(openoscCaps('ZT702S', '0.20.9')).xy, ONE, 'one input outranks the firmware level');
+  assert.deepEqual(off(openoscCaps('ZT703S', '0.23.31')), { xy: null, math: null, bode: null, servo: null });
+  assert.deepEqual(off(openoscCaps('ZT706S', '0.21.4')), {
+    xy: 'X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)',
+    math: 'MATH needs firmware 0.21.9 or newer (both channels from one acquisition)', bode: null, servo: null,
+  }, '0.21.4: no frames, Bode still on (single-channel reads)');
+
+  // A device that reports parts only (no adapter texts): each missing part named.
+  const base = openoscCaps('ZT703S', '0.23.31');
+  const bare = (p: (c: Caps) => void) => { const c = structuredClone(base); c.why = {}; p(c); return off(c); };
+  assert.deepEqual(bare((c) => (c.channels = 1)), { xy: 'Needs two inputs', math: 'Needs two inputs', bode: 'Bode needs two inputs', servo: null });
+  assert.deepEqual(bare((c) => (c.scope.frames = false)), { xy: 'Needs both channels from one capture (WAV:FRAM?)', math: 'Needs both channels from one capture (WAV:FRAM?)', bode: null, servo: null });
+  assert.deepEqual(bare((c) => (c.gen.maxHz.SIN = 0)).bode, 'Bode needs a sine generator');
+  assert.deepEqual(bare((c) => (c.gen.duty.step = 1)).servo, 'The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer');
+  assert.deepEqual(bare((c) => (c.gen.maxHz.SQU = 0)).servo, 'The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer', 'no square');
+  assert.deepEqual(bare((c) => (c.gen.minHz = 60)).servo, 'The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer', '50 Hz below the range');
 }
 
 passed('check-caps');

@@ -921,5 +921,10 @@
   "Large digits": "Dígitos grandes",
   "Scaled": "Escalado",
   "Not a number: the value is unchanged.": "No es un número: el valor no cambia.",
-  "{v} is outside −100000 … 100000: unchanged.": "{v} está fuera de −100000 … 100000: sin cambios."
+  "{v} is outside −100000 … 100000: unchanged.": "{v} está fuera de −100000 … 100000: sin cambios.",
+  "Needs two inputs": "Necesita dos entradas",
+  "Needs both channels from one capture (WAV:FRAM?)": "Necesita ambos canales de una misma captura (WAV:FRAM?)",
+  "The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer": "El probador de servos necesita una onda cuadrada de 50 Hz con pasos de ciclo de trabajo de 0,5 % o menores",
+  "Bode needs a sine generator": "Bode necesita un generador de seno",
+  "Bode needs two inputs": "Bode necesita dos entradas"
 }

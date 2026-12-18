@@ -19,8 +19,8 @@ function reasons(m: Board, has: Has): Partial<Record<Feature, Msg>> {
   off('files', has('desktop'), msg(N_('Files: needs firmware {fw}'), { fw: FW.desktop }));
   off('cal', has('cal'), msg(N_('Scope calibration: needs firmware {fw}'), { fw: FW.cal }));
   off('qualTrig', has('qualTrig'), msg(N_('Needs OpenOSC {fw} or newer'), { fw: FW.qualTrig }));
-  off('xy', !one && has('desktop'), msg(one ? ONE_INPUT : N_('X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)')));
-  off('math', !one && has('desktop'), msg(one ? ONE_INPUT : N_('MATH needs firmware 0.21.9 or newer (both channels from one acquisition)')));
+  off('xy', has('desktop'), msg(N_('X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)')));
+  off('math', has('desktop'), msg(N_('MATH needs firmware 0.21.9 or newer (both channels from one acquisition)')));
   off('arb', !!m.arb && has('v022'), msg(!m.arb ? SQUARE_ONLY : `The arbitrary waveform needs OpenOSC ${FW.v022} or newer`));
   off('shapes', m.maxHz.SIN > 0, msg(SQUARE_ONLY));
   off('decoderSetup', has('v022'), msg(N_('The decoder is off at the meter: turn it on there under Analyze → Decoder (setting it up here needs OpenOSC {fw}).'), { fw: FW.v022 }));
