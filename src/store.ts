@@ -169,7 +169,7 @@ export type State = {
   scope: {
     sweep: Sweep;
     ch: [Channel, Channel];
-    tb: number; // index into TIMEBASES
+    tb: number; // s/div, one of the device's timebases
     hoff: number; // seconds, time at screen centre
     trig: ScopeTrig;
     mdepth: number;
@@ -294,7 +294,7 @@ export const useDev = create<State>((set) => ({
       { on: true, coup: 'DC', probe: 1, vdivMv: 1000, offsetDiv: 0, shiftDiv: 0 },
       { on: false, coup: 'DC', probe: 1, vdivMv: 1000, offsetDiv: 0, shiftDiv: 0 },
     ],
-    tb: 15,
+    tb: 1e-3,
     hoff: 0,
     trig: { type: 'EDGE', src: 1, slope: 'POS', level: 0, nrej: false, pos: 50, when: 'GRE', tLow: 1e-6, tUpp: 1e-5, lvLow: 0, lvHigh: 0 },
     mdepth: 131072,

@@ -11,7 +11,7 @@ import { curveTracePlan, genDiff, toSine } from '../src/io/gen.ts';
 import { genRestore, scopeRestore, sweepScope, type Saved } from '../src/io/bode.ts';
 import { scopeDiff, trigDiff } from '../src/io/scopeSettings.ts';
 import { decDiff } from '../src/io/decoder.ts';
-import { FW, fwHas, type Model } from '../src/device.ts';
+import { FW, fwHas, TIMEBASES, type Model } from '../src/device.ts';
 import { useDev, type State } from '../src/store.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, distinct, fakePort, fakeSerial, grouped } from './fake-device.mts';
 
@@ -55,7 +55,7 @@ function edits(model: Model, fw: string): [string, string[]][] {
   const ch = (i: number, p: Partial<State['scope']['ch'][0]>) => sc.ch.map((c, j) => (i === j ? { ...c, ...p } : c)) as State['scope']['ch'];
   const out: [string, string[]][] = [
     ['scope ch2 on, 1x→10x, 500 mV', scopeDiff(sc, { ...sc, ch: ch(1, { on: true, probe: 10, vdivMv: 500 }) })],
-    ['scope tb, hoff, roll, depth, interleave', scopeDiff(sc, { ...sc, tb: sc.tb + 3, hoff: 1e-4, roll: !sc.roll, mdepth: 65536, interleave: 'CH2' as never })],
+    ['scope tb, hoff, roll, depth, interleave', scopeDiff(sc, { ...sc, tb: TIMEBASES[TIMEBASES.indexOf(sc.tb) + 3], hoff: 1e-4, roll: !sc.roll, mdepth: 65536, interleave: 'CH2' as never })],
     ['scope sweep NORM, reduction', scopeDiff(sc, { ...sc, sweep: 'NORM', reduction: 'MEAN' as never })],
     ['trig edge: src, slope, level, nrej, pos', trigDiff(sc.trig, { ...sc.trig, src: 2, slope: 'NEG', level: 1.25, nrej: !sc.trig.nrej, pos: 25 } as never, qual)],
     ['trig pulse', trigDiff(sc.trig, { ...sc.trig, type: 'PULS', when: 'GT', tLow: 1e-5 } as never, qual)],

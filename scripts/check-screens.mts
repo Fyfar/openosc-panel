@@ -4,7 +4,7 @@
 // Intended change: `UPDATE=1 npm run check:screens`, then review the snapshot's diff. Run: `npm run check`.
 import { assert, passed } from './assert.mts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { SHAPES, TRIG_TYPES, WORKSPACES, type Model, type Shape } from '../src/device.ts';
+import { SHAPES, TIMEBASES, TRIG_TYPES, WORKSPACES, type Model, type Shape } from '../src/device.ts';
 import { DEC_FIELDS, type DecField } from '../src/decoder.ts';
 import { MEAS_KEYS } from '../src/meas.ts';
 import { mathBlocker, MEAS_PICKS, useDev, type MeasPick, type State } from '../src/store.ts';
@@ -49,7 +49,7 @@ function linesFor(model: Model, fw: string): string[] {
     add(`depths ${name}`, sc.memDepths(d, ch));
     add(`x-y ${name}`, sc.xyOff(d, ch));
     for (const tb of [0, 21, 22])
-      add(`math ${name} tb${tb}`, mathBlocker({ model, idn: { model: 'DS1052', serial: '1', fw }, scope: { ...useDev.getState().scope, tb, ch: ch.map((c, i) => ({ ...useDev.getState().scope.ch[i], ...c })) as State['scope']['ch'] } }));
+      add(`math ${name} tb${tb}`, mathBlocker({ model, idn: { model: 'DS1052', serial: '1', fw }, scope: { ...useDev.getState().scope, tb: TIMEBASES[tb], ch: ch.map((c, i) => ({ ...useDev.getState().scope.ch[i], ...c })) as State['scope']['ch'] } }));
   }
   add('samples', sc.samplesShown(d));
   add('overview', sc.overviewShown(d));

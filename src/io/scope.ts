@@ -1,6 +1,6 @@
 // Oscilloscope: status/settings reads, windowed frame fetch, the live loop, persistence, run control, export.
 // Settings codec in scopeSettings.ts, shared data and history in scopeData.ts, screen/zoom windows in scopeZoom.ts.
-import { fwHas, isRolling, LINK_LABEL, PERSIST_INFINITE, TIMEBASES } from '../device';
+import { fwHas, isRolling, LINK_LABEL, PERSIST_INFINITE } from '../device';
 import { addMeas, measure, phaseDelay, type Meas } from '../meas';
 import { AutoChoice, autoInputs, type Frame, type RecordWindow } from '../frame';
 import { scopeCsvParts } from '../scopeCsv';
@@ -255,7 +255,7 @@ function geoKey() {
 
 // How long a fresh record can take: its own duration, or the screen at the timebase now set (a
 // change not yet applied leaves the old record's geometry, e.g. 10 ms/div → 1 s/div).
-const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * TIMEBASES[get().scope.tb]);
+const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * get().scope.tb);
 
 // Both channels of one acquisition in one block (firmware ≥ 0.21.9). `view` (0.22.7): WAV:VIEW? sends `pts`
 // min/max pairs in the same format but releases the record once staged, so the meter keeps capturing while

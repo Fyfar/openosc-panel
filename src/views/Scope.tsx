@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { AudioWaveform, ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { REDUCTIONS, type Reduction, HALVED_NOTE, interleaveBlockers, isRolling, TIMEBASES, vdiv } from '../device';
+import { REDUCTIONS, type Reduction, HALVED_NOTE, interleaveBlockers, isRolling, vdiv } from '../device';
 import { ch2Off, genHalved, interleaveNote, interleaveOff, memDepths, probeChoices, samplesShown, scopeChannels, useDevice, vdivSteps } from './screens';
 import { approxFreq } from '../meas';
 import { timeWindow, type Interp, type Refs } from '../frame';
@@ -138,7 +138,7 @@ function zoomText(st: State): string | null {
   const k = io.screenWindow(r.samples, r.interval, r.origin0, st.scope).len / z.len;
   return `${fmtTime((z.len * r.interval) / 10)}/div · zoom ×${k >= 10 ? Math.round(k) : +k.toPrecision(2)}`;
 }
-const tdivText = (st: State) => zoomText(st) ?? `${fmtTime(TIMEBASES[st.scope.tb])}/div`;
+const tdivText = (st: State) => zoomText(st) ?? `${fmtTime(st.scope.tb)}/div`;
 
 function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; halved: boolean }) {
   const tdiv = useDev(tdivText), zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);

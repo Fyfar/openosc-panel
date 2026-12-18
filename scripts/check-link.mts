@@ -7,7 +7,7 @@ import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setM
 import { startDmmLog } from '../src/dmmlog.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
-import { bodePlan } from '../src/device.ts';
+import { bodePlan, TIMEBASES } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 import { readArb, uploadArb } from '../src/io/gen.ts';
@@ -267,7 +267,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
   const { dev, st } = fakeBode();
   setup(st);
   useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, model: 'ZT703S', profile: 'DS1052', error: null, tone });
-  useDev.getState().patch('scope', { tb: storeTb });
+  useDev.getState().patch('scope', { tb: TIMEBASES[storeTb] });
   useDev.getState().patch('bode', { start: 1000, stop: 10_000, ppd: 2 }); // 1 k, 3.16 k, 10 k
   const ats: (number | null)[] = []; // every frequency the view was told is being measured
   const unsub = useDev.subscribe((s, prev) => void (s.bode.at !== prev.bode.at && ats.push(s.bode.at)));

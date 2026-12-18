@@ -1,7 +1,7 @@
 import { Activity } from 'lucide-react';
 import { useEffect, useRef, type PointerEvent, type RefObject } from 'react';
 import { vdiv } from '../device';
-import { timebaseCount, useDevice, xyOff } from './screens';
+import { timebaseSteps, useDevice, xyOff } from './screens';
 import { ADC_PER_DIV, mathUnit, meanNear, xyAxis, xyPair, xyRatio, xySource, type Frame, type MathOp, type XySrc } from '../frame';
 import { fmtStable, fmtVolt } from '../format';
 import { mathBlocker, mathShown, useDev, type CursorMode, type State, type XyStyle } from '../store';
@@ -25,7 +25,7 @@ export function XyControls() {
   const dev = useDevice(), why = xyOff(dev, s.ch);
   const choose = (on: boolean) => {
     const { set, patch } = useDev.getState();
-    if (on) patch('scope', { sweep: 'AUTO', tb: Math.min(s.tb, timebaseCount(dev, true) - 1) });
+    if (on) patch('scope', { sweep: 'AUTO', tb: Math.min(s.tb, timebaseSteps(dev, true).at(-1)!) });
     set({ xy: on });
   };
   return (

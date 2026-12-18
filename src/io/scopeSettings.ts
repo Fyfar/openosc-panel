@@ -19,7 +19,7 @@ export function scopeDiff(a: Scope, b: Scope): string[] {
     // ponytail: Rigol sign convention assumed (shown = v + offset); flip here if traces move the wrong way.
     if (scal || A.offsetDiv !== B.offsetDiv) c.push(`${n}:OFFS ${+((B.offsetDiv - B.shiftDiv) * vd).toPrecision(4)}`); // the meter's view shift stays (#64)
   });
-  if (a.tb !== b.tb) c.push(`TIM:SCAL ${TIMEBASES[b.tb]}`);
+  if (a.tb !== b.tb) c.push(`TIM:SCAL ${b.tb}`);
   if (a.hoff !== b.hoff) c.push(`TIM:OFFS ${+b.hoff.toPrecision(4)}`);
   c.push(...trigDiff(a.trig, b.trig, qualTrig()));
   if (a.sweep !== b.sweep && b.sweep !== 'SING') c.push(`TRIG:SWE ${b.sweep}`);
@@ -221,7 +221,7 @@ export function settingsOf(r: Settings, q: QualReply | null, view: string[]): Pa
   const tb = num(r.tb);
   return {
     ch: [ch(0), ch(1)],
-    ...(Number.isFinite(tb) ? { tb: TIMEBASES.indexOf(nearest(TIMEBASES, tb)) } : {}),
+    ...(Number.isFinite(tb) ? { tb: nearest(TIMEBASES, tb) } : {}),
     ...(Number.isFinite(num(r.hoff)) ? { hoff: num(r.hoff) } : {}),
     trig: {
       ...cur.trig,

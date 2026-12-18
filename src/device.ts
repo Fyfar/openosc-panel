@@ -86,9 +86,9 @@ export const TIMEBASES = [
 // Roll runs with Auto sweep from 200 ms/div (wiki: Oscilloscope → Roll mode), Edge trigger only
 // (firmware request.hpp rolling(): a qualified type takes finite records).
 export const isRolling = (s: { roll: boolean; sweep: string; tb: number; trig: { type: string } }) =>
-  s.roll && s.sweep === 'AUTO' && TIMEBASES[s.tb] >= 0.2 && s.trig.type === 'EDGE';
+  s.roll && s.sweep === 'AUTO' && s.tb >= 0.2 && s.trig.type === 'EDGE';
 // The meter's X-Y caps the timebase at 100 ms/div (firmware trace_move.hpp MaximumTimebaseNs: Roll starts above).
-export const XY_TB_MAX = TIMEBASES.indexOf(100e-3);
+export const XY_TB_MAX = 100e-3;
 
 // Scope persistence in ms, the meter's list (ui/scope/control_properties.cpp Persistences); its Infinite is 65535.
 export const PERSIST_INFINITE = 65535;

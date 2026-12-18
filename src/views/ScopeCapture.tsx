@@ -3,8 +3,7 @@
 import { clsx } from 'clsx';
 import { ChevronRight, Play, Square, StepForward } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef } from 'react';
-import { TIMEBASES } from '../device';
-import { ch2Off, deviceOf, timebaseCount, useDevice, vdivSteps } from './screens';
+import { ch2Off, deviceOf, timebaseSteps, useDevice, vdivSteps } from './screens';
 import { clamp, fmtTime } from '../format';
 import * as io from '../io';
 import { patchCh, useDev, type ScopeFold } from '../store';
@@ -95,11 +94,11 @@ export function Coupling({ i }: { i: 0 | 1 }) {
 export function HorizontalFold() {
   const s = useDev((st) => st.scope);
   const xy = useDev((st) => st.xy), dev = useDevice();
-  const tb = TIMEBASES[s.tb];
+  const tb = s.tb, steps = timebaseSteps(dev, xy);
   return (
     <Fold title={t('Horizontal')} summary={`${fmtTime(tb)}/div · ${fmtTime(s.hoff)}`} {...useFold('hor')}>
       <div className="space-y-3">
-        <Stepper label={t('Time/div')} value={s.tb} count={timebaseCount(dev, xy)} display={fmtTime(tb)} onChange={(tb) => setScope({ tb })} />
+        <Stepper label={t('Time/div')} value={steps.indexOf(tb)} count={steps.length} display={fmtTime(tb)} onChange={(k) => setScope({ tb: steps[k] })} />
         <Slider label={t('Offset')} value={s.hoff / tb} min={-5} max={5} step={0.1} show={fmtTime(s.hoff)} onChange={(d) => setScope({ hoff: d * tb })} />
       </div>
     </Fold>
@@ -156,7 +155,7 @@ export function useScopeKeys(say: (m: string) => void, channels: boolean) {
         const steps = vdivSteps(dev);
         patchCh(i, { vdivMv: steps[step(steps.indexOf(s.ch[i].vdivMv), steps.length, d)] });
       };
-      const tb = (d: number) => st.patch('scope', { tb: step(s.tb, timebaseCount(dev, st.xy), d) });
+      const tb = (d: number) => { const steps = timebaseSteps(dev, st.xy); st.patch('scope', { tb: steps[step(steps.indexOf(s.tb), steps.length, d)] }); };
       const once = (f: () => void) => { if (!e.repeat) f(); };
       const act: Record<string, () => void> = {
         ' ': () => once(() => void (st.scopeStatus.stat === 'STOP' ? io.scopeRun() : io.scopeStop())),

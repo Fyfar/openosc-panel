@@ -33,7 +33,9 @@ export const scopeChannels = (d: Device): (0 | 1)[] => (oneInput(d.model) ? [0] 
 export const measSources = (d: Device): (0 | 1 | 2)[] => (oneInput(d.model) ? [0] : [0, 1, 2]); // CH2 and MATH columns
 export const probeChoices = (d: Device) => probesFor(d.fw);
 export const vdivSteps = (_d: Device) => VDIV_MV;
-export const timebaseCount = (_d: Device, xy: boolean) => (xy ? XY_TB_MAX + 1 : TIMEBASES.length);
+// The time/div steps offered (s/div); in X-Y only those the meter's X-Y takes.
+export const timebaseSteps = (_d: Device, xy: boolean) => (xy ? TIMEBASES.filter((tb) => tb <= XY_TB_MAX) : TIMEBASES);
+export const timebaseCount = (d: Device, xy: boolean) => timebaseSteps(d, xy).length;
 export const memDepths = (d: Device, ch: Ch) => MODELS[d.model].depths.map((x) => (ch[0].on && ch[1].on ? x / 2 : x));
 export const genHalved = (d: Device, g: Gen) => genHalvesScope(d.model, g);
 export const samplesShown = (d: Device) => fwHas(d.fw, 'mean');

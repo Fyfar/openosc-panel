@@ -6,7 +6,7 @@
 // `win` and `scale` say where a device frame sits in its record (samples first…end − 1, `interval`
 // seconds apart) and how its bytes became volts: enough to read the same window again. The screen spans
 // `len` samples from `start` (fractional on a sparse screen, see screenWindow).
-import { isRolling, TIMEBASES, type Reduction } from './device';
+import { isRolling, type Reduction } from './device';
 
 export type RecordWindow = { first: number; end: number; interval: number; start: number; len: number };
 type Scale = { yinc: number; zero: number; yref: number }; // volts = (byte − yref − zero) · yinc
@@ -50,7 +50,7 @@ export const rolls = (s: TimeView, f: Frame) => isRolling(s) && !triggered(f);
 // No frame: time 0 (the trigger) at the trigger point, where a frame would put it (references still show).
 // Zoomed: the zoom's window, so a step redraws the frames held at once, until its own read arrives.
 export function timeWindow(s: TimeView, f0: Frame | undefined, zoom: { start: number; len: number } | null) {
-  const screen = 10 * TIMEBASES[s.tb];
+  const screen = 10 * s.tb;
   if (!f0) return { t0: -(s.trig.pos / 100) * screen, span: screen };
   const fspan = f0.xinc * f0.volts.length, w = f0.win;
   if (rolls(s, f0) && fspan < screen) return { t0: f0.xorig + fspan - screen, span: screen };

@@ -16,7 +16,7 @@ import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecod
 // --- record zoom: the window of a stopped record in the screenWindow shape; 1-2-5 steps around the pointer, an
 // unsnapped Fit, clamps at the record's ends, at 10 samples and at the normal screen when that is longer
 {
-  const s = { tb: TIMEBASES.indexOf(2e-5), trig: { pos: 50 } } as const; // 20 µs/div at 10 ns: 20 000 samples on screen
+  const s = { tb: 2e-5, trig: { pos: 50 } } as const; // 20 µs/div at 10 ns: 20 000 samples on screen
   const rec = { samples: 65536, interval: 1e-8, origin0: -1e-8 * 32768 };
   const win = (start: number, len: number) => screenWindow(rec.samples, rec.interval, rec.origin0, s, { start, len });
   assert.deepEqual(win(1000.3, 100), { first: 1000, end: 1102, start: 1000.3, len: 100 }, 'a sparse zoom: its exact place, one sample past each edge');
@@ -41,7 +41,7 @@ import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecod
   assert.equal(nextZoom(short, s, one, { step: 1, at: 0.5 }), null, 'short record: back out is the normal screen window');
   assert.equal(nextZoom(short, s, null, { step: 1, at: 0.5 }), null, 'short record: and out stops there');
   // 5.243 ms at 500 µs/div: Fit is the whole record (≈ 524 µs/div), the next step in a 1-2-5 value inside it.
-  const big = { samples: 524288, interval: 1e-8, origin0: -1e-8 * 262144 }, s500 = { ...s, tb: TIMEBASES.indexOf(5e-4) };
+  const big = { samples: 524288, interval: 1e-8, origin0: -1e-8 * 262144 }, s500 = { ...s, tb: 5e-4 };
   const fit = nextZoom(big, s500, null, { fit: true });
   assert.deepEqual(fit, { start: 0, len: 524288 }, 'Fit: the whole record, unsnapped');
   const fin = nextZoom(big, s500, fit, { step: -1, at: 0.5 });
@@ -219,7 +219,7 @@ async function runScope(fw: string, fft: boolean, samples?: number, enough = (_s
   // 0.22 level: the 35 single status/settings queries become ACQ:STAT? and ACQ:SETT?, same store result.
   const single = { scope: useDev.getState().scope, status: useDev.getState().scopeStatus };
   const st0 = useDev.getState().scope;
-  useDev.setState({ scope: { ...st0, tb: 3, ch: [{ ...st0.ch[0], probe: 1000 }, { ...st0.ch[1], on: false }], trig: { ...st0.trig, src: 2 } } }); // scrambled
+  useDev.setState({ scope: { ...st0, tb: TIMEBASES[3], ch: [{ ...st0.ch[0], probe: 1000 }, { ...st0.ch[1], on: false }], trig: { ...st0.trig, src: 2 } } }); // scrambled
   const v22 = await runScope('0.22.15', false);
   assert.ok(v22.includes('ACQ:STAT?') && v22.includes('ACQ:SETT?'), '0.22.15 reads grouped');
   assert.ok(!v22.some((c) => /^(CHAN\d|TIM|TRIG|ACQ:(SRAT|PROG|MDEP|ROLL|INT)|MEAS|SYST:REM)[A-Z0-9:]*\?$/.test(c)), 'and none of the single queries');
@@ -787,7 +787,7 @@ await withScope({ fft: false, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
   assert.deepEqual([meas(), freq()?.n], [m0, 1], 'the zoomed window measured once');
   s.cfg['TIM:SCAL?'] = '1e-5';
   await until(() => zoomed() === null, 'a timebase change on the meter ends the zoom');
-  await until(() => useDev.getState().scope.tb === TIMEBASES.indexOf(1e-5) && scopeData.frames[0]?.win?.len === 10000, 'the new timebase shown as before');
+  await until(() => useDev.getState().scope.tb === 1e-5 && scopeData.frames[0]?.win?.len === 10000, 'the new timebase shown as before');
   zoomScope({ step: -1, at: 0.5 });
   assert.ok(zoomed(), 'zoomed again');
   s.cfg['TRIG:STAT?'] = 'TD'; // the meter runs: new records
@@ -883,7 +883,7 @@ await withScope({ fft: false }, async (s) => {
   await sleep(600); // passes after it
   assert.deepEqual([k(), h().length], [3, n], 'V/div while stopped keeps the history and the frame shown');
   const before = useDev.getState().scope; // Roll (store only, put back at once): no history to step
-  useDev.setState({ scope: { ...before, roll: true, sweep: 'AUTO', tb: TIMEBASES.indexOf(0.5), trig: { ...before.trig, type: 'EDGE' } } });
+  useDev.setState({ scope: { ...before, roll: true, sweep: 'AUTO', tb: 0.5, trig: { ...before.trig, type: 'EDGE' } } });
   assert.equal(k(), 0, 'Roll: back to the held record');
   useDev.setState({ scope: before });
   stepHistory(3);
