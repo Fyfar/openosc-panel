@@ -1,7 +1,7 @@
 // Oscilloscope: status/settings reads, windowed frame fetch, the live loop, persistence, run control, export.
 // Settings codec in scopeSettings.ts, shared data and history in scopeData.ts, screen/zoom windows in scopeZoom.ts.
 import { isRolling, LINK_LABEL, PERSIST_INFINITE } from '../device';
-import { addMeas, measure, phaseDelay, type Meas } from '../meas';
+import { addMeas, measureWithMarks, phaseDelay, type Meas } from '../meas';
 import { AutoChoice, autoInputs, type Frame, type RecordWindow } from '../frame';
 import { scopeCsvParts } from '../scopeCsv';
 import { t } from '../i18n';
@@ -344,6 +344,20 @@ export function resetMeasStats() {
   statsOf.seq = [NaN, NaN];
 }
 
+// The meter's readouts with the browser's rise time and pulse widths merged in (all the browser's without a
+// reply), and where the browser measured them.
+function channelMeas(f: Frame, reply: string) {
+  const { meas: host, marks } = measureWithMarks(f), dev = parseMeas(reply);
+  return { marks, meas: dev ? { ...dev, rise: host.rise, pwid: host.pwid, nwid: host.nwid, pt: host.pt } : host };
+}
+
+// MATH of this pass's frames (publish): the browser's readouts, clipped when either channel is.
+function mathMeas(clipped: boolean) {
+  if (!scopeData.math) return { meas: null, marks: null };
+  const m = measureWithMarks(scopeData.math);
+  return { meas: { ...m.meas, clipped }, marks: m.marks };
+}
+
 // The device's screen readouts over the window just fetched (WAV:STAR/STOP still set, the frame
 // still leased), so the numbers match the device's own footer, with the browser's rise time and pulse
 // widths; older firmware: all the browser's.
@@ -358,10 +372,13 @@ async function measureLive(got: Frame[], readUnder: string) {
   // The channel WAV:SOUR already names first: one source change a pass, not two (each a device pass, capture paused).
   const src = wavSent.get('WAV:SOUR'), order = [...got].sort((a, b) => +(`CHAN${b.ch + 1}` === src) - +(`CHAN${a.ch + 1}` === src));
   const replies = desktop() ? await wavRun(order.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:MEAS? SCR']), 3000) : [];
-  const meas = scopeData.meas.map((m, i) => (s.ch[i]?.on ? m : null)); // a channel whose frame failed keeps its last; MATH below
+  // A channel whose frame failed keeps its last; MATH below.
+  const kept = <T,>(a: (T | null)[]) => a.map((m, i) => (s.ch[i]?.on ? m : null));
+  const meas = kept(scopeData.meas), marks = kept(scopeData.marks);
   const ms = order.map((f, k) => {
-    const host = measure(f), dev = parseMeas(replies[k]?.text ?? '');
-    return dev ? { ...dev, rise: host.rise, pwid: host.pwid, nwid: host.nwid, pt: host.pt } : host;
+    const c = channelMeas(f, replies[k]?.text ?? '');
+    marks[f.ch] = c.marks;
+    return c.meas;
   });
   const a = order.findIndex((f) => f.ch === 0), b = order.findIndex((f) => f.ch === 1);
   if (a >= 0 && b >= 0) Object.assign(ms[b], phaseDelay(order[a], order[b]));
@@ -372,11 +389,12 @@ async function measureLive(got: Frame[], readUnder: string) {
     // A clip on CH1 moves its edges too: CH2's phase and delay stay out of the statistics, still shown.
     addMeas(stats, f.ch, f.ch === 1 && ms[a]?.clipped ? { ...ms[k], phase: NaN, delay: NaN } : ms[k]);
   });
-  // MATH of this pass's frames (publish): the browser's readouts, clipped when either channel is.
-  const math = scopeData.math && { ...measure(scopeData.math), clipped: ms.some((m) => m.clipped) };
-  meas[2] = math;
-  if (math && !skip && stats === scopeData.stats) addMeas(stats, 2, math);
+  const math = mathMeas(ms.some((m) => m.clipped));
+  meas[2] = math.meas;
+  marks[2] = math.marks;
+  if (math.meas && !skip && stats === scopeData.stats) addMeas(stats, 2, math.meas);
   scopeData.meas = meas;
+  scopeData.marks = marks;
 }
 
 type Live = {
@@ -399,6 +417,7 @@ export async function scopeLoop(id: number) {
   persistOf.passT = NaN;
   scopeData.math = null;
   scopeData.meas = [null, null, null];
+  scopeData.marks = [null, null, null];
   resetMeasStats();
   scopeData.fft = null;
   scopeData.overview = null;

@@ -937,5 +937,7 @@
   "This device has no signal generator": "Este dispositivo no tiene generador de señales",
   "This device has no such trigger": "Este dispositivo no tiene este disparo",
   "This generator has no arbitrary waveform": "Este generador no tiene forma de onda arbitraria",
-  "This generator has no such shape": "Este generador no tiene esta forma"
+  "This generator has no such shape": "Este generador no tiene esta forma",
+  "Tap: show where it was measured on the trace": "Toque: muestra en la traza dónde se midió",
+  "Tap: show the first complete pulse on the trace": "Toque: muestra en la traza el primer pulso completo"
 }

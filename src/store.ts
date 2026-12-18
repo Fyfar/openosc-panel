@@ -101,6 +101,7 @@ export type State = {
   cursors: CursorMode;
   scopeFolds: ScopeFold[];
   scopeMeas: MeasPick[];
+  scopeMark: MeasPick | null; // the readout whose markers the trace shows (meas.ts hasMarks); not saved
   workspace: Partial<Record<Mode, Workspace>>; // the second row per instrument (device.ts WORKSPACES); unset = its first
   // The Multimeter's Test workspace (written by dmmtest.ts only). `captured` only grows (the sound follows it);
   // `dropped`: rows lost to the cap; `phase`: the part between the probes now.
@@ -208,6 +209,9 @@ export function mathBlocker(st: Pick<State, 'caps' | 'scope'>): string | null {
   return st.scope.tb > st.caps.scope.xyMaxTb ? t('MATH needs 100 ms/div or faster') : null;
 }
 export const mathShown = (st: State) => st.math.op !== 'OFF' && !mathBlocker(st);
+// The focused readout stays while it is chosen and its trace shown; otherwise it is dropped, not paused, so
+// choosing it again later doesn't bring its markers back unasked.
+const markKept = (st: State, p: MeasPick) => st.scopeMeas.includes(p) && (p[0] === '2' ? mathShown(st) : st.scope.ch[+p[0] as 0 | 1].on);
 
 // View-only: no SCPI, no loop restart, no profile change; the instrument's loop reads it each pass.
 export const setWorkspace = <M extends Mode>(mode: M, id: (typeof WORKSPACES)[M][number]['id']) =>
@@ -241,6 +245,7 @@ export const useDev = create<State>((set) => ({
   cursors: 'OFF',
   scopeFolds: ['ch0', 'hor', 'trig'],
   scopeMeas: ['0:freq', '0:amp', '0:vpp', '0:duty', '1:freq', '1:amp', '1:vpp', '1:duty'], // the device's own set
+  scopeMark: null,
   workspace: {},
   test: { refs: {}, rows: [], captured: 0, dropped: 0, sound: false, phase: 'none' },
   arb: { source: 'NONE', points: 0, loaded: null, pending: null, low: 0, high: 4095, count: 200, from: 'preset', preset: 'sine', trace: 'r0' },
@@ -312,6 +317,7 @@ export const useDev = create<State>((set) => ({
 }));
 
 export const set = (p: Partial<State>) => useDev.setState(p);
+useDev.subscribe((s) => { if (s.scopeMark && !markKept(s, s.scopeMark)) set({ scopeMark: null }); });
 
 export function patchCh(i: 0 | 1, p: Partial<Channel>) {
   const ch = [...useDev.getState().scope.ch] as [Channel, Channel];

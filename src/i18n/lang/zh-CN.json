@@ -937,5 +937,7 @@
   "This device has no signal generator": "此设备没有信号发生器",
   "This device has no such trigger": "此设备没有这种触发",
   "This generator has no arbitrary waveform": "该信号发生器没有任意波形",
-  "This generator has no such shape": "该信号发生器没有这种波形"
+  "This generator has no such shape": "该信号发生器没有这种波形",
+  "Tap: show where it was measured on the trace": "点按：在波形上显示测量位置",
+  "Tap: show the first complete pulse on the trace": "点按：在波形上显示第一个完整脉冲"
 }

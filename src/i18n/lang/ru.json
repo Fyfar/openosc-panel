@@ -937,5 +937,7 @@
   "This device has no signal generator": "У этого устройства нет генератора сигналов",
   "This device has no such trigger": "У этого устройства нет такого триггера",
   "This generator has no arbitrary waveform": "У этого генератора нет сигнала произвольной формы",
-  "This generator has no such shape": "У этого генератора нет такой формы"
+  "This generator has no such shape": "У этого генератора нет такой формы",
+  "Tap: show where it was measured on the trace": "Нажмите: показать на осциллограмме, где измерено",
+  "Tap: show the first complete pulse on the trace": "Нажмите: показать на осциллограмме первый полный импульс"
 }
