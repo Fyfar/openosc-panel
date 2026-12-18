@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
+import { SIGNAL_NONE, WORKSPACES, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
 import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
 import { emptyStats, type DmmStats } from './stats';
 import { IMP_R, type BodePt } from './bodeMath';
@@ -10,7 +10,8 @@ import { N_, t } from './i18n';
 import type { TcType } from './thermocouple';
 import { CAL_NONE, type CalView } from './cal';
 import type { Caps } from './caps';
-import { openoscCaps } from './caps/openosc';
+import { msgText, noDevice } from './caps';
+import { derivedOff } from './caps/derive';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
 import type { DbType } from './format';
 import type { LoopNames, LoopSet } from './loop';
@@ -74,10 +75,8 @@ export type State = {
   error: string | null;
   errors: number;
   idn: { model: string; serial: string; fw: string } | null;
-  fwWarn: string | null; // firmware below FW.min or unreadable ('' then): connect waits for answerFw
+  fwWarn: boolean; // caps.firmwareAsk is shown: connect waits for answerFw
   caps: Caps; // what the connected device can do (src/caps), learned on connect
-  model: Model; // detected on connect (SOUR:VOLT? exists on ZT706S only)
-  tone: boolean; // SYST:CAP? DATA lists TONE: Bode points measured by WAV:TONE? (bve#614)
   profile: Profile;
   via: LinkKind; // the link the session runs over (set when it opens)
   voltWarn: VoltWarn | null; // the meter's Voltage warning settings (0.23 level); null: the fixed ones; fresh per link
@@ -202,11 +201,11 @@ export const unsavedData = (s: State) => s.dstats.n > 0 || s.bode.running || s.b
 
 // Why MATH can't be shown now, null when it can. MATH pairs both channels of one WAV:FRAM? acquisition (as X-Y):
 // slower records come per channel, two acquisitions while running.
-export function mathBlocker(st: Pick<State, 'model' | 'scope' | 'idn'>): string | null {
-  if (oneInput(st.model)) return t(ONE_INPUT);
-  if (!fwHas(st.idn?.fw, 'desktop')) return t('MATH needs firmware 0.21.9 or newer (both channels from one acquisition)');
+export function mathBlocker(st: Pick<State, 'caps' | 'scope'>): string | null {
+  const off = derivedOff(st.caps).math;
+  if (off) return msgText(off)!;
   if (!(st.scope.ch[0].on && st.scope.ch[1].on)) return t('MATH needs CH1 and CH2 on');
-  return st.scope.tb > XY_TB_MAX ? t('MATH needs 100 ms/div or faster') : null;
+  return st.scope.tb > st.caps.scope.xyMaxTb ? t('MATH needs 100 ms/div or faster') : null;
 }
 export const mathShown = (st: State) => st.math.op !== 'OFF' && !mathBlocker(st);
 
@@ -219,10 +218,8 @@ export const useDev = create<State>((set) => ({
   error: null,
   errors: 0,
   idn: null,
-  fwWarn: null,
-  caps: openoscCaps('ZT703S', undefined),
-  model: 'ZT703S',
-  tone: false,
+  fwWarn: false,
+  caps: noDevice(),
   profile: 'DS1052',
   via: 'usb',
   voltWarn: null,

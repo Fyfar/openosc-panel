@@ -74,6 +74,7 @@ import { derivedOff } from '../src/caps/derive.ts';
   assert.equal(msgText(old.why.qualTrig), 'Needs OpenOSC 0.21.19 or newer');
   assert.equal(msgText(old.why.arb), 'The arbitrary waveform needs OpenOSC 0.22.12 or newer');
 
+  assert.deepEqual([openoscCaps('ZT703S', '0.22.12').dmm.valueText, openoscCaps('ZT703S', '0.22.11').dmm.valueText, openoscCaps('ZT703S', undefined).dmm.valueText], [true, false, false], 'R/C per value from 0.22.12');
   const mid = openoscCaps('ZT706S', '0.22.12');
   assert.deepEqual([mid.scope.grouped, mid.scope.view, mid.dmm.nativeTc, mid.dmm.warn, mid.dmm.loop, mid.decoder.protocols.length, mid.decoder.irRc], [true, false, true, false, false, 8, false]);
   assert.deepEqual(Object.keys(mid.why), ['cal'], '0.22.12: only calibration off');

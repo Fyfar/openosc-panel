@@ -2,7 +2,13 @@
 import type { Shape, TrigType } from '../device';
 import { t } from '../i18n';
 
-import { learnOpenosc } from './openosc';
+import { learnOpenosc, OPENOSC_CONNECT, openoscCaps } from './openosc';
+
+// Before any connect: the views show what a ZT703S on unknown firmware offers.
+export const noDevice = () => openoscCaps('ZT703S', undefined);
+
+// The connect screen's title and its firmware line.
+export const connectTexts = OPENOSC_CONNECT;
 
 // The link as the adapters use it (io's Link), so src/caps/ needs nothing from src/io/.
 export type Link = {
@@ -27,7 +33,7 @@ export type Feature = 'ch2' | 'bode' | 'files' | 'cal' | 'qualTrig' | 'xy' | 'ma
 export type Caps = {
   board: string; // label only, never branched on
   firmware: string; // label only
-  askFirmware: boolean; // older than the panel supports, or unreadable: the user decides before anything polls
+  firmwareAsk: { title: Msg; body: Msg } | null; // older than the panel supports, or unreadable: the user decides before anything polls
   channels: 1 | 2;
   scope: {
     timebases: number[]; // s/div

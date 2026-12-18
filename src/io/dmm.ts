@@ -269,12 +269,12 @@ export async function setLoop(row: LoopRow, value?: number): Promise<string | nu
 type Reading = NonNullable<State['reading']>;
 
 // One SYST:DMM:RES? reply in the shown unit.
-function readingOf(f: string[], s: Pick<State, 'fahrenheit' | 'tc' | 'tcCj' | 'idn'>): Reading {
+function readingOf(f: string[], s: Pick<State, 'fahrenheit' | 'tc' | 'tcCj' | 'caps'>): Reading {
   const func = BY_ID[+f[0]];
   return { ...valueOf(f, s), ...(func ? measuredAs(func, s.tc, nativeTc(s)) : {}) };
 }
 
-function valueOf(f: string[], s: Pick<State, 'fahrenheit' | 'tc' | 'tcCj' | 'idn'>): Reading {
+function valueOf(f: string[], s: Pick<State, 'fahrenheit' | 'tc' | 'tcCj' | 'caps'>): Reading {
   const raw = num(f[1]), status = +f[2], sec = num(f[3]);
   // Overload is NAN with status 6; 1E+9 is the sentinel of MEAS?.
   const over = status === 6 || raw >= 9e8;

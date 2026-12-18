@@ -2,7 +2,7 @@
 // SCPI sync subscription, and system commands. Instruments live in ./dmm ./scope ./gen ./bode,
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
-import { LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Model, type Profile } from '../device';
+import { LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
 import { learnCaps } from '../caps';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
@@ -143,24 +143,22 @@ function identity(idn: string) {
   return { idn: { model, serial, fw }, profile: (model === 'XDM1041' ? 'XDM1041' : 'DS1052') as Profile };
 }
 
-// ponytail: model and tone mirror caps until their last readers move to it (device-capabilities 1.7/1.8).
 async function probeBoard() {
-  const caps = await learnCaps(link, get().idn);
-  set({ caps, model: caps.board as Model, tone: caps.tone });
+  set({ caps: await learnCaps(link, get().idn) });
 }
 
-// Below FW.min or an unreadable version: the user decides before anything polls the meter.
+// The adapter asks (caps.firmwareAsk: too old or unreadable): the user decides before anything polls the meter.
 let fwAnswer: ((ok: boolean) => void) | null = null;
-function askFw(fw: string | undefined): Promise<boolean> {
-  if (!get().caps.askFirmware) return Promise.resolve(true);
-  set({ fwWarn: fw ?? '' });
+function askFw(): Promise<boolean> {
+  if (!get().caps.firmwareAsk) return Promise.resolve(true);
+  set({ fwWarn: true });
   return new Promise((resolve) => { fwAnswer = resolve; });
 }
 
 export function answerFw(ok: boolean) {
   const resolve = fwAnswer;
   fwAnswer = null;
-  set({ fwWarn: null });
+  set({ fwWarn: false });
   resolve?.(ok);
 }
 
@@ -200,7 +198,7 @@ export async function connect(kind: LinkKind = 'usb') {
       await openWireless(wireless);
     }
     skipGranted = false;
-    if (!(await askFw(get().idn?.fw))) return await closeUnused();
+    if (!(await askFw())) return await closeUnused();
     await afterOpen();
   } catch (e) {
     set({ link: 'disconnected' });
@@ -249,9 +247,9 @@ async function reconnect() {
     else await reopenWireless(reconnectMs(link.kind), true, gone, same);
     if (gone()) return await link.close();
     // A reboot may bring other firmware: the same check as connect(), its dialog on the connect screen.
-    if (get().caps.askFirmware) {
+    if (get().caps.firmwareAsk) {
       set({ link: 'connecting' });
-      if (!(await askFw(get().idn?.fw)) || gone()) {
+      if (!(await askFw()) || gone()) {
         await link.close();
         set({ link: 'disconnected' });
         return;

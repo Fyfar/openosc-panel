@@ -1,7 +1,7 @@
 // The meter's protocol decoder without SCPI traffic: its setup fields and protocols (DEC:*, from FW.v022), the
 // result and event types io/decoder.ts reads into the store, and how the events table shows and filters them.
 import { N_, t } from './i18n';
-import { fwHas, ONE_INPUT, oneInput, type Model } from './device';
+import type { Caps } from './caps';
 
 // The meter's decoder (io/decoder.ts readDecoder): `on` its DEC:STAT?, `res` its DEC:RES? (null: no result),
 // `table` the events of the last revision downloaded, `offAtMeter` the meter switched it off while shown.
@@ -93,12 +93,12 @@ export const DEC_PROTOCOLS: readonly DecProtocol[] = [
   { id: 'CRSF', label: 'CRSF', fw: 'rcDec', lines: 'src', fields: ['src', 'pol'] },
   { id: 'DSHOT', label: 'DShot', fw: 'rcDec', lines: 'src', fields: ['src', 'dshotMode'] },
 ];
-export const decProtocols = (fw: string | undefined) =>
-  DEC_PROTOCOLS.filter((p) => fwHas(fw, p.fw)).map((p) => (p.newer && fwHas(fw, p.newer[0]) ? { ...p, label: p.newer[1] } : p));
-// One input (ZT702S): protocols on both lines and sources other than CH1 are refused (-221).
-export const decOptions = (f: DecField & { kind: 'choice' }, model: Model): (Opt & { disabled?: boolean; title?: string })[] =>
-  oneInput(model) && /:(SOUR|SDA|SCLK)$/.test(f.path)
-    ? f.options.map((o) => (o.id === 'CHAN1' ? o : { ...o, disabled: true, title: ONE_INPUT }))
+export const decProtocols = (d: Caps['decoder']) =>
+  DEC_PROTOCOLS.filter((p) => d.protocols.includes(p.id)).map((p) => (p.newer && d.irRc ? { ...p, label: p.newer[1] } : p));
+// One input (`oneInput`: the reason): protocols on both lines and sources other than CH1 are refused (-221).
+export const decOptions = (f: DecField & { kind: 'choice' }, oneInput: string | undefined): (Opt & { disabled?: boolean; title?: string })[] =>
+  oneInput && /:(SOUR|SDA|SCLK)$/.test(f.path)
+    ? f.options.map((o) => (o.id === 'CHAN1' ? o : { ...o, disabled: true, title: oneInput }))
     : [...f.options];
 export const decProtocol = (id: string) => DEC_PROTOCOLS.find((p) => p.id === id);
 

@@ -2,7 +2,7 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
 import { readdirSync, readFileSync } from 'node:fs';
-import { angleWidth, servoDuty, servoWidth, widthAngle, arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
+import { angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta, bodePlan, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, interleaveBlockers, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
 import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
@@ -29,7 +29,7 @@ import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
 import { chartKey, measuredAs } from '../src/dmmlog.ts';
 import { addRecord, clearPersistence, colourize, newPersistence, PERSIST_COLS, PERSIST_ROWS } from '../src/persist.ts';
 import { dragPatch, plotHandles } from '../src/views/plotHandles.ts';
-import { openoscCaps } from '../src/caps/openosc.ts';
+import { capsModel, fwAtLeast, fwHas, genMaxHz, MODELS, ONE_INPUT, openoscCaps, probesFor, SQUARE_ONLY } from '../src/caps/openosc.ts';
 // A board's record with no firmware level read: the uncapped limits (genMaxHz without dacCap).
 const C = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => openoscCaps(m, undefined), G = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => C(m).gen;
 
@@ -223,8 +223,8 @@ assert.deepEqual([dmmScale('TEMP', undefined, true).unit, dmmScale('DIOD', undef
   assert.equal(t(dmmValueText, 1.2345, volt), '1.2345 V', 'not R or C: the range format');
   assert.equal(t(dmmValueText, 670000, mohm, 2), '670.000 kΩ', 'statistics extra decimals');
   assert.deepEqual(
-    [dmmFormatter('0.22.12', 'RES'), dmmFormatter('0.22.12', 'CAP'), dmmFormatter('0.22.12', 'CONT'), dmmFormatter('0.22.11', 'RES'), dmmFormatter(undefined, 'CAP')],
-    [dmmValueText, dmmValueText, dmmRangeText, dmmRangeText, dmmRangeText], 'per value only for R and C on the 0.22 level');
+    [dmmFormatter(true, 'RES'), dmmFormatter(true, 'CAP'), dmmFormatter(true, 'CONT'), dmmFormatter(false, 'RES'), dmmFormatter(false, 'CAP')],
+    [dmmValueText, dmmValueText, dmmRangeText, dmmRangeText, dmmRangeText], 'per value only for R and C, where the device has it');
 }
 
 // --- measuredAs: the panel's type other than K is DC mV below the 0.22 level, the meter's TEMP on it; the
@@ -931,12 +931,12 @@ assert.equal(capsModel('MODEL=ZT708X,FW=0.24.0'), null, 'unknown board');
 assert.equal(capsModel('NAN'), null, 'a stale or refused reply');
 // ZT702S (its port's SYST:CAP?): one input, a square-only generator, no Bode.
 assert.equal(capsModel('MODEL=ZT702S,FW=0.23.19-702s-dev.20261207.4,CHAN=1,REC=32768,GEN=PIN,DMM=9999,INTL=NONE,PAR=1,UPL=1,INST=1,DATA=WAVE;ENV;VIEW;MEAS;SPEC;DEC;CONT;MENU;LOOKS,CAL=ZERO;GAIN'), 'ZT702S');
-assert.deepEqual((['ZT702S', 'ZT703S', 'ZT706S'] as const).map(oneInput), [true, false, false]);
+assert.deepEqual((['ZT702S', 'ZT703S', 'ZT706S'] as const).map((m) => MODELS[m].channels === 1), [true, false, false]);
 assert.deepEqual(SHAPES.filter((s) => MODELS.ZT702S.maxHz[s.id] > 0).map((s) => s.id), ['SQU'], 'ZT702S: a square only');
 {
   // MATH: one input is the reason on a ZT702S (its CH2 reads off), ahead of "needs CH1 and CH2 on".
-  const st = useDev.getState(), idn = { ...st.idn!, fw: '0.23.19-702s' }, ch = [st.scope.ch[0], { ...st.scope.ch[1], on: false }] as typeof st.scope.ch;
-  const why = (model: 'ZT702S' | 'ZT703S') => mathBlocker({ model, idn, scope: { ...st.scope, ch } });
+  const st = useDev.getState(), ch = [st.scope.ch[0], { ...st.scope.ch[1], on: false }] as typeof st.scope.ch;
+  const why = (model: 'ZT702S' | 'ZT703S') => mathBlocker({ caps: openoscCaps(model, '0.23.19-702s'), scope: { ...st.scope, ch } });
   assert.deepEqual([why('ZT702S'), why('ZT703S')], [ONE_INPUT, 'MATH needs CH1 and CH2 on']);
 }
 // Wireless signal: the meter's own grading (signal_levels.hpp) and the panel's warning (≤ -81 dBm or a stall).
@@ -1262,9 +1262,10 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
   assert.deepEqual(genRestore({ ...arb, out: true }, G('ZT703S')), ['OUTP ON', 'SOUR:FUNC ARBitrary'], 'Bode puts AWG back, no frequency or rate');
   assert.equal(genRestore(g, G('ZT703S'))[2], 'SOUR:FUNC SINusoid', 'a shape restores as before');
   assert.equal(genRestore({ ...g, shape: 'SQU', freq: 1e6 }, G('ZT703S'))[1], 'SOUR:FREQ 343999', 'the first SOUR:FREQ fits the sweep\'s sine');
-  assert.equal(arbBlocker('ZT702S', '0.23.20'), SQUARE_ONLY);
-  assert.match(arbBlocker('ZT703S', '0.22.11') ?? '', /0\.22\.12/);
-  assert.equal(arbBlocker('ZT706S', '0.23.20'), null);
+  const arbOff = (m: 'ZT702S' | 'ZT703S' | 'ZT706S', fw: string) => openoscCaps(m, fw).why.arb?.text ?? null;
+  assert.equal(arbOff('ZT702S', '0.23.20'), SQUARE_ONLY);
+  assert.match(arbOff('ZT703S', '0.22.11') ?? '', /0\.22\.12/);
+  assert.equal(arbOff('ZT706S', '0.23.20'), null);
   assert.ok(genHalvesScope(G('ZT703S'), { ...arb, out: true }), 'AWG plays through the DAC: scope halved');
 }
 
@@ -1489,15 +1490,15 @@ for (const [args, want] of [
 // --- decoder setup (DEC:*, decode_settings.cpp): the protocols each firmware level offers, the settings each
 // uses, the values the meter refuses, and the commands an edit sends ---
 {
-  const ids = (fw: string) => decProtocols(fw).map((p) => p.id);
+  const ids = (fw: string) => decProtocols(openoscCaps('ZT703S', fw).decoder).map((p) => p.id);
   assert.deepEqual(ids('0.22.20'), ['UART', 'I2C', 'SPI', 'LIN', 'CAN', 'RS232', 'RS485', 'DMX512'], '0.22 level: the 8 base protocols');
   assert.equal(ids('0.23.7').length, 13, '0.23.7: thirteen');
   assert.deepEqual([ids('0.22.5'), ids('0.23.6').includes('MODBUS')], [[], false], 'none before setup; 0.23.0–0.23.6 count as 0.22');
   assert.ok(!DEC_PROTOCOLS.some((p) => p.id === 'CANFD'), 'CAN is one entry (CANFD is an alias)');
   // ZT702S: every source but CH1 stays listed, disabled with the reason (the meter refuses it, -221).
-  const open = (k: 'rs485Src' | 'canSrc', m: 'ZT702S' | 'ZT703S') => decOptions(DEC_FIELDS[k] as never, m).filter((o) => !o.disabled).map((o) => o.id);
+  const open = (k: 'rs485Src' | 'canSrc', m: 'ZT702S' | 'ZT703S') => decOptions(DEC_FIELDS[k] as never, m === 'ZT702S' ? ONE_INPUT : undefined).filter((o) => !o.disabled).map((o) => o.id);
   assert.deepEqual([open('rs485Src', 'ZT702S'), open('canSrc', 'ZT702S'), open('canSrc', 'ZT703S').length], [['CHAN1'], ['CHAN1'], 3]);
-  assert.equal(decOptions(DEC_FIELDS.canSrc as never, 'ZT702S').find((o) => o.id === 'DIFF')?.title, ONE_INPUT);
+  assert.equal(decOptions(DEC_FIELDS.canSrc as never, ONE_INPUT).find((o) => o.id === 'DIFF')?.title, ONE_INPUT);
   for (const p of DEC_PROTOCOLS) {
     const read = decReadFields(p);
     assert.equal(new Set(read).size, read.length, `${p.id}: each setting once`);
@@ -1528,7 +1529,7 @@ for (const [args, want] of [
   assert.deepEqual(decDiff(uart, { ...uart }), [], 'unchanged: nothing');
   assert.ok(!decDiff({ ...uart, prot: 'OFF' }, { ...uart, prot: 'CAN' }).some((c) => c.includes('CANFD')), 'CAN is sent as CAN');
   // 0.23.20: MAVLink, SBUS, CRSF, DShot; IR names RC-5/RC-6 only there.
-  const irLabel = (fw: string) => decProtocols(fw).find((p) => p.id === 'IR')?.label;
+  const irLabel = (fw: string) => decProtocols(openoscCaps('ZT703S', fw).decoder).find((p) => p.id === 'IR')?.label;
   assert.deepEqual([ids('0.23.19').length, irLabel('0.23.19'), ids('0.23.19').includes('SBUS')], [13, 'IR (NEC)', false], '0.23.19: thirteen, NEC only');
   assert.deepEqual([ids('0.23.20').slice(-4), ids('0.23.20').length, irLabel('0.23.20')], [['MAVLINK', 'SBUS', 'CRSF', 'DSHOT'], 17, 'IR (NEC, RC-5, RC-6)'], '0.23.20: seventeen');
   assert.deepEqual([decFields('MAVLINK', v), decFields('SBUS', v), decFields('CRSF', v), decFields('DSHOT', v)], [
@@ -1825,14 +1826,14 @@ for (const [type, volts, junction, what] of [
   const only2 = ref(scopeCsv([c2]));
   assert.ok(only2[0] === null && only2[1]?.ch === 1, 'CH2-only export: R1 untouched (null), R2 filled');
   // ZT702S (one input): a two-channel file fills R1 only, R2 keeps what it held.
-  const model = useDev.getState().model;
+  const caps = useDev.getState().caps;
   for (const [m, skipped] of [['ZT702S', true], ['ZT703S', false]] as const) {
-    useDev.setState({ model: m, caps: openoscCaps(m, '0.23.31') });
+    useDev.setState({ caps: openoscCaps(m, '0.23.31') });
     scopeData.refs = [null, null];
     assert.deepEqual(loadRefCsv(scopeCsv([c1, c2])), { skipped });
     assert.deepEqual(scopeData.refs.map((r) => r?.ch ?? null), skipped ? [0, null] : [0, 1], `${m}: refs loaded`);
   }
-  useDev.setState({ model, caps: openoscCaps(model, '0.23.31') });
+  useDev.setState({ caps });
   scopeData.refs = [null, null];
 
   for (const [csv, what] of [

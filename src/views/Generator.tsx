@@ -117,7 +117,7 @@ export function Generator() {
         <OutputPanel g={g} dev={dev} over={g.shape !== 'ARB' && g.freq > spec.maxHz[g.shape]} set={set} />
 
         {g.shape === 'SQU' && <SquarePanel g={g} dev={dev} set={set} />}
-        {level === 'dac' ? <LevelPanel g={g} set={set} /> : level === 'amp' ? <AmplitudePanel g={g} set={set} /> : <LogicLevelPanel />}
+        {level === 'dac' ? <LevelPanel g={g} set={set} /> : level === 'amp' ? <AmplitudePanel g={g} set={set} /> : <LogicLevelPanel dev={dev} />}
         <ServoPanel g={g} set={set} />
 
         <Panel title={t('Power-on')}>
@@ -191,7 +191,7 @@ function Preview({ g, dev }: { g: Gen & { shape: Shape }; dev: Device }) {
   const level = levelPanel(dev);
   const [lo, hi, label] = level === 'dac'
     ? [g.low / 4095, g.high / 4095, t('DAC code {low} → {high}', { low: g.low, high: g.high })]
-    : level === 'amp' ? [0, g.amp / 5, t('Amplitude {amp} V (nominal)', { amp: g.amp.toFixed(1) })] : [0, 0.6, fixedLevelLabel()];
+    : level === 'amp' ? [0, g.amp / 5, t('Amplitude {amp} V (nominal)', { amp: g.amp.toFixed(1) })] : [0, 0.6, fixedLevelLabel(dev)!];
   const y = (v: number) => 170 - v * 160;
   return (
     <Panel title={t('Preview')} right={<span className="font-mono text-[11px] text-muted">{label}</span>}>
@@ -317,12 +317,12 @@ function AmplitudePanel({ g, set }: { g: Gen; set: SetGen }) {
 }
 
 // ZT702S: a square wave at a fixed logic level, nothing to set (SOUR:VOLT is refused with -241).
-function LogicLevelPanel() {
+function LogicLevelPanel({ dev }: { dev: Device }) {
   return (
     <Panel title={t('Level')}>
       <p className="flex gap-1.5 text-[11px] text-muted">
         <Info size={13} className="shrink-0" />
-        {fixedLevelNote()}
+        {fixedLevelNote(dev)}
       </p>
     </Panel>
   );

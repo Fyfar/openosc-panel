@@ -11,9 +11,9 @@ import { curveTracePlan, genDiff, toSine } from '../src/io/gen.ts';
 import { genRestore, scopeRestore, sweepScope, type Saved } from '../src/io/bode.ts';
 import { scopeDiff, trigDiff } from '../src/io/scopeSettings.ts';
 import { decDiff } from '../src/io/decoder.ts';
-import { FW, fwHas, TIMEBASES, type Model } from '../src/device.ts';
+import { TIMEBASES } from '../src/device.ts';
 import { useDev, type State } from '../src/store.ts';
-import { openoscCaps } from '../src/caps/openosc.ts';
+import { FW, fwHas, openoscCaps, type Model } from '../src/caps/openosc.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, distinct, fakePort, fakeSerial, grouped } from './fake-device.mts';
 
 const FILE = new URL('./trace.snapshot.txt', import.meta.url);
@@ -27,7 +27,7 @@ const CAP: Record<Model, string> = {
 const data = (s: State) => Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v !== 'function'));
 const fresh = structuredClone(data(useDev.getState()));
 const reset = (model: Model, fw: string, profile = 'DS1052') =>
-  useDev.setState({ ...structuredClone(fresh), model, idn: { model: profile, serial: 'T', fw }, caps: openoscCaps(model, fw, `MODEL=${model},${CAP[model]}`), profile, link: 'disconnected' } as Partial<State>);
+  useDev.setState({ ...structuredClone(fresh), idn: { model: profile, serial: 'T', fw }, caps: openoscCaps(model, fw, `MODEL=${model},${CAP[model]}`), profile, link: 'disconnected' } as Partial<State>);
 
 // --- connect: one USB session per mode on a meter that knows its board (CAP from 0.23, the SOUR:VOLT? probe before).
 async function session(model: Model, fw: string, mode: 'scope' | 'dmm' | 'gen'): Promise<string[]> {

@@ -5,7 +5,8 @@ import {
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FW, genSummary, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
+import { genSummary, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
+import { connectTexts, msgText } from './caps';
 import * as io from './io';
 import { choicesAt, here, linksAt, onModule } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
@@ -389,7 +390,7 @@ function ConnectScreen() {
           <div className="-my-0.5 ml-auto flex"><LanguagePicker /><ThemePicker /></div>
         </div>
         <div className="rounded-lg border border-border bg-panel p-5">
-          <h1 className="text-xl font-semibold">{t('Connect your ZT702S, ZT703S or ZT706S')}</h1>
+          <h1 className="text-xl font-semibold">{msgText(connectTexts.title)}</h1>
           <p className="mt-1 text-sm text-muted">{t('Multimeter, oscilloscope, generator and Bode analysis in the browser. No drivers.')}</p>
           {choices.length > 1 && kind && (
             <Seg
@@ -436,7 +437,7 @@ function Checklist({ kind, away }: { kind: LinkKind; away: boolean }) {
       : [rich(t('Wireless Module with <b>Bluetooth LE</b> on: {path}'), { path: <span className="text-muted">{t('Settings → Wireless Module')}</span> }), t('Pair with the PIN the meter shows')];
   return (
     <ul className="mt-4 space-y-2 text-sm">
-      {[t('OpenOSC firmware {fw} or newer', { fw: FW.min }), ...items].map((item, i) => (
+      {[msgText(connectTexts.firmware)!, ...items].map((item, i) => (
         <li key={i} className="flex gap-2"><span className="text-success">✓</span> <span>{item}</span></li>
       ))}
     </ul>
@@ -537,18 +538,18 @@ function ScreenshotDialog() {
   );
 }
 
-// Firmware below FW.min or unreadable: an explicit choice, no Escape or outside-click close.
+// Firmware the adapter asks about (caps.firmwareAsk): an explicit choice, no Escape or outside-click close.
 function FwDialog() {
-  const fw = useDev((s) => s.fwWarn);
-  if (fw === null) return null;
+  const ask = useDev((s) => (s.fwWarn ? s.caps.firmwareAsk : null));
+  if (!ask) return null;
   return (
     <Modal alert labelledBy="fw-title" className="w-md border-amber/40 p-5">
       <h2 id="fw-title" className="flex items-center gap-2 text-sm font-semibold text-amber">
         <ShieldAlert size={18} className="shrink-0" />
-        {fw ? t('OpenOSC {fw} is older than this panel supports', { fw }) : t('Could not read the firmware version')}
+        {msgText(ask.title)}
       </h2>
       <p className="mt-3 text-sm">
-        {t('This panel needs OpenOSC {fw} or newer. Some features may not work at all, or the whole panel may misbehave. Features that need a newer firmware stay off.', { fw: FW.min })}
+        {msgText(ask.body)}
       </p>
       <p className="mt-2 text-sm text-muted">{t("Update the meter's firmware for reliable use.")}</p>
       <div className="mt-4 flex justify-end gap-2">

@@ -4,11 +4,12 @@
 // Intended change: `UPDATE=1 npm run check:screens`, then review the snapshot's diff. Run: `npm run check`.
 import { assert, passed } from './assert.mts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { SHAPES, TIMEBASES, TRIG_TYPES, WORKSPACES, type Model, type Shape } from '../src/device.ts';
+import { SHAPES, TIMEBASES, TRIG_TYPES, WORKSPACES, type Shape } from '../src/device.ts';
 import { DEC_FIELDS, type DecField } from '../src/decoder.ts';
 import { MEAS_KEYS } from '../src/meas.ts';
 import { mathBlocker, MEAS_PICKS, useDev, type MeasPick, type State } from '../src/store.ts';
 import * as sc from '../src/views/screens.ts';
+import { openoscCaps, type Model } from '../src/caps/openosc.ts';
 
 const FILE = new URL('./screens.snapshot.txt', import.meta.url);
 const BOARDS: Model[] = ['ZT702S', 'ZT703S', 'ZT706S'];
@@ -29,7 +30,7 @@ const choiceFields = Object.entries(DEC_FIELDS).filter((e): e is [string, DecFie
 const show = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === 'function' ? x.name : x)) ?? 'undefined';
 
 function linesFor(model: Model, fw: string): string[] {
-  const d: sc.Device = { model, fw, tone: newer(fw, '0.23.30') };
+  const d: sc.Device = openoscCaps(model, fw, newer(fw, '0.23.30') ? 'DATA=TONE' : '');
   const out: string[] = [];
   const add = (key: string, v: unknown) => out.push(`${model} ${fw} | ${key} = ${show(v)}`);
   add('board', [sc.boardLabel(d), sc.firmwareLabel(d)]);
@@ -49,20 +50,20 @@ function linesFor(model: Model, fw: string): string[] {
     add(`depths ${name}`, sc.memDepths(d, ch));
     add(`x-y ${name}`, sc.xyOff(d, ch));
     for (const tb of [0, 21, 22])
-      add(`math ${name} tb${tb}`, mathBlocker({ model, idn: { model: 'DS1052', serial: '1', fw }, scope: { ...useDev.getState().scope, tb: TIMEBASES[tb], ch: ch.map((c, i) => ({ ...useDev.getState().scope.ch[i], ...c })) as State['scope']['ch'] } }));
+      add(`math ${name} tb${tb}`, mathBlocker({ caps: d, scope: { ...useDev.getState().scope, tb: TIMEBASES[tb], ch: ch.map((c, i) => ({ ...useDev.getState().scope.ch[i], ...c })) as State['scope']['ch'] } }));
   }
   add('samples', sc.samplesShown(d));
   add('overview', sc.overviewShown(d));
   add('interleave', [sc.interleaveOff(d), sc.interleaveNote(d)]);
   add('qualified triggers', sc.qualTrigOff(d));
   add('trigger types', sc.trigTypes().map((x) => x.id));
-  add('decoder setup', [sc.decoderSetup(d), sc.decoderOffText()]);
+  add('decoder setup', [sc.decoderSetup(d), sc.decoderOffText(d)]);
   add('decoder protocols', sc.decProtocolChoices(d).map((p) => [p.id, p.label, p.off ?? null]));
   for (const [k, f] of choiceFields) add(`decoder ${k}`, sc.decFieldOptions(d, f).filter((o) => o.disabled).map((o) => [o.id, o.title]));
   const spec = sc.genSpec(d);
   add('generator', { maxHz: spec.maxHz, minHz: spec.minHz, duty: spec.duty, level: sc.levelPanel(d) });
   for (const s of SHAPES) add(`shape ${s.id}`, sc.shapeOff(d, s.id as Shape));
-  add('fixed level', [sc.fixedLevelLabel(), sc.fixedLevelNote()]);
+  add('fixed level', [sc.fixedLevelLabel(d), sc.fixedLevelNote(d)]);
   add('arbitrary', [sc.arbLimits(d), sc.arbNote(d)]);
   for (const [name, g] of GENS) add(`halved ${name}`, sc.genHalved(d, { ...useDev.getState().gen, ...g }));
   for (const amp of [1, 3.5, 5]) add(`bode sine ${amp} V`, [sc.bodeSineMax(d, amp), sc.bodeSineText(d, amp)]);

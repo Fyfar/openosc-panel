@@ -5,7 +5,7 @@ import { clsx } from 'clsx';
 import { Download, Keyboard } from 'lucide-react';
 import { useState } from 'react';
 import { DEC_FIELDS, decDetails, decFields, decMatch, decProtocol, decRefusal, sbusChannels, ws2812Led, type DecField, type DecKey, type DecRes } from '../decoder';
-import { decFieldOptions, decoderOffText, decoderSetup, decProtocolChoices, useDevice } from './screens';
+import { decFieldOptions, decoderOffText, decoderSetup, decProtocolChoices, useDevice, type Device } from './screens';
 import { fmtTime, parseSI } from '../format';
 import * as io from '../io';
 import { useDev, type State } from '../store';
@@ -131,9 +131,10 @@ const STATUS: Record<string, string> = {
   ac_coupled: N_('A source channel is AC coupled: RS-485, DMX512 and Modbus RTU need DC (coupling at the right).'),
 };
 
-function message(d: State['decoder'], setup: boolean): string | null {
+function message(d: State['decoder'], dev: Device): string | null {
+  const setup = decoderSetup(dev);
   if (!d) return setup ? null : t('Reading the decoder…');
-  if (!d.on) return setup ? null : decoderOffText();
+  if (!d.on) return setup ? null : decoderOffText(dev) ?? null;
   if (!d.res) return t('Waiting for a decoded capture.');
   if (d.res.status !== 'done') return STATUS[d.res.status] ? t(STATUS[d.res.status]) : t('Decoder status: {status}', { status: d.res.status });
   if (!d.table) return t('Reading the events…');
@@ -149,11 +150,11 @@ function EventsTitle({ r, shown, total }: { r: DecRes | null | undefined; shown:
 
 function Events() {
   const d = useDev((s) => s.decoder);
-  const setup = decoderSetup(useDevice());
+  const dev = useDevice(), setup = decoderSetup(dev);
   const [text, setText] = useState('');
   const [flagged, setFlagged] = useState(false);
   if (setup && !d?.on) return null; // the protocol list says it
-  const r = d?.res, msg = message(d, setup), events = d?.table?.events ?? [];
+  const r = d?.res, msg = message(d, dev), events = d?.table?.events ?? [];
   const ids = events.some((e) => e.id); // I2C address, CAN ID, Modbus address…: only when there are any
   const more = events.some((e) => Object.keys(e.extra).length);
   const filtering = flagged || text.trim() !== '';
