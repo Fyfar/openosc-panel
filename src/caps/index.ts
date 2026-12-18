@@ -12,7 +12,10 @@ export type Link = {
 };
 
 // Once per connect and reconnect, after *IDN?, before the panel opens.
-export const learnCaps = (link: Link, fw: string | undefined) => learnOpenosc(link, fw);
+export const learnCaps = (link: Link, idn: { fw: string } | null) => learnOpenosc(link, idn?.fw);
+
+// Trigger types beyond Edge (TRIG:MODE and its settings).
+export const qualTrig = (c: Caps) => c.scope.trigTypes.length > 1;
 
 // A reason or note, translated where it is shown (the language can change while connected).
 export type Msg = { text: string; values?: Record<string, string | number> };
@@ -24,6 +27,7 @@ export type Feature = 'ch2' | 'bode' | 'files' | 'cal' | 'qualTrig' | 'xy' | 'ma
 export type Caps = {
   board: string; // label only, never branched on
   firmware: string; // label only
+  askFirmware: boolean; // older than the panel supports, or unreadable: the user decides before anything polls
   channels: 1 | 2;
   scope: {
     timebases: number[]; // s/div

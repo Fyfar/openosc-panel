@@ -10,6 +10,10 @@ import { fmtHz } from '../format';
 import { decOptions, decProtocols, type DecField } from '../decoder';
 import { t } from '../i18n';
 import { useDev, type State } from '../store';
+import { openoscCaps } from '../caps/openosc';
+
+// ponytail: until 1.8 makes Device the record itself.
+const capsOf = (d: Device) => ({ ...openoscCaps(d.model, d.fw), tone: d.tone });
 
 // The connected device as the views see it.
 export type Device = { model: Model; fw: string | undefined; tone: boolean };
@@ -37,7 +41,7 @@ export const vdivSteps = (_d: Device) => VDIV_MV;
 export const timebaseSteps = (_d: Device, xy: boolean) => (xy ? TIMEBASES.filter((tb) => tb <= XY_TB_MAX) : TIMEBASES);
 export const timebaseCount = (d: Device, xy: boolean) => timebaseSteps(d, xy).length;
 export const memDepths = (d: Device, ch: Ch) => MODELS[d.model].depths.map((x) => (ch[0].on && ch[1].on ? x / 2 : x));
-export const genHalved = (d: Device, g: Gen) => genHalvesScope(d.model, g);
+export const genHalved = (d: Device, g: Gen) => genHalvesScope(capsOf(d).gen, g);
 export const samplesShown = (d: Device) => fwHas(d.fw, 'mean');
 export const overviewShown = (d: Device) => fwHas(d.fw, 'desktop');
 export const interleaveOff = (d: Device) => (MODELS[d.model].interleave ? undefined : t(ONE_INPUT)); // INTL=NONE
@@ -73,12 +77,12 @@ export const arbLimits = (d: Device) => MODELS[d.model].arb;
 export const arbNote = (d: Device) => (d.model === 'ZT706S' ? t('ZT706S: AWG has not run on hardware upstream yet; levels are nominal.') : null);
 
 // Bode
-export const bodeSineMax = (d: Device, amp: number) => bodeMaxHz(d.model, amp, d.fw);
+export const bodeSineMax = (d: Device, amp: number) => bodeMaxHz(capsOf(d).gen, amp);
 export const bodeSineText = (d: Device, amp: number) => {
   const top = fmtHz(bodeSineMax(d, amp), true);
   return d.model === 'ZT706S' ? t('Sine, up to {top} at {amp} V.', { top, amp: amp.toFixed(1) }) : t('Sine, up to {top}.', { top });
 };
-export const bodeTime = (d: Device, plan: number[], via: LinkKind) => bodeEta(plan, d.model, via, d.tone);
+export const bodeTime = (d: Device, plan: number[], via: LinkKind) => bodeEta(plan, capsOf(d), via);
 
 // Multimeter
 export const dmmFormat = (d: Device, func: DmmFunc | undefined) => dmmFormatter(d.fw, func);

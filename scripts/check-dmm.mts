@@ -8,7 +8,7 @@ import { dmmRec, liveReading, logMatches, setDmmFunc, setThermocouple, startDmmL
 import { dmmLoop, flushDmm, setLoop } from '../src/io/dmm.ts';
 import { clearBatch, setTestRef } from '../src/dmmtest.ts';
 import { useDev } from '../src/store.ts';
-import { distinct, dmmCsv, dmmPrefix, fakePort, freshDmm, IDN, recValues, until } from './fake-device.mts';
+import { distinct, dmmCsv, dmmPrefix, fakePort, freshDmm, IDN, recValues, until, asMeter } from './fake-device.mts';
 
 const DMM_0_21_19 = [
   '*CLS', 'AUTO', 'AUTO?', 'FUNC2', 'FUNC?', 'RANGe', 'SYST:DMM:HOLD:MODE?', 'SYST:DMM:HOLD?', 'SYST:DMM:RANG:LIST?',
@@ -317,7 +317,7 @@ const LOOP_CFG: Record<string, string> = {
     return cfg[c] ?? null;
   });
   const s = () => useDev.getState();
-  useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.22.15' }, tc: null, reading: null, link: 'connected' });
+  useDev.setState({ ...asMeter({ model: 'XDM1041', serial: 'T', fw: '0.22.15' }), tc: null, reading: null, link: 'connected' });
   remote('dmm', { func: 'VDC', tcType: null, cj: 22.5 }, true);
   await link.open(dev.port);
   runLoop('dmm', dmmLoop);
@@ -379,7 +379,7 @@ const LOOP_CFG: Record<string, string> = {
   let seq = 0;
   const cfg = dmmCfg({ 'FUNC?': '"TEMP"', 'SYST:DMM:RANG:LIST?': '1,1000', 'SYST:DMM:TEMP:CJUN?': '22.5' });
   const dev = fakePort((c) => (c === 'SYST:DMM:RES?' ? `12,25.1,0,NAN,0,1,1,0,0,${++seq},0` : cfg[c] ?? null));
-  useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.21.19' }, tc: null });
+  useDev.setState({ ...asMeter({ model: 'XDM1041', serial: 'T', fw: '0.21.19' }), tc: null });
   remote('dmm', { func: 'TEMP' }, true); // as connect leaves it: store and lastSent agree
   await link.open(dev.port);
   runLoop('dmm', dmmLoop);
@@ -405,7 +405,7 @@ const LOOP_CFG: Record<string, string> = {
     return cfg[c] ?? null;
   });
   const s = () => useDev.getState();
-  useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.23.10' }, tc: null, voltWarn: null });
+  useDev.setState({ ...asMeter({ model: 'XDM1041', serial: 'T', fw: '0.23.10' }), tc: null, voltWarn: null });
   remote('dmm', { func: 'VDC' }, true);
   await link.open(dev.port);
   runLoop('dmm', dmmLoop);
@@ -451,7 +451,7 @@ const LOOP_CFG: Record<string, string> = {
   // Reads of the rows outside the device-side poll (there they follow SYST:REM?): entering, a write
   const ownReads = () => dev.written.filter((c, i) => c === 'SYST:DMM:CONT? LOOPPRESET' && dev.written[i - 1] !== 'SYST:REM?').length;
   await freshDmm();
-  useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.23.31' }, tc: null, reading: null, loopSet: null, loopNames: null, link: 'connected' });
+  useDev.setState({ ...asMeter({ model: 'XDM1041', serial: 'T', fw: '0.23.31' }), tc: null, reading: null, loopSet: null, loopNames: null, link: 'connected' });
   remote('dmm', { func: 'MADC' }, true);
   startDmmLog();
   await link.open(dev.port);
@@ -512,7 +512,7 @@ const LOOP_CFG: Record<string, string> = {
   const readings = async (n: number) => { const at = m.seq; await until(() => m.seq >= at + n, `${n} readings`, Math.max(4000, n * 300)); };
   clearBatch();
   setTestRef('RES', { ref: '10k', tol: '1', mode: 'percent' });
-  useDev.setState({ mode: 'dmm', workspace: { dmm: 'test' }, link: 'connected', reading: null, idn: { model: 'ZT703S', serial: 'T', fw: '0.21.19' }, voltWarn: null });
+  useDev.setState({ mode: 'dmm', workspace: { dmm: 'test' }, link: 'connected', reading: null, ...asMeter({ model: 'ZT703S', serial: 'T', fw: '0.21.19' }), voltWarn: null });
   await link.open(dev.port);
   runLoop('dmm', dmmLoop);
   await until(() => useDev.getState().dmm.func === 'RES', 'the meter is on resistance');

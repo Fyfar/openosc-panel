@@ -29,6 +29,9 @@ import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
 import { chartKey, measuredAs } from '../src/dmmlog.ts';
 import { addRecord, clearPersistence, colourize, newPersistence, PERSIST_COLS, PERSIST_ROWS } from '../src/persist.ts';
 import { dragPatch, plotHandles } from '../src/views/plotHandles.ts';
+import { openoscCaps } from '../src/caps/openosc.ts';
+// A board's record with no firmware level read: the uncapped limits (genMaxHz without dacCap).
+const C = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => openoscCaps(m, undefined), G = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => C(m).gen;
 
 // --- parseHz: k/K kilo, m milli, M mega; junk is null --------------------------------------
 for (const [text, hz] of [
@@ -331,11 +334,11 @@ assert.notEqual(chartKey('TEMP', false, null), chartKey('TEMP', true, null), 'an
   assert.deepEqual(rerange(toneSpans({ ...tone, flags: 2, peaks: [50, 125] }, [1, 1], 25), [1, 1], [1, 1]), [1, 2], 'CH2 clip flag');
   assert.deepEqual(rerange(toneSpans({ ...tone, peaks: [NaN, NaN] }, [1, 1], 25), [1, 1], [1, 1]), [1, 1], 'no peaks: no range change');
   // the tone estimate follows the bench (USB 1 Hz 17.7 s, 13 Hz 1.72 s) and is shorter than the record reads'
-  near(bodeEta([1], 'ZT703S', 'usb', true), 17.7, 0.5, '1 Hz tone point');
-  near(bodeEta([13], 'ZT703S', 'usb', true), 1.72, 0.1, '13 Hz tone point');
+  near(bodeEta([1], { ...C('ZT703S'), tone: true }, 'usb'), 17.7, 0.5, '1 Hz tone point');
+  near(bodeEta([13], { ...C('ZT703S'), tone: true }, 'usb'), 1.72, 0.1, '13 Hz tone point');
   const low = bodePlan(1, 100_000, 10);
-  assert.ok(bodeEta(low, 'ZT703S', 'usb', true) < bodeEta(low, 'ZT703S'), 'tone sweep estimated faster than records');
-  near(bodeEta(bodePlan(100, 223_214, 50), 'ZT703S', 'usb', true), 45, 45 * 0.3, 'owner bench: 100 Hz–223 kHz at 50 a decade took ~45 s');
+  assert.ok(bodeEta(low, { ...C('ZT703S'), tone: true }, 'usb') < bodeEta(low, C('ZT703S')), 'tone sweep estimated faster than records');
+  near(bodeEta(bodePlan(100, 223_214, 50), { ...C('ZT703S'), tone: true }, 'usb'), 45, 45 * 0.3, 'owner bench: 100 Hz–223 kHz at 50 a decade took ~45 s');
 }
 
 // --- bodeSweepPlan: Custom spreads a total, Presets keep points a decade, Stop capped -------
@@ -354,17 +357,17 @@ const frame = (ch: 0 | 1, n: number, xinc: number, fn: (t: number) => number): F
 
 // --- bodeEta: from each point's record, so slow points dominate --------------------------
 {
-  const low = bodePlan(1, 100_000, 10), eta = bodeEta(low, 'ZT703S'), slow = bodeEta(low.filter((f) => f < 10), 'ZT703S');
+  const low = bodePlan(1, 100_000, 10), eta = bodeEta(low, C('ZT703S')), slow = bodeEta(low.filter((f) => f < 10), C('ZT703S'));
   assert.ok(slow > eta / 2, `points below 10 Hz dominate: ${slow} of ${eta} s`);
-  assert.ok(bodeEta(bodePlan(1000, 100_000, 10), 'ZT703S') < 120, 'a 1 kHz–100 kHz sweep stays under 2 min');
-  assert.ok(bodeEta([1000], 'ZT706S') > bodeEta([1000], 'ZT703S'), 'ZT706S waits for its module');
+  assert.ok(bodeEta(bodePlan(1000, 100_000, 10), C('ZT703S')) < 120, 'a 1 kHz–100 kHz sweep stays under 2 min');
+  assert.ok(bodeEta([1000], C('ZT706S')) > bodeEta([1000], C('ZT703S')), 'ZT706S waits for its module');
   // Wi-Fi, 0.22.20, ZT703S (2048-sample points): measured sweeps within 15 %.
-  const wifi = (plan: number[], s: number, what: string) => near(bodeEta(plan, 'ZT703S', 'wifi') / s, 1, 0.15, `Wi-Fi ETA, ${what} (${s} s)`);
+  const wifi = (plan: number[], s: number, what: string) => near(bodeEta(plan, C('ZT703S'), 'wifi') / s, 1, 0.15, `Wi-Fi ETA, ${what} (${s} s)`);
   wifi(bodeSweepPlan({ start: 100, stop: 223_214, custom: false, ppd: 50, count: 0 }, 223_214), 49, '100 Hz–223 kHz, 50 a decade');
   wifi(bodeSweepPlan({ start: 10, stop: 223_214, custom: false, ppd: 10, count: 0 }, 223_214), 19.2, '10 Hz–223 kHz, 10 a decade');
   wifi([1, 2, 4, 8], 34.4, '1, 2, 4, 8 Hz');
   wifi(bodeSweepPlan({ start: 30_000, stop: 66_000, custom: true, ppd: 10, count: 50 }, 223_214), 14.8, '30–66 kHz, 50 points');
-  assert.equal(bodeEta([1000], 'ZT703S', 'ble'), bodeEta([1000], 'ZT703S', 'wifi'), 'Bluetooth as Wi-Fi');
+  assert.equal(bodeEta([1000], C('ZT703S'), 'ble'), bodeEta([1000], C('ZT703S'), 'wifi'), 'Bluetooth as Wi-Fi');
 }
 
 // --- bodeSlow: the plan's 10 Hz point is slow, the next ones up aren't -------------------
@@ -695,10 +698,10 @@ assert.deepEqual(unwrapPhase([42]), [42]);
 // --- Curve trace plan: both channels DC on one V/div and probe sized for the sweep, a triangle at 20 Hz, ~4 periods
 {
   const st = useDev.getState(), ch = [{ ...st.scope.ch[0], coup: 'AC' as const, vdivMv: 1000, probe: 1 }, { ...st.scope.ch[1], coup: 'DC' as const, vdivMv: 200, probe: 10 }] as typeof st.scope.ch;
-  const p3 = curveTracePlan({ model: 'ZT703S', scope: { ...st.scope, ch }, gen: st.gen, mathR: 100 });
+  const p3 = curveTracePlan({ caps: openoscCaps('ZT703S', undefined), scope: { ...st.scope, ch }, gen: st.gen, mathR: 100 });
   assert.deepEqual(p3.scope.ch.map((c) => [c.coup, c.vdivMv, c.probe, c.offsetDiv]), [['DC', 500, 1, -3], ['DC', 500, 1, -3]], 'ZT703S: 2.6 V in 7 div at ×1 → 500 mV/div, both alike');
   assert.deepEqual([p3.gen, p3.scope.tb, p3.math.scale, p3.xyAxes], [{ shape: 'TRI', freq: 20, prof: 'CUST', low: 0, high: 4095 }, 20e-3, 5e-3, { x: 'CH2', y: 'MATH' }], 'full DAC range, 20 ms/div, 0.5 V ÷ 100 Ω = 5 mA/div');
-  const p6 = curveTracePlan({ model: 'ZT706S', scope: { ...st.scope, ch }, gen: { ...st.gen, amp: 5 }, mathR: 10 });
+  const p6 = curveTracePlan({ caps: openoscCaps('ZT706S', undefined), scope: { ...st.scope, ch }, gen: { ...st.gen, amp: 5 }, mathR: 10 });
   assert.deepEqual([p6.scope.ch[0].vdivMv, p6.gen, p6.math.scale], [1000, { shape: 'TRI', freq: 20 }, 0.1], 'ZT706S: 5 V amplitude → 1 V/div, amplitude left alone');
 }
 
@@ -1193,13 +1196,13 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
 // --- genDiff: SOUR:FUNC must never be sent while the frequency is over the new shape's limit
 {
   const g = useDev.getState().gen;
-  assert.deepEqual(genDiff({ ...g, shape: 'SQU', freq: 1e6 }, { ...g, shape: 'SIN', freq: 343_999 }, 'ZT703S'), ['SOUR:FREQ 343999', 'SOUR:FUNC SINusoid']);
-  assert.deepEqual(genDiff({ ...g, shape: 'SIN', freq: 1e3 }, { ...g, shape: 'SQU', freq: 5e5 }, 'ZT703S'), ['SOUR:FUNC SQUare', 'SOUR:FREQ 500000']);
+  assert.deepEqual(genDiff({ ...g, shape: 'SQU', freq: 1e6 }, { ...g, shape: 'SIN', freq: 343_999 }, G('ZT703S')), ['SOUR:FREQ 343999', 'SOUR:FUNC SINusoid']);
+  assert.deepEqual(genDiff({ ...g, shape: 'SIN', freq: 1e3 }, { ...g, shape: 'SQU', freq: 5e5 }, G('ZT703S')), ['SOUR:FUNC SQUare', 'SOUR:FREQ 500000']);
   // ZT706S: lower amplitude before the shape/frequency change, higher after; no DAC level commands.
-  assert.deepEqual(genDiff({ ...g, amp: 5, freq: 1e3 }, { ...g, amp: 3, freq: 8e6 }, 'ZT706S'), ['SOUR:VOLT 3.0', 'SOUR:FREQ 8000000']);
-  assert.deepEqual(genDiff({ ...g, amp: 3, freq: 8e6 }, { ...g, amp: 5, freq: 1e3 }, 'ZT706S'), ['SOUR:FREQ 1000', 'SOUR:VOLT 5.0']);
-  assert.deepEqual(genDiff(g, { ...g, low: 100, out: true }, 'ZT706S'), ['OUTP ON']);
-  assert.deepEqual(genDiff(g, { ...g, low: 100, out: true }, 'ZT703S'), ['SOUR:LEV:LOW 100', 'OUTP ON']);
+  assert.deepEqual(genDiff({ ...g, amp: 5, freq: 1e3 }, { ...g, amp: 3, freq: 8e6 }, G('ZT706S')), ['SOUR:VOLT 3.0', 'SOUR:FREQ 8000000']);
+  assert.deepEqual(genDiff({ ...g, amp: 3, freq: 8e6 }, { ...g, amp: 5, freq: 1e3 }, G('ZT706S')), ['SOUR:FREQ 1000', 'SOUR:VOLT 5.0']);
+  assert.deepEqual(genDiff(g, { ...g, low: 100, out: true }, G('ZT706S')), ['OUTP ON']);
+  assert.deepEqual(genDiff(g, { ...g, low: 100, out: true }, G('ZT703S')), ['SOUR:LEV:LOW 100', 'OUTP ON']);
 }
 
 // --- AWG tables: the meter's CSV rules, presets spanning the code range, trace resampling, the block payload
@@ -1245,24 +1248,24 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
 {
   const g = { ...useDev.getState().gen, freq: 2500 };
   const levels = ['Dedicated', '0', '4095', 'FACT'];
-  const r = parseGen(['ARB', 'NAN', '50', '1', 'OFF', ...levels, '48000'], g, 'ZT703S', true);
+  const r = parseGen(['ARB', 'NAN', '50', '1', 'OFF', ...levels, '48000'], g, G('ZT703S'), true);
   assert.equal(r.shape, 'ARB', 'SOUR:FUNC? ARB reads as AWG');
   assert.equal(r.freq, 2500, 'the built-in frequency is kept under AWG (FREQ? is AWG repetition or NAN)');
   assert.equal(r.arbRate, 48000);
-  assert.equal(parseGen(['SIN', '1000', '50', '0', 'OFF', ...levels], g, 'ZT703S', false).arbRate, g.arbRate, 'no AWG query, rate kept');
+  assert.equal(parseGen(['SIN', '1000', '50', '0', 'OFF', ...levels], g, G('ZT703S'), false).arbRate, g.arbRate, 'no AWG query, rate kept');
   const arb = { ...g, shape: 'ARB' as const };
-  assert.deepEqual(genDiff(g, arb, 'ZT703S'), ['SOUR:FUNC ARBitrary']);
-  assert.deepEqual(genDiff(arb, { ...arb, freq: 9e5 }, 'ZT703S'), [], 'no SOUR:FREQ while AWG plays');
-  assert.deepEqual(genDiff(arb, { ...g, shape: 'SIN', freq: 1e3 }, 'ZT703S'), ['SOUR:FUNC SQUare', 'SOUR:FREQ 1000', 'SOUR:FUNC SINusoid'], 'ZT703S leaves AWG through the square');
-  assert.deepEqual(genDiff(arb, { ...g, shape: 'SIN', freq: 1e3 }, 'ZT706S'), ['SOUR:FUNC SINusoid', 'SOUR:FREQ 1000'], 'ZT706S: the sine is the widest');
-  assert.deepEqual(genDiff(g, { ...arb, arbRate: 5000, out: true }, 'ZT703S'), ['SOUR:FUNC ARBitrary', 'SOUR:ARB:SRAT 5000', 'OUTP ON'], 'AWG and its rate before the output');
-  assert.deepEqual(genRestore({ ...arb, out: true }, 'ZT703S'), ['OUTP ON', 'SOUR:FUNC ARBitrary'], 'Bode puts AWG back, no frequency or rate');
-  assert.equal(genRestore(g, 'ZT703S')[2], 'SOUR:FUNC SINusoid', 'a shape restores as before');
-  assert.equal(genRestore({ ...g, shape: 'SQU', freq: 1e6 }, 'ZT703S')[1], 'SOUR:FREQ 343999', 'the first SOUR:FREQ fits the sweep\'s sine');
+  assert.deepEqual(genDiff(g, arb, G('ZT703S')), ['SOUR:FUNC ARBitrary']);
+  assert.deepEqual(genDiff(arb, { ...arb, freq: 9e5 }, G('ZT703S')), [], 'no SOUR:FREQ while AWG plays');
+  assert.deepEqual(genDiff(arb, { ...g, shape: 'SIN', freq: 1e3 }, G('ZT703S')), ['SOUR:FUNC SQUare', 'SOUR:FREQ 1000', 'SOUR:FUNC SINusoid'], 'ZT703S leaves AWG through the square');
+  assert.deepEqual(genDiff(arb, { ...g, shape: 'SIN', freq: 1e3 }, G('ZT706S')), ['SOUR:FUNC SINusoid', 'SOUR:FREQ 1000'], 'ZT706S: the sine is the widest');
+  assert.deepEqual(genDiff(g, { ...arb, arbRate: 5000, out: true }, G('ZT703S')), ['SOUR:FUNC ARBitrary', 'SOUR:ARB:SRAT 5000', 'OUTP ON'], 'AWG and its rate before the output');
+  assert.deepEqual(genRestore({ ...arb, out: true }, G('ZT703S')), ['OUTP ON', 'SOUR:FUNC ARBitrary'], 'Bode puts AWG back, no frequency or rate');
+  assert.equal(genRestore(g, G('ZT703S'))[2], 'SOUR:FUNC SINusoid', 'a shape restores as before');
+  assert.equal(genRestore({ ...g, shape: 'SQU', freq: 1e6 }, G('ZT703S'))[1], 'SOUR:FREQ 343999', 'the first SOUR:FREQ fits the sweep\'s sine');
   assert.equal(arbBlocker('ZT702S', '0.23.20'), SQUARE_ONLY);
   assert.match(arbBlocker('ZT703S', '0.22.11') ?? '', /0\.22\.12/);
   assert.equal(arbBlocker('ZT706S', '0.23.20'), null);
-  assert.ok(genHalvesScope('ZT703S', { ...arb, out: true }), 'AWG plays through the DAC: scope halved');
+  assert.ok(genHalvesScope(G('ZT703S'), { ...arb, out: true }), 'AWG plays through the DAC: scope halved');
 }
 
 // --- Bode re-range: one step up on clipping, straight down when tiny, else exactly unchanged ---
@@ -1824,12 +1827,12 @@ for (const [type, volts, junction, what] of [
   // ZT702S (one input): a two-channel file fills R1 only, R2 keeps what it held.
   const model = useDev.getState().model;
   for (const [m, skipped] of [['ZT702S', true], ['ZT703S', false]] as const) {
-    useDev.setState({ model: m });
+    useDev.setState({ model: m, caps: openoscCaps(m, '0.23.31') });
     scopeData.refs = [null, null];
     assert.deepEqual(loadRefCsv(scopeCsv([c1, c2])), { skipped });
     assert.deepEqual(scopeData.refs.map((r) => r?.ch ?? null), skipped ? [0, null] : [0, 1], `${m}: refs loaded`);
   }
-  useDev.setState({ model });
+  useDev.setState({ model, caps: openoscCaps(model, '0.23.31') });
   scopeData.refs = [null, null];
 
   for (const [csv, what] of [

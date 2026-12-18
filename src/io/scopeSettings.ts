@@ -1,8 +1,9 @@
 // The scope's settings over SCPI: edits as commands (scopeDiff), the status/settings queries and their replies.
 import type { State } from '../store';
-import { REDUCTIONS, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, fwHas, isBand, type TrigWhen, vdiv } from '../device';
+import { REDUCTIONS, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, isBand, type TrigWhen, vdiv } from '../device';
 import { finite, get, link, nearest, now, num, on, onOff } from './core';
 import { swapChan } from '../link';
+import { qualTrig as hasQual } from '../caps';
 
 type Scope = State['scope'];
 type Status = State['scopeStatus'];
@@ -90,7 +91,7 @@ export const QUAL_Q = {
 type Settings = Record<keyof typeof SETTINGS_Q, string>;
 type QualReply = Record<keyof typeof QUAL_Q, string>;
 export type StatusReply = Record<keyof typeof STATUS_Q, string>;
-const qualTrig = () => fwHas(get().idn?.fw, 'qualTrig');
+const qualTrig = () => hasQual(get().caps);
 
 export const byKey = <K extends string>(q: Record<K, string>, vals: string[]) =>
   Object.fromEntries(Object.keys(q).map((k, i) => [k, vals[i]])) as Record<K, string>;
@@ -125,9 +126,9 @@ type ScopeReplies = { status: StatusReply; settings: Settings | null; qual: Qual
 // Then the Display → Samples row (FW.mean), as `index,"name"`.
 const VIEW_Q = ['DISP:CONT? POSITION1', 'DISP:CONT? POSITION2'];
 const viewQ = (settings: boolean) => {
-  const fw = get().idn?.fw;
-  if (!settings || !fwHas(fw, 'v023')) return [];
-  return [...(link.swapped ? VIEW_Q.toReversed() : VIEW_Q), ...(fwHas(fw, 'mean') ? ['DISP:CONT? REDUCTION'] : [])];
+  const { view, mean } = get().caps.scope;
+  if (!settings || !view) return [];
+  return [...(link.swapped ? VIEW_Q.toReversed() : VIEW_Q), ...(mean ? ['DISP:CONT? REDUCTION'] : [])];
 };
 export async function readScopeReplies(settings: boolean, head: string[] = []): Promise<ScopeReplies | null> {
   if (groupedReads()) return readGrouped(settings, head);
@@ -167,7 +168,7 @@ export function swapGrouped(r: ScopeReplies): ScopeReplies {
 
 // The connection (`link.opens`) whose grouped reply came back short: single queries until the next one.
 let groupedOff = -1;
-const groupedReads = () => fwHas(get().idn?.fw, 'v022') && link.opens !== groupedOff;
+const groupedReads = () => get().caps.scope.grouped && link.opens !== groupedOff;
 
 async function readGrouped(settings: boolean, head: string[]): Promise<ScopeReplies | null> {
   const [stat, sett, ...view] = (await link.texts([...head, 'ACQ:STAT?', ...(settings ? ['ACQ:SETT?'] : []), ...viewQ(settings), '*CLS'])).slice(head.length);

@@ -10,8 +10,9 @@ import { exportScope, scopeLoop, scopeRun, scopeSingle } from '../src/io/scope.t
 import { heldZoom, nextZoom, screenWindow, zoomScope } from '../src/io/scopeZoom.ts';
 import { scopeDiff, swapGrouped } from '../src/io/scopeSettings.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
+import { openoscCaps } from '../src/caps/openosc.ts';
 import { PERSIST_INFINITE, TIMEBASES, XY_TB_MAX } from '../src/device.ts';
-import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecoder, fakePort, grouped, IDN, tableDevice, until } from './fake-device.mts';
+import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecoder, fakePort, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
 
 // --- record zoom: the window of a stopped record in the screenWindow shape; 1-2-5 steps around the pointer, an
 // unsnapped Fit, clamps at the record's ends, at 10 samples and at the normal screen when that is longer
@@ -154,7 +155,7 @@ const SCOPE_0_21_19 = [
 
 async function runScope(fw: string, fft: boolean, samples?: number, enough = (_sent: string[]) => true) {
   const { dev } = fakeScope(samples);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw }), fft });
   await link.open(dev.port);
   runLoop('scope', scopeLoop);
   await until(() => scopeData.version >= 4 && enough(dev.written), `fw ${fw}: scope frames`, 15000); // loud: CI once ran out of a silent 4 s
@@ -180,7 +181,7 @@ async function runScope(fw: string, fft: boolean, samples?: number, enough = (_s
   // A workspace switch keeps the running loop (Trace -> Decoder -> Trace): statistics not reset, frames again.
   {
     const { dev } = fakeScope();
-    useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, fft: false });
+    useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw: '0.21.9' }), fft: false });
     await link.open(dev.port);
     runLoop('scope', scopeLoop);
     await until(() => scopeData.version >= 4, 'workspace: scope frames');
@@ -241,7 +242,7 @@ for (const [fw, knobs, grouped, single] of [
 ] as const) {
   const { dev, knob } = fakeScope();
   Object.assign(knob, knobs);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft: false });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw }), fft: false });
   await link.open(dev.port);
   runLoop('scope', scopeLoop);
   await until(() => dev.written.filter((c) => c === 'ACQ:SETT?' || c === 'CHAN1:SCAL?').length >= 3, `${fw}: three settings reads`, 4000);
@@ -263,7 +264,7 @@ for (const [what, knobs] of [['grouped', {}], ['single queries', { cutField: 1 }
     'CHAN2:SCAL?': '0.2', 'CHAN2:PROB?': '10', 'CHAN2:OFFS?': '0.4', 'CHAN2:FCNT?': '250', 'TRIG:EDGE:SOUR?': 'CHAN2',
   });
   const st0 = useDev.getState().scope; // scrambled, so what it ends as came from the meter
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.22.15' }, fft: false, scope: { ...st0, ch: [{ ...st0.ch[0], probe: 100, vdivMv: 500 }, { ...st0.ch[1], probe: 100, vdivMv: 500 }], trig: { ...st0.trig, src: 2 } } });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw: '0.22.15' }), fft: false, scope: { ...st0, ch: [{ ...st0.ch[0], probe: 100, vdivMv: 500 }, { ...st0.ch[1], probe: 100, vdivMv: 500 }], trig: { ...st0.trig, src: 2 } } });
   await link.open(dev.port);
   link.swapped = true;
   runLoop('scope', scopeLoop);
@@ -283,7 +284,7 @@ for (const [what, knobs] of [['grouped', {}], ['single queries', { cutField: 1 }
   // the overview strip's WAV:ENV? frames are named by the meter's inputs too: with only its input 2 shown, they are ch 0
   const { dev, cfg } = fakeScope();
   Object.assign(cfg, { 'TRIG:STAT?': 'STOP', 'CHAN1:DISP?': '0', 'CHAN2:DISP?': '1' });
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.22.15' }, fft: false, xy: false, workspace: { scope: 'trace' } });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw: '0.22.15' }), fft: false, xy: false, workspace: { scope: 'trace' } });
   await link.open(dev.port);
   link.swapped = true;
   runLoop('scope', scopeLoop);
@@ -311,7 +312,7 @@ for (const [what, knobs] of [['grouped', {}], ['single queries', { cutField: 1 }
 async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string) => number) => Promise<unknown>, change?: (c: Record<string, string>) => void) {
   const s = fakeScope();
   Object.assign(s.cfg, cfg);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, fft: false, remote: false });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw: '0.21.9' }), fft: false, remote: false });
   await link.open(s.dev.port);
   runLoop('scope', scopeLoop);
   const count = (q: string) => s.dev.written.filter((c) => c === q).length;
@@ -340,7 +341,7 @@ async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string
   for (const fw of ['0.23.7', '0.22.15', '0.23.6']) {
     const s = fakeScope();
     Object.assign(s.cfg, view);
-    useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft: false });
+    useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw }), fft: false });
     await link.open(s.dev.port);
     runLoop('scope', scopeLoop);
     const asked = () => s.dev.written.filter((c) => c.startsWith('DISP:CONT'));
@@ -358,7 +359,7 @@ async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string
   { // Swap CH1/CH2: POSITION<n> names the meter's input, so the screen's CH1 takes input 2's shift (and its CHAN2 offset)
     const s = fakeScope();
     Object.assign(s.cfg, view);
-    useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.23.7' }, fft: false });
+    useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw: '0.23.7' }), fft: false });
     await link.open(s.dev.port);
     link.swapped = true;
     runLoop('scope', scopeLoop);
@@ -377,7 +378,7 @@ async function withScope({ fft, decoder = false, xy = false, fw = '0.21.9', samp
   const s = fakeScope(samples);
   Object.assign(s.knob, { pulse, mixed });
   Object.assign(s.cfg, cfg);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft, fftSrc: 0, xy, workspace: { scope: decoder ? 'decoder' : 'trace' } });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw }), fft, fftSrc: 0, xy, workspace: { scope: decoder ? 'decoder' : 'trace' } });
   await link.open(s.dev.port);
   runLoop('scope', scopeLoop);
   try {
@@ -1172,7 +1173,7 @@ await withScope({ fft: false, decoder: true, fw: '0.22.15' }, async (s) => {
 {
   let swe = 'AUTO'; // the device's sweep: Single is pressed once the loop is running
   const dev = fakePort((c) => ({ '*IDN?': IDN, 'TRIG:STAT?': 'WAIT', 'TRIG:SWE?': swe, 'ACQ:PROG?': '1,9,100,0', 'CHAN1:DISP?': '1', 'SYST:ERR?': '0,"No error"' })[c] ?? (c.includes('?') ? 'NAN' : null));
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, fft: false });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw: '0.21.9' }), fft: false });
   useDev.getState().patch('scope', { sweep: 'AUTO' });
   useDev.setState({ scopeStatus: { ...useDev.getState().scopeStatus, lastSweep: 'AUTO' } });
   await link.open(dev.port);
@@ -1195,7 +1196,7 @@ await withScope({ fft: false, decoder: true, fw: '0.22.15' }, async (s) => {
 // sent last, instead of one queued batch per 60 ms, each restarting the device's capture
 {
   const dev = fakePort((c) => (c === 'SYST:ERR?' ? { after: 300, reply: '0,"No error"' } : c.includes('?') ? 'NAN' : null));
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, model: 'ZT703S' });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw: '0.21.9' }, 'ZT703S') });
   await link.open(dev.port);
   remote('scope', {}, true); // what the device has: the diff base
   useDev.setState({ link: 'connected' });
@@ -1214,7 +1215,7 @@ await withScope({ fft: false, decoder: true, fw: '0.22.15' }, async (s) => {
 
   // *OPC? waits for the ZT706S module's acknowledge; the ZT703S's own DAC needs no extra round trip.
   for (const model of ['ZT706S', 'ZT703S'] as const) {
-    useDev.setState({ model });
+    useDev.setState({ model, caps: openoscCaps(model, '0.21.9') });
     const from = dev.written.length;
     await ctl(['SOUR:FREQ 100']);
     assert.equal(dev.written.slice(from).includes('*OPC?'), model === 'ZT706S', `${model}: *OPC? after a generator command`);
@@ -1262,7 +1263,7 @@ await withScope({ fft: false }, async (s) => {
 {
   const dev = fakePort((c) => ({ 'SOUR:FUNC?': 'SINusoid', 'SOUR:FREQ?': '1000', 'SOUR:PULS:DCYC?': '50', 'OUTP?': '0', 'OUTP:STAR?': 'OFF',
     'SOUR:LEV:PROF?': 'Dedicated', 'SOUR:LEV:LOW?': '0', 'SOUR:LEV:HIGH?': '4095', 'SOUR:SQU:DRIV?': 'FACT', 'SYST:ERR?': '0,"No error"' })[c] ?? (c.includes('?') ? 'NAN' : null));
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.9' }, model: 'ZT703S' });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw: '0.21.9' }, 'ZT703S') });
   await link.open(dev.port);
   const g0 = useDev.getState().gen;
   remote('gen', { ...g0, shape: 'TRI', freq: 20, prof: 'CUST', low: 0, high: 4095 }, true); // a stale read: the meter moved since

@@ -2,7 +2,7 @@
 // SCPI sync subscription, and system commands. Instruments live in ./dmm ./scope ./gen ./bode,
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
-import { fwHas, LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Model, type Profile } from '../device';
+import { LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Model, type Profile } from '../device';
 import { learnCaps } from '../caps';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
@@ -145,14 +145,14 @@ function identity(idn: string) {
 
 // ponytail: model and tone mirror caps until their last readers move to it (device-capabilities 1.7/1.8).
 async function probeBoard() {
-  const caps = await learnCaps(link, get().idn?.fw);
+  const caps = await learnCaps(link, get().idn);
   set({ caps, model: caps.board as Model, tone: caps.tone });
 }
 
 // Below FW.min or an unreadable version: the user decides before anything polls the meter.
 let fwAnswer: ((ok: boolean) => void) | null = null;
 function askFw(fw: string | undefined): Promise<boolean> {
-  if (fwHas(fw, 'min')) return Promise.resolve(true);
+  if (!get().caps.askFirmware) return Promise.resolve(true);
   set({ fwWarn: fw ?? '' });
   return new Promise((resolve) => { fwAnswer = resolve; });
 }
@@ -249,7 +249,7 @@ async function reconnect() {
     else await reopenWireless(reconnectMs(link.kind), true, gone, same);
     if (gone()) return await link.close();
     // A reboot may bring other firmware: the same check as connect(), its dialog on the connect screen.
-    if (!fwHas(get().idn?.fw, 'min')) {
+    if (get().caps.askFirmware) {
       set({ link: 'connecting' });
       if (!(await askFw(get().idn?.fw)) || gone()) {
         await link.close();
@@ -372,7 +372,7 @@ async function switchProfile(want: Profile) {
 // drops on the way is reopened once.
 // A profile switch re-enumerates USB, except on the ZT702S: one serial session there (its port's
 // usb/instrument_usb.hpp profileChanged does nothing), so it switches in place, as over Wi-Fi.
-const reenumerates = () => link.kind === 'usb' && get().model !== 'ZT702S';
+const reenumerates = () => link.kind === 'usb' && !get().caps.session.oneSession;
 
 async function waitProfile(want: Profile, gone: () => boolean) {
   for (const end = now() + PROFILE_WAIT_MS; now() < end && !gone(); await sleep(80)) {
@@ -400,7 +400,7 @@ async function watchProfile() {
     if (switching || get().link !== 'connected' || get().lease) continue;
     const idn = await link.q('*IDN?').catch(() => null);
     if (idn) await followProfile(idn);
-    if (link.kind === 'usb' || now() < signalDue || !fwHas(get().idn?.fw, 'v023') || get().link !== 'connected' || link.opens !== mine) continue;
+    if (link.kind === 'usb' || now() < signalDue || !get().caps.signal || get().link !== 'connected' || link.opens !== mine) continue;
     signalDue = now() + SIGNAL_POLL_MS;
     await readSignal();
   }
@@ -447,7 +447,7 @@ export async function setMode(m: Mode) {
 // SYST:PAR (0.22.10, SCPI only, never set by the panel): the session serves both profiles and SYST:MODE
 // changes only the screen, no re-enumeration. Read just before a switch that would need the other profile.
 async function toProfile(want: Profile) {
-  if (fwHas(get().idn?.fw, 'v022') && want !== get().profile) set({ par: on(await link.q('SYST:PAR?').catch(() => '0')) });
+  if (get().caps.session.par && want !== get().profile) set({ par: on(await link.q('SYST:PAR?').catch(() => '0')) });
   if (get().par) await ctl([`SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`]);
   else if (want !== get().profile) await switchProfile(want);
 }

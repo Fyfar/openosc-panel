@@ -8,7 +8,7 @@ import { startDmmLog } from '../src/dmmlog.ts'; // also: the store → SCPI subs
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
 import { bodePlan, TIMEBASES } from '../src/device.ts';
-import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until } from './fake-device.mts';
+import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 import { readArb, uploadArb } from '../src/io/gen.ts';
 import { arbBlock, codesOf } from '../src/arb.ts';
@@ -266,7 +266,7 @@ function fakeBode() {
 async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 15, fw = '0.21.14', kind: 'usb' | 'wifi' = 'usb', tone = false) {
   const { dev, st } = fakeBode();
   setup(st);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, model: 'ZT703S', profile: 'DS1052', error: null, tone });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw }, 'ZT703S', tone ? 'DATA=TONE' : ''), profile: 'DS1052', error: null });
   useDev.getState().patch('scope', { tb: TIMEBASES[storeTb] });
   useDev.getState().patch('bode', { start: 1000, stop: 10_000, ppd: 2 }); // 1 k, 3.16 k, 10 k
   const ats: (number | null)[] = []; // every frequency the view was told is being measured
@@ -429,7 +429,7 @@ for (const kind of ['usb', 'wifi'] as const) {
 // `back` decides what the panel's reconnect brings: the same meter, another one, or nothing.
 async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   const old = fakeBode();
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.14' }, model: 'ZT703S', profile: 'DS1052', error: null });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw: '0.21.14' }, 'ZT703S'), profile: 'DS1052', error: null });
   useDev.getState().patch('bode', { start: 10, stop: 100, ppd: 2 });
   await link.open(old.dev.port);
   useDev.setState({ link: 'connected' });
@@ -444,7 +444,7 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   if (back === 'none') useDev.setState({ link: 'disconnected' });
   else {
     await link.open(next.dev.port);
-    useDev.setState({ link: 'connected', idn: { model: 'DS1052', serial: back === 'same' ? 'T' : 'U', fw: '0.21.14' } });
+    useDev.setState({ link: 'connected', ...asMeter({ model: 'DS1052', serial: back === 'same' ? 'T' : 'U', fw: '0.21.14' }) });
   }
   const t0 = performance.now();
   await sweep;

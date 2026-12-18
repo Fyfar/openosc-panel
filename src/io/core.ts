@@ -1,6 +1,6 @@
 // Shared I/O plumbing: the one Link, command batches with error check, device → store
 // without echo, and loop control. Instrument modules build on this; index.ts wires them up.
-import { fwHas, type Profile } from '../device';
+import type { Profile } from '../device';
 import { t } from '../i18n';
 import { NOTES, tone, type Alert } from '../tone';
 import { headOf, Link, type Line } from '../link';
@@ -39,7 +39,7 @@ const ctlMs = () => (link.kind === 'usb' ? 3000 : 6000);
 export async function ctl(cmds: Line[], timeout = ctlMs(), quiet = false): Promise<string | null> {
   if (link.closed) return t('not connected');
   if (cmds.some(isGen)) timeout = Math.max(timeout, 8000);
-  const opc = get().model === 'ZT706S';
+  const opc = get().caps.gen.ack;
   try {
     const out = await link.texts(['*CLS', ...cmds.flatMap((c) => (opc && isGen(c) ? [c, '*OPC?'] : [c])), 'SYST:ERR?'], timeout);
     const err = out.at(-1)!;
@@ -55,7 +55,7 @@ export async function ctl(cmds: Line[], timeout = ctlMs(), quiet = false): Promi
 // without the module answers -221, older firmware gets nothing (bve OpenOSC docs/SCPI_DESKTOP.md).
 export function alert(kind: Alert) {
   tone(kind);
-  if (link.closed || !fwHas(get().idn?.fw, 'buzz')) return;
+  if (link.closed || !get().caps.buzzer) return;
   void ctl([`SYST:WIRE:BUZZ ${NOTES[kind].flat().join(',')}`], undefined, true);
 }
 

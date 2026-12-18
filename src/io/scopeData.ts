@@ -3,7 +3,7 @@ import { mathFrame, trigShift, type Frame, type MathOp, type Refs, xyPair } from
 import { measure, phaseDelay, type Meas, type MeasStat } from '../meas';
 import { mathShown, type State, useDev } from '../store';
 import { get, set } from './core';
-import { isRolling, oneInput } from '../device';
+import { isRolling } from '../device';
 import { newPersistence } from '../persist';
 import { refsFromCsv } from '../scopeCsv';
 
@@ -104,7 +104,7 @@ export const clearRef = (ch: 0 | 1) => { scopeData.refs = withRef(ch, null); };
 export function loadRefCsv(text: string): { error: string } | { skipped: boolean } {
   const r = refsFromCsv(text);
   if ('error' in r) return r;
-  const skipped = oneInput(get().model) && !!r.refs[1];
+  const skipped = get().caps.channels === 1 && !!r.refs[1];
   scopeData.refs = [r.refs[0] ?? scopeData.refs[0], skipped ? scopeData.refs[1] : r.refs[1] ?? scopeData.refs[1]];
   return { skipped };
 }

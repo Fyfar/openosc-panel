@@ -4,6 +4,9 @@
 import { N_, t } from './i18n';
 import { dmmRangeText, dmmValueText, fmtHz, type DmmFormat } from './format';
 import { tcRange, type TcType } from './thermocouple';
+import type { Caps } from './caps';
+
+type GenCaps = Caps['gen'];
 
 export type Mode = 'dmm' | 'scope' | 'gen' | 'bode';
 export type Profile = 'DS1052' | 'XDM1041';
@@ -222,10 +225,7 @@ export const arbBlocker = (model: Model, fw: string | undefined): string | null 
 // Why a workspace can't open on this meter (shown as its tooltip), or null.
 export const workspaceBlocker = (id: Workspace, model: Model, fw: string | undefined) => (id === 'arb' ? arbBlocker(model, fw) : null);
 // The shape with the highest frequency limit: SOUR:FUNC to it is accepted at any frequency another shape took.
-export const widestShape = (model: Model): Shape => {
-  const m = MODELS[model].maxHz;
-  return SHAPES.map((s) => s.id).reduce((w, s) => (m[s] > m[w] ? s : w));
-};
+export const widestShape = (m: GenCaps['maxHz']): Shape => SHAPES.map((s) => s.id).reduce((w, s) => (m[s] > m[w] ? s : w));
 
 // "0.21.9" ≥ "0.21.8"; an unknown version counts as old.
 export function fwAtLeast(fw: string | undefined, min: string): boolean {
@@ -290,31 +290,30 @@ const sineMaxAt = (volts: number) => (volts <= 3 ? 10e6 : volts <= 3.5 ? 9.52e6 
 // ZT703S: the generator's DAC stream shares the bus with the capture, so the scope's maximum sample
 // rate is halved while it runs (firmware bus_load.cpp); AWG plays through the same DAC. A Dedicated square on PWM (drive PWM, or from
 // 1 kHz: waveform.hpp Levels::pwm) and the ZT706S module (UART) don't load the bus.
-export function genHalvesScope(model: Model, g: { out: boolean; shape: GenFunc; prof: string; drive: string; freq: number }): boolean {
+export function genHalvesScope(gen: GenCaps, g: { out: boolean; shape: GenFunc; prof: string; drive: string; freq: number }): boolean {
   const pwm = g.shape === 'SQU' && g.prof === 'DED' && (g.drive === 'PWM' || g.freq >= 1000);
-  return model === 'ZT703S' && g.out && !pwm;
+  return gen.halvesScope && g.out && !pwm;
 }
 export const HALVED_NOTE = N_('Generator on: scope max sample rate is halved while it runs (the DAC shares the bus with the capture).');
 
 // Top of a Bode sweep: the sine limit, on the ZT706S also capped by the amplitude set.
-export const bodeMaxHz = (model: Model, volts: number, fw: string | undefined) =>
-  Math.min(genMaxHz(model, fw).SIN, MODELS[model].amplitude ? sineMaxAt(volts) : Infinity);
+export const bodeMaxHz = (gen: GenCaps, volts: number) => Math.min(gen.maxHz.SIN, gen.sineByAmp ? sineMaxAt(volts) : Infinity);
 
 // A Bode point's timebase: at least 4 periods on the 10 divisions.
-export const bodeTimebase = (f: number) => TIMEBASES.find((tb) => tb * 10 >= 4 / f) ?? TIMEBASES.at(-1)!;
+export const bodeTimebase = (f: number, timebases: number[]) => timebases.find((tb) => tb * 10 >= 4 / f) ?? timebases.at(-1)!;
 
 // Estimated sweep time (s), fitted on a ZT703S (0.21.14): per point the settle plus 3 records
 // (r = 10 × the timebase at 32 768 per channel), each arriving every 2r below 1 s and r + ~1.2 s above,
-// at least ~0.5 s of commands and transfer; the ZT706S module adds ~0.6 s per command.
+// at least ~0.5 s of commands and transfer; the ZT706S module adds ~0.6 s per command (gen.settleS).
 // Wi-Fi / Bluetooth (2048-sample points, ZT703S 0.22.20): records about one apart, 2.5 records + 0.2 s after
 // the settle (1 Hz 17.9 s, 13 Hz 1.7, ≥ 80 Hz 0.2–0.4; a 1 s record, 4 Hz, took 6.7 s: the meter's 1 s wait).
 // `tone` (WAV:TONE?, ZT703S 0.23.31 USB): the settle, then two records ~1.25 r apart and the short replies (1 Hz
 // 17.7 s, 4 Hz 3.8, 13 Hz 1.7, 30 Hz 0.77, 100 Hz 0.25), plus the panel's point commands, OUTP? and re-ranging
 // (~0.07 s: owner bench 100 Hz–223 kHz at 50 a decade, 168 points, ~45 s); wireless adds its round trips.
-export const bodeEta = (plan: number[], model: Model, via: LinkKind = 'usb', tone = false) => plan.reduce((s, f) => {
-  const r = 10 * bodeTimebase(f), settle = Math.max(0.08, 5 / f), usb = via === 'usb';
+export const bodeEta = (plan: number[], c: Pick<Caps, 'gen' | 'scope' | 'tone'>, via: LinkKind = 'usb') => plan.reduce((s, f) => {
+  const r = 10 * bodeTimebase(f, c.scope.timebases), tone = c.tone, settle = Math.max(0.08, 5 / f), usb = via === 'usb';
   const point = tone ? settle + 2.5 * r + (usb ? 0.17 : 0.4) : usb ? Math.max(0.5, settle + 3 * (r + Math.min(r, 1.2))) : settle + 2.5 * r + 0.2;
-  return s + point + (model === 'ZT706S' ? 0.6 : 0);
+  return s + point + c.gen.settleS;
 }, 0);
 
 // The Bode view shows a "slow signal" line on these points (they take ~3.5–24 s). Rounded like the

@@ -13,6 +13,7 @@ import { scopeDiff, trigDiff } from '../src/io/scopeSettings.ts';
 import { decDiff } from '../src/io/decoder.ts';
 import { FW, fwHas, TIMEBASES, type Model } from '../src/device.ts';
 import { useDev, type State } from '../src/store.ts';
+import { openoscCaps } from '../src/caps/openosc.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, distinct, fakePort, fakeSerial, grouped } from './fake-device.mts';
 
 const FILE = new URL('./trace.snapshot.txt', import.meta.url);
@@ -26,7 +27,7 @@ const CAP: Record<Model, string> = {
 const data = (s: State) => Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v !== 'function'));
 const fresh = structuredClone(data(useDev.getState()));
 const reset = (model: Model, fw: string, profile = 'DS1052') =>
-  useDev.setState({ ...structuredClone(fresh), model, idn: { model: profile, serial: 'T', fw }, profile, link: 'disconnected' } as Partial<State>);
+  useDev.setState({ ...structuredClone(fresh), model, idn: { model: profile, serial: 'T', fw }, caps: openoscCaps(model, fw, `MODEL=${model},${CAP[model]}`), profile, link: 'disconnected' } as Partial<State>);
 
 // --- connect: one USB session per mode on a meter that knows its board (CAP from 0.23, the SOUR:VOLT? probe before).
 async function session(model: Model, fw: string, mode: 'scope' | 'dmm' | 'gen'): Promise<string[]> {
@@ -51,7 +52,7 @@ async function session(model: Model, fw: string, mode: 'scope' | 'dmm' | 'gen'):
 // --- edit paths: pure, from the store as each device starts it.
 function edits(model: Model, fw: string): [string, string[]][] {
   reset(model, fw);
-  const s = useDev.getState(), sc = s.scope, qual = fwHas(fw, 'qualTrig');
+  const s = useDev.getState(), sc = s.scope, qual = fwHas(fw, 'qualTrig'), gen = s.caps.gen;
   const ch = (i: number, p: Partial<State['scope']['ch'][0]>) => sc.ch.map((c, j) => (i === j ? { ...c, ...p } : c)) as State['scope']['ch'];
   const out: [string, string[]][] = [
     ['scope ch2 on, 1x→10x, 500 mV', scopeDiff(sc, { ...sc, ch: ch(1, { on: true, probe: 10, vdivMv: 500 }) })],
@@ -63,12 +64,12 @@ function edits(model: Model, fw: string): [string, string[]][] {
     ['dmm func RES', dmmDiff(s.dmm, { ...s.dmm, func: 'RES' }, fwHas(fw, 'v022'))],
     ['dmm TEMP type J', dmmDiff(s.dmm, { ...s.dmm, func: 'TEMP', tcType: 'J' } as never, fwHas(fw, 'v022'))],
     ['dmm range, hold, rel, cj', dmmDiff(s.dmm, { ...s.dmm, auto: false, range: 2, hold: true, rel: true, cj: 25 } as never, fwHas(fw, 'v022'))],
-    ['gen sin 1 kHz → square 10 kHz, out', genDiff(s.gen, { ...s.gen, shape: 'SQU', freq: 10_000, out: true }, model)],
-    ['gen amp, duty, levels, drive', genDiff(s.gen, { ...s.gen, amp: 2.5, duty: 25, prof: 'CUST', low: 100, high: 3000, drive: 'PWM' }, model)],
-    ['gen → ARB → TRI', genDiff({ ...s.gen, shape: 'ARB' }, { ...s.gen, shape: 'TRI', freq: 500 }, model)],
-    ['bode toSine from ARB', toSine('ARB', model, 1000)],
+    ['gen sin 1 kHz → square 10 kHz, out', genDiff(s.gen, { ...s.gen, shape: 'SQU', freq: 10_000, out: true }, gen)],
+    ['gen amp, duty, levels, drive', genDiff(s.gen, { ...s.gen, amp: 2.5, duty: 25, prof: 'CUST', low: 100, high: 3000, drive: 'PWM' }, gen)],
+    ['gen → ARB → TRI', genDiff({ ...s.gen, shape: 'ARB' }, { ...s.gen, shape: 'TRI', freq: 500 }, gen)],
+    ['bode toSine from ARB', toSine('ARB', gen, 1000)],
     ['bode sweepScope', sweepScope(qual)],
-    ['bode genRestore square', genRestore({ ...s.gen, shape: 'SQU', freq: 2e6, out: true }, model)],
+    ['bode genRestore square', genRestore({ ...s.gen, shape: 'SQU', freq: 2e6, out: true }, gen)],
     ['bode scopeRestore', scopeRestore({ d1: '1', d2: '0', c1: 'DC', c2: 'AC', roll: '0', mdep: '131072', s1: '1', s2: '0.5', o1: '0', o2: '0', tb: '0.001', hoff: '0', src: 'CHAN1', slope: 'POS', nrej: '0', lev: '0.5', swe: 'AUTO', stat: 'TD', mode: qual ? 'EDGE' : '' } as unknown as Saved)],
     ['decoder UART → I2C', decDiff(s.dec as never, { ...(s.dec as object), prot: 'I2C' } as never)],
   ];

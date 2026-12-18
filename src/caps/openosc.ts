@@ -73,6 +73,7 @@ export function openoscCaps(model: Model, fw: string | undefined, capReply = '')
   return {
     board: model,
     firmware: `OpenOSC ${fw ?? '?'}`,
+    askFirmware: !has('min'),
     channels: m.channels,
     scope: scopeOf(model, m, fw, has),
     gen: genOf(model, m, fw),
