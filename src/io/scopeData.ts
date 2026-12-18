@@ -1,9 +1,9 @@
 // The scope's data outside React: the frames shown, readouts, references, the record history and its subscription.
 import { mathFrame, trigShift, type Frame, type MathOp, type Refs, xyPair } from '../frame';
 import { measure, phaseDelay, type Meas, type MeasStat } from '../meas';
-import { mathShown, type State, useDev } from '../store';
+import { mathShown, onDecoder, type State, useDev } from '../store';
 import { get, set } from './core';
-import { isRolling, oneInput } from '../device';
+import { isHantek, isRolling, oneInput, ROLL_MODE_MIN } from '../device';
 import { newPersistence } from '../persist';
 import { refsFromCsv } from '../scopeCsv';
 
@@ -53,14 +53,24 @@ let historyKeyNow = '';
 
 export function clearHistory() {
   scopeData.history = [];
+  growing = 0;
   showHistory(0);
 }
+
+// hantek2xx2-fw, 100 ms/div and slower: a capture comes in parts, four a second, each with its own number and more
+// points than the one before (its docs/scpi.md, "Frames"), and the whole capture is read again until the next one
+// begins (seen on a 2C72). They are one record: the samples of the part kept last. Fewer samples: the next capture.
+let growing = 0;
 
 // The fresh record of a pass, kept as it is (each fetch's arrays are new); Y-T, not Roll.
 export function keepRecord(got: Frame[], fresh: boolean) {
   const key = historyKey();
   if (key !== historyKeyNow) { historyKeyNow = key; clearHistory(); }
   if (!fresh || get().xy || isRolling(get().scope)) return;
+  const samples = scopeData.record?.samples ?? 0, parts = isHantek(get().model) && get().scope.tb >= ROLL_MODE_MIN;
+  const more = parts && growing > 0 && samples >= growing;
+  growing = parts ? samples : 0;
+  if (more) scopeData.history.pop();
   scopeData.history.push(got.map(trigRelative));
   if (scopeData.history.length > HISTORY_N) scopeData.history.shift();
   if (get().scopeHistory) showHistory(0); // a new record (Run, Single, the meter's own keys): back to it
@@ -114,6 +124,6 @@ export const traceKey = () => ({ ...get().scope, sweep: '', xy: get().xy, math: 
 
 // A history frame is shown only while it can step (historyOn), in the Trace (Run, Single, Roll, the meter's keys end it).
 useDev.subscribe((s) => {
-  if (s.scopeHistory && (!historyOn(s) || s.mode !== 'scope' || s.workspace.scope === 'decoder')) showHistory(0);
+  if (s.scopeHistory && (!historyOn(s) || s.mode !== 'scope' || onDecoder(s))) showHistory(0);
 });
 

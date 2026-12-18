@@ -921,5 +921,22 @@
   "Large digits": "大数字",
   "Scaled": "缩放值",
   "Not a number: the value is unchanged.": "不是数字：值保持不变。",
-  "{v} is outside −100000 … 100000: unchanged.": "{v} 超出 −100000 … 100000：保持不变。"
+  "{v} is outside −100000 … 100000: unchanged.": "{v} 超出 −100000 … 100000：保持不变。",
+  "Show all serial ports": "显示所有串口",
+  "For Hantek 2C42, 2C72, 2D42 and 2D72 scopes with the hantek2xx2-fw firmware": "适用于运行 hantek2xx2-fw 固件的 Hantek 2C42、2C72、2D42 和 2D72 示波器",
+  "Not available on the Hantek scopes": "Hantek 示波器不支持此功能",
+  "0 to 2 V": "0 至 2 V",
+  "The test signal cannot be switched off": "测试信号无法关闭",
+  "The test signal is a square wave from 0 to 2 V. Its level can't be set.": "测试信号为 0 至 2 V 的方波，电平不可调。",
+  "Level as set on the scope": "电平以示波器上的设置为准",
+  "Set the amplitude and the offset on the scope: the panel does not change them yet.": "请在示波器上设置幅度和偏移：面板暂不支持更改。",
+  "Simulator": "模拟器",
+  "Connect to the simulator": "连接到模拟器",
+  "The virtual scope of the hantek2xx2-fw firmware, running on this computer. Start it with {command}": "在本机上运行的 hantek2xx2-fw 固件虚拟示波器。启动命令：{command}",
+  "the simulator closed the connection": "模拟器关闭了连接",
+  "no connection to the simulator. Start it and allow this page to access the local network if the browser asks": "无法连接模拟器。请启动它；如果浏览器询问，请允许此页面访问本地网络",
+  "no answer from the simulator. Close any other program connected to it": "模拟器没有响应。请关闭连接到它的其他程序",
+  "Roll works at 100 ms/div and slower": "滚动模式仅在 100 ms/div 及更慢时可用",
+  "↑↓ Both": "↑↓ 双沿",
+  "SYST:REM: more frames a second. The scope locks its keys and stops drawing the traces": "SYST:REM：每秒帧数更多。示波器会锁定按键并停止绘制波形"
 }

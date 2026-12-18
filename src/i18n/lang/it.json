@@ -921,5 +921,22 @@
   "Large digits": "Cifre grandi",
   "Scaled": "Scalato",
   "Not a number: the value is unchanged.": "Non è un numero: il valore resta invariato.",
-  "{v} is outside −100000 … 100000: unchanged.": "{v} è fuori da −100000 … 100000: invariato."
+  "{v} is outside −100000 … 100000: unchanged.": "{v} è fuori da −100000 … 100000: invariato.",
+  "Show all serial ports": "Mostra tutte le porte seriali",
+  "For Hantek 2C42, 2C72, 2D42 and 2D72 scopes with the hantek2xx2-fw firmware": "Per gli oscilloscopi Hantek 2C42, 2C72, 2D42 e 2D72 con il firmware hantek2xx2-fw",
+  "Not available on the Hantek scopes": "Non disponibile sugli oscilloscopi Hantek",
+  "0 to 2 V": "da 0 a 2 V",
+  "The test signal cannot be switched off": "Il segnale di prova non può essere spento",
+  "The test signal is a square wave from 0 to 2 V. Its level can't be set.": "Il segnale di prova è un’onda quadra da 0 a 2 V. Il suo livello non è regolabile.",
+  "Level as set on the scope": "Livello impostato sull’oscilloscopio",
+  "Set the amplitude and the offset on the scope: the panel does not change them yet.": "Impostare ampiezza e offset sull’oscilloscopio: il pannello non li modifica ancora.",
+  "Simulator": "Simulatore",
+  "Connect to the simulator": "Connetti al simulatore",
+  "The virtual scope of the hantek2xx2-fw firmware, running on this computer. Start it with {command}": "L’oscilloscopio virtuale del firmware hantek2xx2-fw su questo computer. Si avvia con {command}",
+  "the simulator closed the connection": "il simulatore ha chiuso la connessione",
+  "no connection to the simulator. Start it and allow this page to access the local network if the browser asks": "nessuna connessione al simulatore. Avviarlo e consentire a questa pagina l’accesso alla rete locale se il browser lo chiede",
+  "no answer from the simulator. Close any other program connected to it": "nessuna risposta dal simulatore. Chiudere gli altri programmi collegati",
+  "Roll works at 100 ms/div and slower": "Roll funziona a 100 ms/div e più lento",
+  "↑↓ Both": "↑↓ Entrambi",
+  "SYST:REM: more frames a second. The scope locks its keys and stops drawing the traces": "SYST:REM: più fotogrammi al secondo. L’oscilloscopio blocca i tasti e non disegna più le tracce"
 }

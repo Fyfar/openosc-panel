@@ -3,7 +3,7 @@
 // The firmware answers one command at a time from a 256-byte reply buffer, so everything
 // goes through one FIFO chain. Replies are text lines or IEEE 488.2 `#<n><len>` blocks.
 
-import type { LinkKind } from './device';
+import { isIdn, type LinkKind } from './device';
 import { t } from './i18n';
 
 const enc = new TextEncoder();
@@ -297,7 +297,7 @@ export class Link {
   }
 
   // A reply that arrives after its query timed out would answer the next query, and every later
-  // one, shifted by one. So: ask *IDN? and skip whatever comes first until the OpenOSC answer.
+  // one, shifted by one. So: ask *IDN? and skip whatever comes first until an answer to it.
   // Then a mark of this try's own (*ESE, unused by the panel, 0.20+), sent once an *IDN? answer is in (not
   // with it: the parser's 4-line queue may still hold the failed batch): over a stalled link an earlier try's
   // answer lands late, and taken for this one's it would leave one reply over for good.
@@ -321,7 +321,7 @@ export class Link {
     for (let marked = false; ;) {
       const r = await this.next(Math.max(1, end - performance.now()));
       if (idn && r.text === mark) return idn;
-      idn = r.text?.startsWith('OpenOSC') ? r.text : null;
+      idn = isIdn(r.text) ? r.text! : null;
       if (!idn || marked) continue;
       marked = true;
       end = performance.now() + 1000;

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, WORKSPACES, XY_TB_MAX, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
+import { fwHas, ONE_INPUT, oneInput, SIGNAL_NONE, workspaceBlocker, WORKSPACES, XY_TB_MAX, type Coupling, type Slope, type Idn, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
 import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
 import { emptyStats, type DmmStats } from './stats';
 import { IMP_R, type BodePt } from './bodeMath';
@@ -32,12 +32,12 @@ type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching' | 're
 
 // offsetDiv: where the meter draws the channel. shiftDiv: the part of it that is the meter's own Display → Position,
 // which CHAN:OFFS neither reports nor sets (CHAN:OFFS = offsetDiv − shiftDiv).
-export type Channel = { on: boolean; coup: 'DC' | 'AC'; probe: number; vdivMv: number; offsetDiv: number; shiftDiv: number };
+export type Channel = { on: boolean; coup: Coupling; probe: number; vdivMv: number; offsetDiv: number; shiftDiv: number };
 type Sweep = 'AUTO' | 'NORM' | 'SING';
 // slope: also the qualified types' polarity (one firmware field). level: Edge and Pulse; lvLow/lvHigh:
 // the Runt and Rise/fall band (volts); tLow/tUpp: time limits (seconds).
 export type ScopeTrig = {
-  type: TrigType; src: 1 | 2; slope: 'POS' | 'NEG'; level: number; nrej: boolean; pos: number;
+  type: TrigType; src: 1 | 2; slope: Slope; level: number; nrej: boolean; pos: number;
   when: TrigWhen; tLow: number; tUpp: number; lvLow: number; lvHigh: number;
 };
 export const CURSOR_MODES = ['OFF', 'T', 'V', 'TV'] as const; // the device's Off / Time / Level / Time+Level
@@ -71,7 +71,9 @@ export type State = {
   link: LinkState;
   error: string | null;
   errors: number;
-  idn: { model: string; serial: string; fw: string } | null;
+  idn: Idn | null;
+  allPorts: boolean; // connect card: offer every serial port, not only OpenOSC's (io/ports.ts)
+  fastScope: boolean; // Hantek: SYST:REM while the panel shows the scope (io/index.ts scopeRemote)
   fwWarn: string | null; // firmware below FW.min or unreadable ('' then): connect waits for answerFw
   model: Model; // detected on connect (SOUR:VOLT? exists on ZT706S only)
   tone: boolean; // SYST:CAP? DATA lists TONE: Bode points measured by WAV:TONE? (bve#614)
@@ -81,7 +83,7 @@ export type State = {
   loopSet: LoopSet | null; // the meter's 4-20 mA loop settings, read while in the loop; null: unread; fresh per link
   loopNames: LoopNames | null; // the meter's preset and unit names for them; fresh per link
   signal: Signal; // the Wireless Module's level and the panel's warning (0.23 level, Wi-Fi/BLE); fresh per link
-  par: boolean; // SYST:PAR on (0.22 level): the meter serves scope and DMM in this session, whatever `profile`
+  par: boolean; // SYST:PAR on (0.22 level; hantek2xx2-fw always): the meter serves scope and DMM in this session, whatever `profile`
   mode: Mode;
   remote: boolean;
   console: boolean;
@@ -166,11 +168,12 @@ export type State = {
   scope: {
     sweep: Sweep;
     ch: [Channel, Channel];
-    tb: number; // index into TIMEBASES
+    tb: number; // s/div
     hoff: number; // seconds, time at screen centre
     trig: ScopeTrig;
     mdepth: number;
     roll: boolean;
+    rollMode: boolean; // Roll is a display mode of its own (isRolling)
     interleave: 'OFF' | 'ON' | 'AUTO'; // AUTO: the firmware's rule (both boards, measured ZT703S 0.21.9)
     reduction: Reduction; // the meter's Display → Samples (FW.mean); PEAK below it
   };
@@ -207,6 +210,11 @@ export function mathBlocker(st: Pick<State, 'model' | 'scope' | 'idn'>): string 
 }
 export const mathShown = (st: State) => st.math.op !== 'OFF' && !mathBlocker(st);
 
+// The Scope's Decoder workspace is the one on screen. Saved for another meter it is not: a Hantek shows the Trace
+// (App.tsx), and its loop must read the trace.
+export const onDecoder = (st: Pick<State, 'workspace' | 'model' | 'idn'>) =>
+  st.workspace.scope === 'decoder' && !workspaceBlocker('decoder', st.model, st.idn?.fw);
+
 // View-only: no SCPI, no loop restart, no profile change; the instrument's loop reads it each pass.
 export const setWorkspace = <M extends Mode>(mode: M, id: (typeof WORKSPACES)[M][number]['id']) =>
   useDev.setState((s) => ({ workspace: { ...s.workspace, [mode]: id } }));
@@ -216,6 +224,8 @@ export const useDev = create<State>((set) => ({
   error: null,
   errors: 0,
   idn: null,
+  allPorts: false,
+  fastScope: true,
   fwWarn: null,
   model: 'ZT703S',
   tone: false,
@@ -290,11 +300,12 @@ export const useDev = create<State>((set) => ({
       { on: true, coup: 'DC', probe: 1, vdivMv: 1000, offsetDiv: 0, shiftDiv: 0 },
       { on: false, coup: 'DC', probe: 1, vdivMv: 1000, offsetDiv: 0, shiftDiv: 0 },
     ],
-    tb: 15,
+    tb: 1e-3,
     hoff: 0,
     trig: { type: 'EDGE', src: 1, slope: 'POS', level: 0, nrej: false, pos: 50, when: 'GRE', tLow: 1e-6, tUpp: 1e-5, lvLow: 0, lvHigh: 0 },
     mdepth: 131072,
     roll: false,
+    rollMode: false,
     interleave: 'OFF',
     reduction: 'PEAK',
   },

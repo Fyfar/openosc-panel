@@ -1,5 +1,5 @@
 // Multimeter: config read/write, reading poll loop and parsing. The logging rules are in ../dmmlog.
-import { fwHas, HOLD_MODES, LINK_LABEL, type DmmFunc, type VoltWarn } from '../device';
+import { fwHas, HOLD_MODES, linkLabel, type DmmFunc, type VoltWarn } from '../device';
 import { clearLog, dmmCsvParts, logReading, measuredAs, nativeTc, recChanged, shownFunc } from '../dmmlog';
 import { TEST_CSV_HEADER, testCsvLine, testReading } from '../dmmtest';
 import { emptyStats } from '../stats';
@@ -81,6 +81,8 @@ function funcFromDevice(s: string, ranges: number[]): DmmFunc | null {
     VOLT: small ? 'MVDC' : 'VDC', 'VOLT AC': small ? 'MVAC' : 'VAC',
     CURR: small ? 'MADC' : 'ADC', 'CURR AC': small ? 'MAAC' : 'AAC',
     RES: 'RES', CONT: 'CONT', DIOD: 'DIOD', CAP: 'CAP', TEMP: 'TEMP', LOOP: 'LOOP',
+    // hantek2xx2-fw answers the function as in its CONF command (its docs/scpi.md).
+    'VOLT:DC': 'VDC', 'VOLT:AC': 'VAC', 'MVOL:DC': 'MVDC', 'CURR:DC': 'ADC', 'CURR:AC': 'AAC', 'MCUR:DC': 'MADC', 'MCUR:AC': 'MAAC',
   };
   return map[f] ?? null;
 }
@@ -144,7 +146,7 @@ export async function dmmLoop(id: number) {
       p.cfgDue = 0; // a query timed out (Link has resynced): re-read the config, keep polling
     }
     if (now() - p.winT > 2000) {
-      set({ stats: t('{link} · {rate} readings/s · errors {errors}', { link: LINK_LABEL[link.kind], rate: ((p.n * 1000) / (now() - p.winT)).toFixed(1), errors: get().errors }) });
+      set({ stats: t('{link} · {rate} readings/s · errors {errors}', { link: linkLabel(link.kind), rate: ((p.n * 1000) / (now() - p.winT)).toFixed(1), errors: get().errors }) });
       p.n = 0; p.winT = now();
     }
     if (!waited) await sleep(100); // DMM queries cost ~0.5 ms; the meter chip gives ~3 readings/s

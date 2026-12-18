@@ -1,13 +1,13 @@
 import { clsx } from 'clsx';
 import {
   Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
+  Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X, MonitorPlay
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FW, fwHas, genSummary, workspaceBlocker, LINK_LABEL, MODELS, NO_BODE, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
+import { FW, fwHas, genSummary, workspaceBlocker, linkLabel, bodeBlocker, isHantek, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace, isWireless } from './device';
 import * as io from './io';
-import { choicesAt, here, linksAt, onModule } from './transports';
+import { choicesAt, here, linksAt, onModule, simCommand } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
 import { setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { setTheme } from './theme';
@@ -89,7 +89,7 @@ export function App() {
 }
 
 function Header() {
-  const { mode, remote, set, console: con } = useDev(useShallow((s) => ({ mode: s.mode, remote: s.remote, set: s.set, console: s.console })));
+  const { mode, remote, set, console: con, fast } = useDev(useShallow((s) => ({ mode: s.mode, remote: s.remote, set: s.set, console: s.console, fast: isHantek(s.model) && s.mode === 'scope' })));
   const gen = useDev((s) => s.gen);
 
   return (
@@ -111,11 +111,9 @@ function Header() {
       )}
 
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <span className="flex items-center gap-1.5 rounded border border-amber/40 px-2 py-0.5 text-xs font-medium text-amber" title={t('USB ground is tied to probe ground. Never measure mains while tethered.')}>
-          <ShieldAlert size={13} /> <span className="whitespace-nowrap max-sm:hidden">{t('Not isolated')}</span>
-        </span>
+        <NotIsolated />
         <LinkStatus />
-        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={t('SYST:REM — lock the device keys')}>
+        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={fast ? t('SYST:REM: more frames a second. The scope locks its keys and stops drawing the traces') : t('SYST:REM — lock the device keys')}>
           {remote ? <Lock size={13} /> : <LockOpen size={13} />} {remote ? t('Keys locked') : t('Keys unlocked')}
         </Btn>
         <Btn onClick={() => set({ shot: true })} title={t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>
@@ -133,13 +131,13 @@ function ModeTabs() {
   return (
     <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t('Instrument')}>
       {TABS.map((tab) => {
-        const none = tab.id === 'bode' && !MODELS[model].bode;
+        const none = tab.id === 'bode' ? bodeBlocker(model) : null;
         return (
           <button
             key={tab.id}
             onClick={() => void io.setMode(tab.id)}
-            disabled={lease !== null || none}
-            title={none ? NO_BODE : undefined}
+            disabled={lease !== null || none !== null}
+            title={none ?? undefined}
             aria-current={mode === tab.id}
             aria-label={t(tab.label)}
             className={clsx(
@@ -158,27 +156,27 @@ function ModeTabs() {
 
 function LinkStatus() {
   const { link, idn, model, profile } = useDev(useShallow((s) => ({
-    link: s.link, idn: s.idn, model: s.model, profile: s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile,
+    link: s.link, idn: s.idn, model: s.model, profile: s.idn?.build ? '' : s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile,
   })));
   const up = link === 'connected';
   return (
     <span className="flex items-center gap-1.5 text-xs">
       <span className={clsx('h-2 w-2 rounded-full', up ? 'bg-success' : 'animate-pulse bg-amber')} />
       <span className={up ? 'text-success' : 'text-amber'}>{up ? t('Connected') : t('Re-enumerating…')}</span>
-      <span className="text-muted max-md:hidden" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>{model} · OpenOSC {idn?.fw ?? '?'} · {profile}</span>
+      <span className="text-muted max-md:hidden" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>{idn?.build ? `${idn.model} · hantek2xx2-fw ${idn.build}` : `${model} · OpenOSC ${idn?.fw ?? '?'} · ${profile}`}</span>
     </span>
   );
 }
 
 function MoreMenu() {
-  const fw = useDev((s) => s.idn?.fw), lease = useDev((s) => s.lease), mode = useDev((s) => s.mode);
+  const fw = useDev((s) => s.idn?.fw), lease = useDev((s) => s.lease), mode = useDev((s) => s.mode), hantek = useDev((s) => isHantek(s.model));
   return (
     <Menu id="more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-60 text-sm">
       <MenuItem onClick={() => void io.deviceInfo()}><Info size={14} /> {t('Device info & diagnostics')}</MenuItem>
-      {fwHas(fw, 'desktop')
+      {hantek ? null : fwHas(fw, 'desktop')
         ? <MenuItem disabled={lease !== null} onClick={() => void io.openFiles()}><FolderOpen size={14} /> {t('Files (screenshots, logs…)')}</MenuItem>
         : <MenuItem disabled><FolderOpen size={14} /> {t('Files: needs firmware {fw}', { fw: FW.desktop })}</MenuItem>}
-      {mode === 'scope' && (!fwHas(fw, 'cal')
+      {mode === 'scope' && !hantek && (!fwHas(fw, 'cal')
         ? <MenuItem disabled><Ruler size={14} /> {t('Scope calibration: needs firmware {fw}', { fw: FW.cal })}</MenuItem>
         : <MenuItem disabled={lease !== null} onClick={() => void io.openCal()}><Ruler size={14} /> {t('Scope calibration')}</MenuItem>)}
       <MenuItem danger onClick={() => void io.disconnect()}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
@@ -282,11 +280,21 @@ function SwitchingOverlay({ reconnecting }: { reconnecting: boolean }) {
               ? t('Mode changed on the device or it restarted · waiting up to {s} s', { s: reconnectMs(via) / 1000 })
               : via === 'usb'
                 ? t('{from} → {to} · USB re-enumerates, ~{s} s', { from: profile, to: profile === 'DS1052' ? 'XDM1041' : 'DS1052', s: (SWITCH_MS / 1000).toFixed(1) })
-                : t('{from} → {to} · over {link}, ~{s} s', { from: profile, to: profile === 'DS1052' ? 'XDM1041' : 'DS1052', link: LINK_LABEL[via], s: (SWITCH_MS / 1000).toFixed(1) })}
+                : t('{from} → {to} · over {link}, ~{s} s', { from: profile, to: profile === 'DS1052' ? 'XDM1041' : 'DS1052', link: linkLabel(via), s: (SWITCH_MS / 1000).toFixed(1) })}
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+// The simulator has no probe ground.
+function NotIsolated() {
+  if (useDev((s) => s.via) === 'sim') return null;
+  return (
+    <span className="flex items-center gap-1.5 rounded border border-amber/40 px-2 py-0.5 text-xs font-medium text-amber" title={t('USB ground is tied to probe ground. Never measure mains while tethered.')}>
+      <ShieldAlert size={13} /> <span className="whitespace-nowrap max-sm:hidden">{t('Not isolated')}</span>
+    </span>
   );
 }
 
@@ -301,10 +309,10 @@ function StatusBar() {
   const dbm = useDev((s) => s.signal.dbm);
   return (
     <footer className="flex items-center justify-between border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
-      <span>{stats || LINK_LABEL[via]}</span>
+      <span>{stats || linkLabel(via)}</span>
       <span className="flex items-center gap-3">
-        {via !== 'usb' && dbm !== null && <span className={SIGNAL_TONE[signalQuality(dbm)]} title={t('{link} signal at the Wireless Module', { link: LINK_LABEL[via] })}>{LINK_LABEL[via]} {signalText(dbm)}</span>}
-        <span className="max-sm:hidden">{idn ? `${model} ${idn.serial.slice(-8)}` : ''} · {t('panel v{version}', { version: version.trim() })}</span>
+        {isWireless(via) && dbm !== null && <span className={SIGNAL_TONE[signalQuality(dbm)]} title={t('{link} signal at the Wireless Module', { link: linkLabel(via) })}>{linkLabel(via)} {signalText(dbm)}</span>}
+        <span className="max-sm:hidden">{idn ? `${idn.build ? idn.model : model} ${idn.serial.slice(-8)}` : ''} · {t('panel v{version}', { version: version.trim() })}</span>
         <a href="https://github.com/Fyfar/openosc-panel#support" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-fg">
           <Heart size={11} /> {t('Support')}
         </a>
@@ -365,7 +373,7 @@ function UpdateToast() {
   );
 }
 
-const LINK_ICON = { usb: Usb, ble: Bluetooth, wifi: Wifi } satisfies Record<LinkKind, unknown>;
+const LINK_ICON = { usb: Usb, ble: Bluetooth, wifi: Wifi, sim: MonitorPlay } satisfies Record<LinkKind, unknown>;
 const MODULE_PANEL = 'http://openosc.local/panel/';
 const PAGES_PANEL = 'https://fyfar.github.io/openosc-panel/';
 
@@ -394,7 +402,7 @@ function ConnectScreen() {
               onChange={setKind}
               options={choices.map((k) => {
                 const I = LINK_ICON[k];
-                return { id: k, label: <span className="flex items-center gap-1.5"><I size={13} /> {LINK_LABEL[k]}</span>, disabled: link === 'connecting' };
+                return { id: k, label: <span className="flex items-center gap-1.5"><I size={13} /> {linkLabel(k)}</span>, disabled: link === 'connecting' };
               })}
             />
           )}
@@ -405,13 +413,14 @@ function ConnectScreen() {
               <span>{rich(t("The USB port is <b>not isolated</b>. Probe ground is tied to your computer's ground. Never measure mains while the cable is connected."))}</span>
             </div>
           )}
+          {kind === 'usb' && <AllPorts disabled={link === 'connecting'} />}
           {kind && Icon && (
             <Btn tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => (away ? location.assign(MODULE_PANEL) : void io.connect(kind))} disabled={link === 'connecting'}>
               {link === 'connecting' ? <><Loader2 size={15} className="animate-spin" /> {t('Connecting…')}</>
-                : <><Icon size={15} /> {away ? t('Open the Wi-Fi panel') : t('Connect over {link}', { link: LINK_LABEL[kind] })}</>}
+                : <><Icon size={15} /> {away ? t('Open the Wi-Fi panel') : kind === 'sim' ? t('Connect to the simulator') : t('Connect over {link}', { link: linkLabel(kind) })}</>}
             </Btn>
           )}
-          {!links.length && (
+          {!links.some((k) => k !== 'sim') && (
             <p className="mt-4 text-xs text-muted">
               {t('This browser has neither Web Serial nor Web Bluetooth: use Chrome, Edge or Opera on a desktop for USB and Bluetooth.')}
             </p>
@@ -423,7 +432,28 @@ function ConnectScreen() {
   );
 }
 
+// Ports of firmware without USB IDs of its own (io/ports.ts): the browser's chooser then lists every serial port.
+function AllPorts({ disabled }: { disabled: boolean }) {
+  const all = useDev((s) => s.allPorts);
+  return (
+    <label className="mt-4 flex items-start gap-2 text-sm">
+      <input type="checkbox" className="mt-1 shrink-0 accent-accent" checked={all} disabled={disabled} onChange={(e) => useDev.setState({ allPorts: e.target.checked })} />
+      <span>
+        {t('Show all serial ports')}
+        <span className="block text-xs text-muted">{t('For Hantek 2C42, 2C72, 2D42 and 2D72 scopes with the hantek2xx2-fw firmware')}</span>
+      </span>
+    </label>
+  );
+}
+
 function Checklist({ kind, away }: { kind: LinkKind; away: boolean }) {
+  if (kind === 'sim') {
+    return (
+      <p className="mt-4 text-sm">
+        {rich(t('The virtual scope of the hantek2xx2-fw firmware, running on this computer. Start it with {command}'), { command: <code className="text-muted">{simCommand(location.origin)}</code> })}
+      </p>
+    );
+  }
   const items = kind === 'usb'
     ? [rich(t('USB enabled: {path}'), { path: <span className="text-muted">{t('Settings → Files & USB')}</span> }), t('Performance profile 200/100 (USB is off in faster profiles)')]
     : kind === 'wifi'

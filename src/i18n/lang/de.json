@@ -921,5 +921,22 @@
   "Large digits": "Große Ziffern",
   "Scaled": "Skaliert",
   "Not a number: the value is unchanged.": "Keine Zahl: der Wert bleibt unverändert.",
-  "{v} is outside −100000 … 100000: unchanged.": "{v} liegt außerhalb von −100000 … 100000: unverändert."
+  "{v} is outside −100000 … 100000: unchanged.": "{v} liegt außerhalb von −100000 … 100000: unverändert.",
+  "Show all serial ports": "Alle seriellen Ports anzeigen",
+  "For Hantek 2C42, 2C72, 2D42 and 2D72 scopes with the hantek2xx2-fw firmware": "Für die Oszilloskope Hantek 2C42, 2C72, 2D42 und 2D72 mit der Firmware hantek2xx2-fw",
+  "Not available on the Hantek scopes": "Auf den Hantek-Oszilloskopen nicht verfügbar",
+  "0 to 2 V": "0 bis 2 V",
+  "The test signal cannot be switched off": "Das Testsignal lässt sich nicht ausschalten",
+  "The test signal is a square wave from 0 to 2 V. Its level can't be set.": "Das Testsignal ist ein Rechteck von 0 bis 2 V. Sein Pegel ist nicht einstellbar.",
+  "Level as set on the scope": "Pegel wie am Oszilloskop eingestellt",
+  "Set the amplitude and the offset on the scope: the panel does not change them yet.": "Amplitude und Offset am Oszilloskop einstellen: Das Panel ändert sie noch nicht.",
+  "Simulator": "Simulator",
+  "Connect to the simulator": "Mit dem Simulator verbinden",
+  "The virtual scope of the hantek2xx2-fw firmware, running on this computer. Start it with {command}": "Das virtuelle Oszilloskop der Firmware hantek2xx2-fw auf diesem Computer. Starten mit {command}",
+  "the simulator closed the connection": "der Simulator hat die Verbindung geschlossen",
+  "no connection to the simulator. Start it and allow this page to access the local network if the browser asks": "keine Verbindung zum Simulator. Starten Sie ihn und erlauben Sie dieser Seite den Zugriff auf das lokale Netzwerk, falls der Browser fragt",
+  "no answer from the simulator. Close any other program connected to it": "keine Antwort vom Simulator. Schließen Sie andere Programme, die mit ihm verbunden sind",
+  "Roll works at 100 ms/div and slower": "Roll funktioniert ab 100 ms/div und langsamer",
+  "↑↓ Both": "↑↓ Beide",
+  "SYST:REM: more frames a second. The scope locks its keys and stops drawing the traces": "SYST:REM: mehr Bilder pro Sekunde. Das Oszilloskop sperrt seine Tasten und zeichnet keine Kurven mehr"
 }

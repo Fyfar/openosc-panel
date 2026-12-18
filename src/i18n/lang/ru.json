@@ -921,5 +921,22 @@
   "Large digits": "Крупные цифры",
   "Scaled": "Масштабированное",
   "Not a number: the value is unchanged.": "Не число: значение не изменено.",
-  "{v} is outside −100000 … 100000: unchanged.": "{v} вне диапазона −100000 … 100000: не изменено."
+  "{v} is outside −100000 … 100000: unchanged.": "{v} вне диапазона −100000 … 100000: не изменено.",
+  "Show all serial ports": "Показать все порты",
+  "For Hantek 2C42, 2C72, 2D42 and 2D72 scopes with the hantek2xx2-fw firmware": "Для осциллографов Hantek 2C42, 2C72, 2D42 и 2D72 с прошивкой hantek2xx2-fw",
+  "Not available on the Hantek scopes": "Недоступно на осциллографах Hantek",
+  "0 to 2 V": "0–2 В",
+  "The test signal cannot be switched off": "Тестовый сигнал нельзя выключить",
+  "The test signal is a square wave from 0 to 2 V. Its level can't be set.": "Тестовый сигнал — меандр от 0 до 2 В. Его уровень не регулируется.",
+  "Level as set on the scope": "Уровень задан на приборе",
+  "Set the amplitude and the offset on the scope: the panel does not change them yet.": "Амплитуду и смещение задавайте на приборе: панель их пока не меняет.",
+  "Simulator": "Симулятор",
+  "Connect to the simulator": "Подключиться к симулятору",
+  "The virtual scope of the hantek2xx2-fw firmware, running on this computer. Start it with {command}": "Виртуальный осциллограф прошивки hantek2xx2-fw на этом компьютере. Запуск: {command}",
+  "the simulator closed the connection": "симулятор закрыл соединение",
+  "no connection to the simulator. Start it and allow this page to access the local network if the browser asks": "нет соединения с симулятором. Запустите его и разрешите странице доступ к локальной сети, если браузер спросит",
+  "no answer from the simulator. Close any other program connected to it": "симулятор не отвечает. Закройте другие подключённые к нему программы",
+  "Roll works at 100 ms/div and slower": "Прокрутка работает от 100 мс/дел и медленнее",
+  "↑↓ Both": "↑↓ Оба",
+  "SYST:REM: more frames a second. The scope locks its keys and stops drawing the traces": "SYST:REM: больше кадров в секунду. Прибор блокирует свои кнопки и перестаёт рисовать сигнал"
 }

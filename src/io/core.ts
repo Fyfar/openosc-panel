@@ -1,6 +1,6 @@
 // Shared I/O plumbing: the one Link, command batches with error check, device → store
 // without echo, and loop control. Instrument modules build on this; index.ts wires them up.
-import { fwHas, type Profile } from '../device';
+import { fwHas, type Profile, isWireless } from '../device';
 import { t } from '../i18n';
 import { NOTES, tone, type Alert } from '../tone';
 import { headOf, Link, type Line } from '../link';
@@ -35,7 +35,7 @@ export function fail(msg: string) {
 // The default wait: wireless links stall 2–6 s at times (module), where 3 s failed edits the meter had applied.
 // A caller's own timeout stands (Disconnect's quick decoder off).
 const isGen = (c: Line) => /^(SOUR|OUTP)/i.test(headOf(c)) && !headOf(c).includes('?');
-const ctlMs = () => (link.kind === 'usb' ? 3000 : 6000);
+const ctlMs = () => (isWireless(link.kind) ? 6000 : 3000);
 export async function ctl(cmds: Line[], timeout = ctlMs(), quiet = false): Promise<string | null> {
   if (link.closed) return t('not connected');
   if (cmds.some(isGen)) timeout = Math.max(timeout, 8000);

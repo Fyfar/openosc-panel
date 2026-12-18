@@ -263,7 +263,7 @@ function fakeBode() {
   const dev = tableDevice(setting, wave, cfg);
   return { dev, st };
 }
-async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 15, fw = '0.21.14', kind: 'usb' | 'wifi' = 'usb', tone = false) {
+async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 1e-3, fw = '0.21.14', kind: 'usb' | 'wifi' = 'usb', tone = false) {
   const { dev, st } = fakeBode();
   setup(st);
   useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, model: 'ZT703S', profile: 'DS1052', error: null, tone });
@@ -281,7 +281,7 @@ async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, s
 // WAV:TONE? (SYST:CAP? DATA lists TONE): one reply a point, no record read, at the requested frequency; CH2 ranged
 // from its peak codes. Flag 128 (no calibration) measures from records from then on; flag 8 (weak CH2) skips.
 for (const kind of ['usb', 'wifi'] as const) {
-  const r = await runBode(() => {}, 15, '0.23.31', kind, true);
+  const r = await runBode(() => {}, 1e-3, '0.23.31', kind, true);
   assert.equal(r.points.length, 3, `${kind} tone points: ${JSON.stringify(r.points)} ${r.error}`);
   for (const p of r.points) { near(p.db, -6.02, 0.01, 'tone gain'); near(p.ph, -45, 0.01, 'tone phase'); }
   bodePlan(1000, 10_000, 2).forEach((f, i) => assert.equal(r.points[i].f, f, 'tone point at the requested (plan) frequency'));
@@ -289,20 +289,20 @@ for (const kind of ['usb', 'wifi'] as const) {
   assert.ok(r.sent.includes('CHAN2:SCAL 0.5'), `${kind}: CH2 (12.5 codes = 1 div p-p at 1 V/div) ranged down from the tone`);
 }
 {
-  const r = await runBode((st) => (st.toneFlags = 128), 15, '0.23.31', 'usb', true);
+  const r = await runBode((st) => (st.toneFlags = 128), 1e-3, '0.23.31', 'usb', true);
   assert.equal(r.points.length, 3, `uncalibrated: ${JSON.stringify(r.points)} ${r.error}`);
   near(r.points[0].f, 1001, 0.1, 'uncalibrated: measured from records, at the played frequency');
   const tones = r.sent.filter((c) => c.startsWith('WAV:TONE?'));
   assert.ok(tones.length && tones.every((c) => c === 'WAV:TONE? 1000'), `flag 128 on the first point, then records only: ${tones.join()}`);
 }
 {
-  const r = await runBode((st) => (st.toneFlags = 8), 15, '0.23.31', 'usb', true);
+  const r = await runBode((st) => (st.toneFlags = 8), 1e-3, '0.23.31', 'usb', true);
   assert.equal(r.points.length, 0, 'weak CH2 on every point: all skipped');
   assert.ok(!r.sent.includes('WAV:DATA?'), 'flag 8 skips, never falls back to records');
 }
 // Over Wi-Fi / Bluetooth a point reads 2048 evenly spaced samples a channel, and still fits the same tone.
 {
-  const r = await runBode(() => {}, 15, '0.21.14', 'wifi');
+  const r = await runBode(() => {}, 1e-3, '0.21.14', 'wifi');
   assert.equal(r.points.length, 3, `Wi-Fi points: ${JSON.stringify(r.points)} ${r.error}`);
   for (const p of r.points) { near(p.db, -6.02, 0.1, 'Wi-Fi Bode gain'); near(p.ph, -45, 0.5, 'Wi-Fi Bode phase'); }
   const reads = r.sent.flatMap((c, i) => (c === 'WAV:DATA?' ? [r.sent.slice(0, i).findLast((x) => /^WAV:POIN \d/.test(x))] : []));
@@ -327,7 +327,7 @@ for (const kind of ['usb', 'wifi'] as const) {
   assert.equal(r.ats.at(-1), null, 'no point being measured after the sweep');
   [1000, 10 ** 3.5, 10_000].forEach((f, i) => near(r.ats[i] ?? NaN, f, 1e-6, 'point being measured, in plan order'));
 
-  const fast = await runBode((st) => (st.nanAt = 2), 6); // Scope screen last at 1 µs/div
+  const fast = await runBode((st) => (st.nanAt = 2), 1e-6); // Scope screen last at 1 µs/div
   assert.deepEqual(fast.points, r.points, 'the Scope screen\'s timebase changes nothing');
   // Impedance: its own result; the Sweep result stays, and the reverse.
   useDev.setState({ workspace: { bode: 'impedance' } });
@@ -345,7 +345,7 @@ for (const kind of ['usb', 'wifi'] as const) {
   }
 
   // 0.21.19 left in Runt: Edge before any channel change, Runt back after the channels and the level.
-  const runt = await runBode((st) => (st.nanAt = 2), 15, '0.21.19');
+  const runt = await runBode((st) => (st.nanAt = 2), 1e-3, '0.21.19');
   const setup = runt.sent.slice(0, runt.sent.indexOf('WAV:SNAP')), back = runt.sent.slice(runt.sent.lastIndexOf('WAV:SNAP'));
   const first = (list: string[], re: RegExp) => list.findIndex((c) => re.test(c));
   assert.ok(first(setup, /^TRIG:MODE EDGE$/) >= 0 && first(setup, /^TRIG:MODE EDGE$/) < first(setup, /^CHAN\d:(SCAL|OFFS) /), 'Edge before the first channel change');
@@ -354,16 +354,16 @@ for (const kind of ['usb', 'wifi'] as const) {
   assert.deepEqual(runt.points, r.points, 'same result as on 0.21.14');
   // A level the meter refuses on the way back (-222: off the restored channel's codes): a plain note, Runt and the run
   // state still restored after it.
-  const off = await runBode((st) => { st.nanAt = 2; st.levRefused = true; }, 15, '0.21.19');
+  const off = await runBode((st) => { st.nanAt = 2; st.levRefused = true; }, 1e-3, '0.21.19');
   const offBack = off.sent.slice(off.sent.lastIndexOf('WAV:SNAP'));
   assert.match(off.error ?? '', /Trigger level 1\.44375 V not restored/, 'the refused level is named');
   assert.deepEqual(off.points, r.points, 'the sweep itself unaffected');
   assert.ok(offBack.indexOf('TRIG:MODE RUNT') > offBack.indexOf('TRIG:EDGE:LEV 1.44375'), 'Runt still restored after a refused level');
   // Video set on the meter (0.22.11): the sweep runs on Edge and puts Video back.
-  const video = await runBode((st) => { st.nanAt = 2; st.mode = 'VID'; }, 15, '0.21.19');
+  const video = await runBode((st) => { st.nanAt = 2; st.mode = 'VID'; }, 1e-3, '0.21.19');
   assert.ok(video.sent.slice(video.sent.lastIndexOf('WAV:SNAP')).includes('TRIG:MODE VID'), 'Video restored after the sweep');
   // 0.22 level: the save read is WAV:SEQ?, ACQ:STAT?, ACQ:SETT?; the sweep and its restore are the same.
-  const g = await runBode((st) => (st.nanAt = 2), 15, '0.22.15');
+  const g = await runBode((st) => (st.nanAt = 2), 1e-3, '0.22.15');
   const restore = (sent: string[]) => sent.slice(sent.lastIndexOf('WAV:SNAP'));
   assert.ok(g.sent.includes('ACQ:STAT?') && g.sent.includes('ACQ:SETT?') && !g.sent.includes('CHAN1:COUP?'), 'grouped save read');
   // The generator read after it adds the AWG rate on the 0.22 level.
@@ -371,7 +371,7 @@ for (const kind of ['usb', 'wifi'] as const) {
   assert.ok(restore(g.sent).includes('SOUR:ARB:SRAT?') && !restore(runt.sent).includes('SOUR:ARB:SRAT?'), 'AWG rate read on 0.22 only');
   assert.deepEqual(g.points, r.points, 'same result');
   // A grouped read that fails: the single-query fallback reuses its WAV:SEQ? lease, never a second one.
-  const short = await runBode((st) => { st.nanAt = 2; st.shortSett = true; }, 15, '0.22.15');
+  const short = await runBode((st) => { st.nanAt = 2; st.shortSett = true; }, 1e-3, '0.22.15');
   const save = short.sent.slice(0, short.sent.indexOf('TRIG:MODE EDGE'));
   assert.ok(save.includes('CHAN1:COUP?') && save.filter((c) => c === 'WAV:SEQ?').length === 1, `one WAV:SEQ? before the fallback reads: ${save.join(' ')}`);
 }

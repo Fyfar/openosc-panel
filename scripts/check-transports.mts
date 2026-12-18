@@ -3,7 +3,7 @@
 import { assert, passed } from './assert.mts';
 import { Link, sleep } from '../src/link.ts';
 import { SIGNAL_NONE } from '../src/device.ts';
-import { blePipe, choicesAt, linksAt, type Place, wsPipe } from '../src/transports.ts';
+import { blePipe, choicesAt, linksAt, type Place, SIM_URL, simCommand, wsPipe } from '../src/transports.ts';
 import { link } from '../src/io/core.ts';
 import { connect, disconnect, setMode } from '../src/io/index.ts';
 import { useDev } from '../src/store.ts';
@@ -90,6 +90,13 @@ Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Fake
   FakeWS.asleep = true;
   await assert.rejects(wsPipe('ws://openosc.local:5026/scpi'), /no answer .* Wake it/, 'a silent module is not called busy');
   FakeWS.asleep = false;
+
+  const sim = await wsPipe(SIM_URL, 'sim');
+  assert.deepEqual([sim.kind, FakeWS.last.url], ['sim', 'ws://127.0.0.1:5025/scpi']);
+  await sim.close();
+  FakeWS.accept = false;
+  await assert.rejects(wsPipe(SIM_URL, 'sim'), /no connection to the simulator/);
+  FakeWS.accept = true;
 }
 
 // --- a fake GATT device with the Nordic UART Service ---------------------------------------------------
@@ -154,16 +161,18 @@ function fakeBle() {
 // --- which links a page offers (spec: Links offered by where the page runs) ----------------------------
 {
   const at = (p: Partial<Place>) => linksAt({ secure: false, http: false, dev: false, serial: false, bluetooth: false, ...p });
-  assert.deepEqual(at({ secure: true, serial: true, bluetooth: true }), ['usb', 'ble'], 'GitHub Pages in Chrome');
+  assert.deepEqual(at({ secure: true, serial: true, bluetooth: true }), ['usb', 'ble', 'sim'], 'GitHub Pages in Chrome');
   assert.deepEqual(at({ http: true }), ['wifi'], 'the module page in Safari');
   assert.deepEqual(at({ http: true, serial: true, bluetooth: true }), ['wifi'], 'the module page in Chrome: insecure, no USB/BLE');
-  assert.deepEqual(at({ secure: true, serial: true }), ['usb'], 'downloaded file in Firefox');
-  assert.deepEqual(at({ secure: true }), [], 'GitHub Pages in Safari');
-  assert.deepEqual(at({ secure: true, http: true, dev: true, serial: true, bluetooth: true }), ['usb', 'ble', 'wifi'], 'npm run dev');
+  assert.deepEqual(at({ secure: true, serial: true }), ['usb', 'sim'], 'downloaded file in Firefox');
+  assert.deepEqual(at({ secure: true }), ['sim'], 'GitHub Pages in Safari');
+  assert.deepEqual(at({ secure: true, http: true, dev: true, serial: true, bluetooth: true }), ['usb', 'ble', 'wifi', 'sim'], 'npm run dev');
   const choices = (p: Partial<Place>) => choicesAt({ secure: false, http: false, dev: false, serial: false, bluetooth: false, ...p });
-  assert.deepEqual(choices({ secure: true, serial: true, bluetooth: true }), ['usb', 'ble', 'wifi'], 'GitHub Pages in Chrome: Wi-Fi opens the module page');
-  assert.deepEqual(choices({ secure: true }), ['wifi'], 'GitHub Pages in Safari: Wi-Fi only');
+  assert.deepEqual(choices({ secure: true, serial: true, bluetooth: true }), ['usb', 'ble', 'wifi', 'sim'], 'GitHub Pages in Chrome: Wi-Fi opens the module page');
+  assert.deepEqual(choices({ secure: true }), ['wifi', 'sim'], 'GitHub Pages in Safari: no USB or Bluetooth, Wi-Fi first');
   assert.deepEqual(choices({ http: true }), ['wifi'], 'the module page: Wi-Fi once');
+  assert.deepEqual(['http://localhost:5173', 'http://127.0.0.1:4173', 'https://fyfar.github.io', 'https://example.com', 'file://', 'null'].map(simCommand),
+    ['cargo sim', 'cargo sim', 'cargo sim', 'cargo sim -- --origin https://example.com', 'cargo sim -- --origin null', 'cargo sim -- --origin null'], 'the simulator is told of a page it does not know');
 }
 
 // --- a meter behind the module: profile switches keep the socket, a key-press switch is followed ---------

@@ -1,9 +1,9 @@
 import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ampLimit, angleWidth, genHalvesScope, genLabel, genMaxHz, HALVED_NOTE, MODELS, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, SQUARE_ONLY, widthAngle, type Model, type ServoSpan, type Shape } from '../device';
+import { ampLimit, angleWidth, genHalvesScope, genLabel, genMaxHz, HALVED_NOTE, isHantek, MODELS, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, shapeBlocker, FIXED_LEVEL, widthAngle, type Model, type ServoSpan, type Shape } from '../device';
 import { clamp, fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
-import { t } from '../i18n';
+import { N_, t } from '../i18n';
 import { useDev, type State } from '../store';
 import { Btn, Panel, Row, Seg, SiField, Slider, Toggle, typingIn, SIDE, SPLIT } from '../ui';
 
@@ -81,7 +81,7 @@ export function Generator() {
                 key={s.id}
                 onClick={() => pickShape(s.id)}
                 disabled={!spec.maxHz[s.id]}
-                title={spec.maxHz[s.id] ? undefined : SQUARE_ONLY}
+                title={shapeBlocker(model, s.id) ?? undefined}
                 className={clsx(
                   'flex flex-col items-center gap-1.5 rounded-md border px-2 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
                   s.id === g.shape ? 'border-accent bg-accent/15 text-fg' : 'border-border bg-canvas text-muted hover:text-fg',
@@ -117,12 +117,16 @@ export function Generator() {
         <OutputPanel g={g} model={model} over={g.shape !== 'ARB' && g.freq > spec.maxHz[g.shape]} set={set} />
 
         {g.shape === 'SQU' && <SquarePanel g={g} model={model} set={set} />}
-        {spec.levels ? <LevelPanel g={g} set={set} /> : spec.amplitude ? <AmplitudePanel g={g} set={set} /> : <LogicLevelPanel />}
-        <ServoPanel g={g} set={set} />
+        {spec.levels ? <LevelPanel g={g} set={set} /> : spec.amplitude ? <AmplitudePanel g={g} set={set} /> : <FixedLevelPanel model={model} />}
+        {/* A servo's pulse is set in steps of 20 us, 0.1 % at 50 Hz: a Hantek's whole percents are 200 us apart. */}
+        {spec.duty.step <= 0.1 && <ServoPanel g={g} set={set} />}
 
-        <Panel title={t('Power-on')}>
-          <Toggle label={t('Restore output at power-on')} on={g.startup} onChange={(startup) => set({ startup })} />
-        </Panel>
+        {/* hantek2xx2-fw has no OUTP:STAR. */}
+        {!isHantek(model) && (
+          <Panel title={t('Power-on')}>
+            <Toggle label={t('Restore output at power-on')} on={g.startup} onChange={(startup) => set({ startup })} />
+          </Panel>
+        )}
       </aside>
     </div>
   );
@@ -191,7 +195,7 @@ function Preview({ g, model }: { g: Gen & { shape: Shape }; model: Model }) {
   const { levels, amplitude } = MODELS[model];
   const [lo, hi, label] = levels
     ? [g.low / 4095, g.high / 4095, t('DAC code {low} → {high}', { low: g.low, high: g.high })]
-    : amplitude ? [0, g.amp / 5, t('Amplitude {amp} V (nominal)', { amp: g.amp.toFixed(1) })] : [0, 0.6, t('Logic level, about 3 V')];
+    : amplitude ? [0, g.amp / 5, t('Amplitude {amp} V (nominal)', { amp: g.amp.toFixed(1) })] : [0, 0.6, t(FIXED_LEVEL[model]?.label ?? '')];
   const y = (v: number) => 170 - v * 160;
   return (
     <Panel title={t('Preview')} right={<span className="font-mono text-[11px] text-muted">{label}</span>}>
@@ -278,12 +282,16 @@ function LevelPanel({ g, set }: { g: Gen; set: SetGen }) {
   );
 }
 
+// A 2C42 or 2C72 has no generator: OUTP OFF is refused there (hantek2xx2-fw docs/scpi.md, "Test signal").
+const FIXED_OUTPUT = N_('The test signal cannot be switched off');
+
 function OutputPanel({ g, model, over, set }: { g: Gen; model: Model; over: boolean; set: SetGen }) {
   return (
     <Panel title={t('Output')}>
       <button
         onClick={() => set({ out: !g.out })}
-        disabled={over}
+        disabled={over || model === '2Cx2'}
+        title={model === '2Cx2' ? t(FIXED_OUTPUT) : undefined}
         className={clsx(
           'flex w-full items-center justify-center gap-2 rounded-lg border py-4 text-base font-bold transition-all disabled:opacity-40',
           g.out ? 'border-success bg-success/15 text-success shadow-[0_0_24px_color-mix(in_srgb,var(--color-success)_var(--glow-box),transparent)]' : 'border-border bg-canvas text-muted hover:text-fg',
@@ -316,13 +324,13 @@ function AmplitudePanel({ g, set }: { g: Gen; set: SetGen }) {
   );
 }
 
-// ZT702S: a square wave at a fixed logic level, nothing to set (SOUR:VOLT is refused with -241).
-function LogicLevelPanel() {
+// Nothing to set: on the ZT702S and the Hantek 2C, SOUR:VOLT is refused with -241.
+function FixedLevelPanel({ model }: { model: Model }) {
   return (
     <Panel title={t('Level')}>
       <p className="flex gap-1.5 text-[11px] text-muted">
         <Info size={13} className="shrink-0" />
-        {t("The ZT702S generator puts out a square wave at a fixed logic level of about 3 V. Its level can't be set.")}
+        {t(FIXED_LEVEL[model]?.note ?? '')}
       </p>
     </Panel>
   );

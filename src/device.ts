@@ -31,8 +31,12 @@ export const PROFILE_OF: Record<Mode, Profile | null> = {
 export const SWITCH_MS = 760; // measured scope⇄DMM SYST:MODE → *IDN? answered
 export const RECONNECT_MS = 5000; // how long a reconnect waits for the device; it returns in ~SWITCH_MS
 
-export type LinkKind = 'usb' | 'wifi' | 'ble';
-export const LINK_LABEL: Record<LinkKind, string> = { usb: 'USB', wifi: 'Wi-Fi', ble: 'Bluetooth' };
+// sim: hantek2xx2-fw's virtual scope on this computer.
+export type LinkKind = 'usb' | 'wifi' | 'ble' | 'sim';
+const LINK_LABEL: Record<LinkKind, string> = { usb: 'USB', wifi: 'Wi-Fi', ble: 'Bluetooth', sim: N_('Simulator') };
+export const linkLabel = (kind: LinkKind) => t(LINK_LABEL[kind]);
+// Through the Wireless Module: slow and with stalls. The simulator is as fast as USB.
+export const isWireless = (kind: LinkKind) => kind === 'wifi' || kind === 'ble';
 // SYST:WIRE:RSSI? (0.23 level): `wifi,ble,apClients`, dBm or NAN. The level of the link in use, null without one.
 export function rssiOf(reply: string, kind: LinkKind): number | null {
   const dbm = parseFloat(reply.split(',')[kind === 'ble' ? 1 : 0]); // not Number: '' would read 0 dBm
@@ -63,32 +67,44 @@ export function nextSignal(s: Signal, dbm: number | null, ms: number): Signal {
 
 // The warning while it shows, with the remedy that fits the link (TX power is a Wi-Fi setting); null otherwise.
 export function signalWarning(s: Signal, kind: LinkKind): string | null {
-  if (!s.warn || s.hidden || kind === 'usb') return null;
+  if (!s.warn || s.hidden || !isWireless(kind)) return null;
   const fix = kind === 'wifi'
     ? t('Move the meter closer to the router, or raise Wi-Fi TX power on the meter (Settings → Wireless Module).')
     : t('Move the meter closer to this computer.');
   return s.dbm === null
-    ? t('{link} link unstable: the panel may freeze or drop. {fix}', { link: LINK_LABEL[kind], fix })
-    : t('{link} link unstable ({dbm} dBm): the panel may freeze or drop. {fix}', { link: LINK_LABEL[kind], dbm: s.dbm, fix });
+    ? t('{link} link unstable: the panel may freeze or drop. {fix}', { link: linkLabel(kind), fix })
+    : t('{link} link unstable ({dbm} dBm): the panel may freeze or drop. {fix}', { link: linkLabel(kind), dbm: s.dbm, fix });
 }
 
 // The module's WebSocket answers 409 until TCP keepalive drops a half-open client: idle 15 s + 3 × 5 s
 // (OpenOSC src/esp32c3/main/scpi_websocket.cpp).
 export const reconnectMs = (kind: LinkKind) => (kind === 'wifi' ? 35_000 : RECONNECT_MS);
 
-export const TIMEBASES = [
+const TIMEBASES = [
   10e-9, 25e-9, 50e-9, 100e-9, 250e-9, 500e-9,
   1e-6, 2e-6, 5e-6, 10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6,
   1e-3, 2e-3, 5e-3, 10e-3, 20e-3, 50e-3, 100e-3, 200e-3, 500e-3,
   1, 2, 5, 10, 20,
 ];
 
+// hantek2xx2-fw (docs/scpi.md, SYST:CAP? TIMEBASE): 1-2-5 all the way.
+const TIMEBASES_HANTEK = [
+  5e-9, 10e-9, 20e-9, 50e-9, 100e-9, 200e-9, 500e-9,
+  1e-6, 2e-6, 5e-6, 10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6,
+  1e-3, 2e-3, 5e-3, 10e-3, 20e-3, 50e-3, 100e-3, 200e-3, 500e-3,
+  1, 2, 5, 10, 20, 50, 100, 200, 500,
+];
+
 // Roll runs with Auto sweep from 200 ms/div (wiki: Oscilloscope → Roll mode), Edge trigger only
-// (firmware request.hpp rolling(): a qualified type takes finite records).
-export const isRolling = (s: { roll: boolean; sweep: string; tb: number; trig: { type: string } }) =>
-  s.roll && s.sweep === 'AUTO' && TIMEBASES[s.tb] >= 0.2 && s.trig.type === 'EDGE';
+// (firmware request.hpp rolling(): a qualified type takes finite records). `rollMode`: Hantek, where Roll is a
+// display mode of its own, in any sweep from ROLL_MODE_MIN on.
+export const ROLL_MODE_MIN = 100e-3;
+type RollMode = { roll?: boolean; rollMode?: boolean; tb: number };
+export const inRollMode = (s: RollMode) => !!s.roll && !!s.rollMode && s.tb >= ROLL_MODE_MIN;
+export const isRolling = (s: RollMode & { sweep: string; trig: { type: string } }) =>
+  (s.rollMode ? inRollMode(s) : !!s.roll && s.sweep === 'AUTO' && s.tb >= 0.2 && s.trig.type === 'EDGE');
 // The meter's X-Y caps the timebase at 100 ms/div (firmware trace_move.hpp MaximumTimebaseNs: Roll starts above).
-export const XY_TB_MAX = TIMEBASES.indexOf(100e-3);
+export const XY_TB_MAX = 100e-3;
 
 // Scope persistence in ms, the meter's list (ui/scope/control_properties.cpp Persistences); its Infinite is 65535.
 export const PERSIST_INFINITE = 65535;
@@ -97,10 +113,20 @@ export type Persist = (typeof PERSISTENCES)[number];
 
 // mV/div at the input, before probe ratio.
 export const VDIV_MV = [20, 40, 50, 100, 200, 500, 1000, 2000, 2500, 5000, 10000];
+const VDIV_MV_HANTEK = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
 // Probe ratios the firmware takes (CHANn:PROB); 20 and 200 from the 0.22 level (acquisition/probe_attenuation.hpp).
 const PROBES = [1, 10, 50, 100, 500, 1000, 10000];
 const PROBES_V022 = [1, 10, 20, 50, 100, 200, 500, 1000, 10000];
-export const probesFor = (fw: string | undefined) => (fwHas(fw, 'v022') ? PROBES_V022 : PROBES);
+const PROBES_HANTEK = [1, 10, 100, 1000];
+export type Coupling = 'DC' | 'AC' | 'GND';
+export type Slope = 'POS' | 'NEG' | 'RFAL'; // RFAL: both edges
+// What the scope's own lists offer on a model.
+type ScopeLists = { timebases: number[]; vdivMv: number[]; probes: number[]; coups: Coupling[]; slopes: Slope[] };
+const LISTS: ScopeLists = { timebases: TIMEBASES, vdivMv: VDIV_MV, probes: PROBES, coups: ['DC', 'AC'], slopes: ['POS', 'NEG'] };
+const LISTS_V022: ScopeLists = { ...LISTS, probes: PROBES_V022 };
+const LISTS_HANTEK: ScopeLists = { timebases: TIMEBASES_HANTEK, vdivMv: VDIV_MV_HANTEK, probes: PROBES_HANTEK, coups: ['DC', 'AC', 'GND'], slopes: ['POS', 'NEG', 'RFAL'] };
+export const scopeLists = (s: { model: Model; idn: { fw: string } | null }) =>
+  (isHantek(s.model) ? LISTS_HANTEK : fwHas(s.idn?.fw, 'v022') ? LISTS_V022 : LISTS);
 export const MEM_DEPTHS = [65536, 131072, 262144, 524288];
 
 export type Shape = 'SIN' | 'SQU' | 'TRI' | 'HALF' | 'POS' | 'RAMP';
@@ -137,7 +163,7 @@ export const isBand = (x: TrigType) => x === 'RUNT' || x === 'SLOP';
 export const TRIG_TIME = { min: 1e-9, max: 1 }; // TRIG:TIME:LOW/UPP, seconds (TriggerSettings)
 // The band level a Runt or Rise/fall trigger decides on (firmware docs/SCOPE_TRIGGERS.md): a positive runt
 // its low, a negative one its high; a rise its high, a fall its low.
-export const decidesHigh = (x: { type: TrigType; slope: 'POS' | 'NEG' }) => (x.type === 'SLOP') === (x.slope === 'POS');
+export const decidesHigh = (x: { type: TrigType; slope: Slope }) => (x.type === 'SLOP') === (x.slope === 'POS');
 
 // Per-model limits, from OpenOSC 0.21.7 source (generator/waveform.hpp, generator/capabilities.hpp,
 // module_wave.cpp, acquisition/interleave.hpp) and the wiki's Supported Devices / Signal Generator.
@@ -145,7 +171,32 @@ export const decidesHigh = (x: { type: TrigType; slope: 'POS' | 'NEG' }) => (x.t
 // and resolution come from the device itself. ZT706S values are the firmware's nominal ones:
 // upstream marks that board "not yet run on hardware". ZT702S: the one-channel port
 // (bve/OpenOSC-ZT702S, SYST:CAP? MODEL=ZT702S,CHAN=1,GEN=PIN,DMM=9999,INTL=NONE, no BODE), measured on an XE-702S.
-export type Model = 'ZT702S' | 'ZT703S' | 'ZT706S';
+// 2Cx2 / 2Dx2: Hantek 2C42, 2C72 / 2D42, 2D72 on hantek2xx2-fw, without and with a signal generator.
+export type Model = 'ZT702S' | 'ZT703S' | 'ZT706S' | '2Cx2' | '2Dx2';
+export const isHantek = (model: Model) => model === '2Cx2' || model === '2Dx2';
+
+// *IDN? of the firmware the panel talks to. OpenOSC names the instrument it emulates (DS1052, XDM1041) and its
+// version. hantek2xx2-fw (github.com/anarsoul/hantek2xx2-fw) takes OpenOSC's commands under its own name, with the
+// scope's model and its own version: `build` is that version, `fw` the OpenOSC level it answers like (its
+// docs/scpi.md), so the panel's version gates hold for it. It has WAV:FRAM?, WAV:POIN:MODE, WAV:ENV? and WAV:MEAS?,
+// and nothing that later levels add.
+export type Idn = { model: string; serial: string; fw: string; build?: string };
+const HANTEK_FW = 'hantek2xx2-fw';
+export const isIdn = (text: string | undefined) => !!text && (text.startsWith('OpenOSC') || text.startsWith(`${HANTEK_FW},`));
+export function parseIdn(text: string): Idn {
+  const [maker, model, serial, fw] = text.split(',');
+  return maker === HANTEK_FW ? { model, serial, fw: FW.desktop, build: fw } : { model, serial, fw };
+}
+// Its board: what SYST:CAP? says of the generator (AWG also after SYST:AWG:FORC ON), else the model's letter.
+export function hantekModel(idn: Idn, caps: string): Model {
+  const gen = caps.split(',').find((f) => f.startsWith('GEN='))?.slice('GEN='.length).trim();
+  return (gen ? gen === 'AWG' : /^2D/.test(idn.model)) ? '2Dx2' : '2Cx2';
+}
+// SYST:REM makes its captures faster (REM=1): the scope then leaves out the traces on its own screen.
+export const hasFastRemote = (caps: string) => caps.split(',').some((f) => f.trim() === 'REM=1');
+// SYST:MODE? of hantek2xx2-fw: the screen it shows. null: no answer, or one this panel doesn't know.
+export const screenOf = (reply: string): 'scope' | 'dmm' | 'gen' | null =>
+  ({ SCOP: 'scope', DMM: 'dmm', GEN: 'gen' } as const)[reply.trim()] ?? null;
 // SYST:CAP? (0.23 level): `KEY=value` fields, MODEL the board. null: no MODEL, or one this panel doesn't know.
 // SYST:CAP? DATA: the query families this firmware answers, `;`-separated (TONE: WAV:TONE?).
 export const capsData = (reply: string, family: string) =>
@@ -194,6 +245,22 @@ export const MODELS: Record<Model, {
     channels: 2, bode: true, interleave: true, depths: MEM_DEPTHS,
     arb: { minPts: 20, maxPts: 255, maxRate: 200_000_000 },
   },
+  // hantek2xx2-fw docs/scpi.md, "Test signal" and "Signal generator". Bode, interleaved sampling and the 2D's
+  // amplitude (SOUR:VOLT, a peak up to 2.5 V with an offset, not the ZT706S's scale) are not wired up here yet.
+  '2Cx2': {
+    maxHz: { SIN: 0, SQU: 10_000_000, TRI: 0, HALF: 0, POS: 0, RAMP: 0 },
+    minHz: 1,
+    duty: { min: 0, max: 100, step: 1 },
+    levels: false, amplitude: false, counts: 4000,
+    channels: 2, bode: false, interleave: false, depths: [3072], arb: null,
+  },
+  '2Dx2': {
+    maxHz: { SIN: 25_000_000, SQU: 10_000_000, TRI: 0, HALF: 0, POS: 0, RAMP: 1_000_000 },
+    minHz: 1,
+    duty: { min: 0, max: 100, step: 1 },
+    levels: false, amplitude: false, counts: 4000,
+    channels: 2, bode: false, interleave: false, depths: [3072], arb: null,
+  },
 };
 
 // RC servo tester: a 50 Hz square, pulse width in µs, duty = width ÷ 20 ms. The firmware keeps duty in 0.1 %
@@ -218,12 +285,26 @@ export const widthAngle = (us: number, span: ServoSpan) => {
 export const oneInput = (model: Model) => MODELS[model].channels === 1;
 export const ONE_INPUT = N_('The ZT702S has one input');
 export const SQUARE_ONLY = 'The ZT702S generator plays a square only';
-export const NO_BODE = 'Bode needs a sine generator and CH2: the ZT702S has neither';
+const NO_BODE = 'Bode needs a sine generator and CH2: the ZT702S has neither';
+const NOT_ON_HANTEK = N_('Not available on the Hantek scopes');
+export const hantekBlocker = (model: Model): string | null => (isHantek(model) ? t(NOT_ON_HANTEK) : null); // what only OpenOSC has
+export const bodeBlocker = (model: Model): string | null => (MODELS[model].bode ? null : isHantek(model) ? t(NOT_ON_HANTEK) : NO_BODE);
+export const shapeBlocker = (model: Model, shape: Shape): string | null =>
+  MODELS[model].maxHz[shape] ? null : isHantek(model) ? t(NOT_ON_HANTEK) : SQUARE_ONLY;
+export const interleaveBlocker = (model: Model): string | null =>
+  MODELS[model].interleave ? null : t(isHantek(model) ? NOT_ON_HANTEK : ONE_INPUT); // INTL=NONE
+// A generator level the panel can't set: `label` on the preview, `note` in place of the level controls.
+export const FIXED_LEVEL: Partial<Record<Model, { label: string; note: string }>> = {
+  ZT702S: { label: N_('Logic level, about 3 V'), note: N_("The ZT702S generator puts out a square wave at a fixed logic level of about 3 V. Its level can't be set.") },
+  '2Cx2': { label: N_('0 to 2 V'), note: N_("The test signal is a square wave from 0 to 2 V. Its level can't be set.") },
+  '2Dx2': { label: N_('Level as set on the scope'), note: N_('Set the amplitude and the offset on the scope: the panel does not change them yet.') },
+};
 // AWG over SCPI: OpenOSC 0.22.1, gated at the panel's 0.22 level. null: available; else why not.
 export const arbBlocker = (model: Model, fw: string | undefined): string | null =>
-  !MODELS[model].arb ? SQUARE_ONLY : fwHas(fw, 'v022') ? null : `The arbitrary waveform needs OpenOSC ${FW.v022} or newer`;
+  isHantek(model) ? t(NOT_ON_HANTEK) : !MODELS[model].arb ? SQUARE_ONLY : fwHas(fw, 'v022') ? null : `The arbitrary waveform needs OpenOSC ${FW.v022} or newer`;
 // Why a workspace can't open on this meter (shown as its tooltip), or null.
-export const workspaceBlocker = (id: Workspace, model: Model, fw: string | undefined) => (id === 'arb' ? arbBlocker(model, fw) : null);
+export const workspaceBlocker = (id: Workspace, model: Model, fw: string | undefined) =>
+  id === 'arb' ? arbBlocker(model, fw) : id === 'decoder' && isHantek(model) ? t(NOT_ON_HANTEK) : null;
 // The shape with the highest frequency limit: SOUR:FUNC to it is accepted at any frequency another shape took.
 export const widestShape = (model: Model): Shape => {
   const m = MODELS[model].maxHz;
