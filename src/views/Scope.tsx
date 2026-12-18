@@ -1,7 +1,8 @@
 import { clsx } from 'clsx';
 import { AudioWaveform, ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fwHas, REDUCTIONS, type Reduction, genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
+import { REDUCTIONS, type Reduction, HALVED_NOTE, interleaveBlockers, isRolling, TIMEBASES, vdiv } from '../device';
+import { ch2Off, genHalved, interleaveNote, interleaveOff, memDepths, probeChoices, samplesShown, scopeChannels, useDevice, vdivSteps } from './screens';
 import { approxFreq } from '../meas';
 import { timeWindow, type Interp, type Refs } from '../frame';
 import { clamp, fmtStable, fmtTime, fmtVolt } from '../format';
@@ -39,7 +40,7 @@ export function Scope() {
   // Not the whole scopeStatus: it is a new object every status poll (500 ms), and this is the whole view.
   const stat = useDev((st) => st.scopeStatus.stat);
   const srate = useDev((st) => st.scopeStatus.srate);
-  const halved = genHalvesScope(useDev((st) => st.model), useDev((st) => st.gen));
+  const halved = genHalved(useDevice(), useDev((st) => st.gen));
   const patch = useDev((st) => st.patch);
   const { xy, cursors: shownCursors, fft: showFft } = useShown();
   const { toast, say, hold } = useToast();
@@ -287,7 +288,7 @@ function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
 // trace on screen held, or this app's CSV export loaded back).
 function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void; say: (m: string) => void }) {
   const ch = useDev((st) => st.scope.ch);
-  const chans = oneInput(useDev((st) => st.model)) ? [0 as const] : [0, 1] as const;
+  const dev = useDevice(), chans = scopeChannels(dev);
   const file = useRef<HTMLInputElement>(null);
   const pick = (act: () => string | null | void) => {
     const msg = act();
@@ -297,7 +298,7 @@ function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void
   const load = async (f: File) => {
     const r = io.loadRefCsv(await f.text());
     onChange();
-    say('error' in r ? `${f.name}: ${r.error}` : r.skipped ? t('{name} loaded (CH2 skipped: {why})', { name: f.name, why: t(ONE_INPUT) }) : t('{name} loaded', { name: f.name }));
+    say('error' in r ? `${f.name}: ${r.error}` : r.skipped ? t('{name} loaded (CH2 skipped: {why})', { name: f.name, why: ch2Off(dev) ?? '' }) : t('{name} loaded', { name: f.name }));
   };
   const items: { Icon: LucideIcon; label: string; hint: string; off: boolean; act: () => void }[] = [
     ...chans.map((i) => ({
@@ -344,10 +345,10 @@ function InterleaveState({ requested, state }: { requested: State['scope']['inte
 }
 
 function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: Partial<Channel>) => void }) {
-  const color = CH_COLOR[i], probes = useDev((s) => probesFor(s.idn?.fw));
+  const dev = useDevice(), color = CH_COLOR[i], probes = probeChoices(dev), steps = vdivSteps(dev);
   return (
     <div className={clsx('space-y-3', !c.on && 'pointer-events-none opacity-40')}>
-      <Stepper label={t("Volts/div")} value={VDIV_MV.indexOf(c.vdivMv)} count={VDIV_MV.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: VDIV_MV[k] })} />
+      <Stepper label={t("Volts/div")} value={steps.indexOf(c.vdivMv)} count={steps.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: steps[k] })} />
       {/* Screen position; the meter takes ±4 div of analog offset around its own view shift (shiftDiv). */}
       <Slider label={c.shiftDiv ? t('Position (meter view {shift})', { shift: `${c.shiftDiv > 0 ? '+' : ''}${c.shiftDiv.toFixed(2)}` }) : t('Position')} value={c.offsetDiv}
         {...offsetRange(c)} step={OFFSET_STEP} reset={c.shiftDiv} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
@@ -388,11 +389,10 @@ function Sidebar({ s, set, say }: {
 
 function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State['scope']>) => void }) {
   const status = useDev((st) => st.scopeStatus);
-  const model = useDev((st) => st.model);
-  const halved = genHalvesScope(model, useDev((st) => st.gen));
-  const { depths: memory, interleave } = MODELS[model];
-  const depths = memory.map((d) => (s.ch[0].on && s.ch[1].on ? d / 2 : d));
-  const why = interleave ? undefined : t(ONE_INPUT); // INTL=NONE
+  const dev = useDevice();
+  const halved = genHalved(dev, useDev((st) => st.gen));
+  const depths = memDepths(dev, s.ch);
+  const why = interleaveOff(dev), interleave = !why;
   return (
     <div className="space-y-3">
       <Row label={t('Points / channel')}>
@@ -401,7 +401,7 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
       <Row label={t('Sample rate')}><span className="font-mono">{fmtSps(status.srate)}</span></Row>
       {halved && <p className="flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {t(HALVED_NOTE)}</p>}
       <Toggle label={t("Roll mode (slow timebases)")} on={s.roll} onChange={(roll) => set({ roll })} />
-      {fwHas(useDev((st) => st.idn?.fw), 'mean') && <Samples value={s.reduction} set={set} />}
+      {samplesShown(dev) && <Samples value={s.reduction} set={set} />}
       <Interpolation />
       <Row label={t("CH1 interleave")}>
         <Seg
@@ -409,10 +409,8 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
           options={[{ id: 'OFF', label: t('Off'), disabled: !interleave, title: why }, { id: 'ON', label: t('On'), disabled: !interleave || s.ch[1].on, title: why }, { id: 'AUTO', label: t('Auto'), disabled: !interleave, title: why }]}
         />
       </Row>
-      {interleave ? <>
-        <InterleaveState requested={s.interleave} state={status.interleave} />
-        <p className="text-[11px] text-muted">{model === 'ZT703S' ? t('On: CH1 at 200 MSa/s with CH2 off (experimental on the ZT703S). Auto: CH1 alone at 10 or 25 ns/div.') : t('On: CH1 at 200 MSa/s with CH2 off. Auto: CH1 alone at 10 or 25 ns/div.')}</p>
-      </> : <p className="text-[11px] text-muted">{t('{why}: no interleave.', { why: t(ONE_INPUT) })}</p>}
+      {interleave && <InterleaveState requested={s.interleave} state={status.interleave} />}
+      <p className="text-[11px] text-muted">{interleaveNote(dev)}</p>
     </div>
   );
 }

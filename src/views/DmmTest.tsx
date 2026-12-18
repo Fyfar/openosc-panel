@@ -3,7 +3,8 @@
 import { clsx } from 'clsx';
 import { Download, Trash2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { dmmFormatter, dmmLabel, dmmScale, type DmmFunc } from '../device';
+import { dmmLabel, dmmScale, type DmmFunc } from '../device';
+import { deviceOf, dmmFormat } from './screens';
 import {
   clearBatch, fmtEntry, isTestFunc, judge, parseEntry, refMax, setSound, setTestRef, summarize, TEST_FUNCS, TEST_UNIT,
   type TestFunc, type TestRef, type TolMode,
@@ -64,7 +65,7 @@ function Verdict({ func, entry: { ref, band } }: { func: TestFunc; entry: Entry 
   const reading = useDev(liveReading);
   const phase = useDev((s) => s.test.phase);
   const rangeMax = useDev((s) => s.ranges[s.dmm.range]);
-  const format = useDev((s) => dmmFormatter(s.idn?.fw, func));
+  const format = useDev((s) => dmmFormat(deviceOf(s), func));
   const v = reading?.v ?? null;
   const judged = phase === 'stable' ? judgedOf(v, ref, band) : null;
   const shown = v === null ? null : format(v, dmmScale(func, rangeMax));

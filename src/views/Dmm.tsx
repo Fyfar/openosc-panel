@@ -1,7 +1,8 @@
 import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { dmmBase, dmmLabel, dmmFormatter, dmmScale, funcInfo, fwHas, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
+import { dmmBase, dmmLabel, dmmScale, funcInfo, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
+import { deviceOf, dmmFormat, dmmLoop, dmmNativeTc } from './screens';
 import { DB_TYPES, dbLevel, fmtCharge, fmtDuration, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
 import { stdDev } from '../stats';
@@ -71,7 +72,7 @@ function Readout({ sc }: { sc: Scale }) {
   const n = useDev((s) => s.dstats.n);
   const tc = useDev((s) => shownFunc(s).tc);
   const func = tc ? 'TEMP' : dmm.func;
-  const format = useDev((s) => dmmFormatter(s.idn?.fw, func));
+  const format = useDev((s) => dmmFormat(deviceOf(s), func));
   const digits = readoutText(reading, sc, format);
   const loop = useLoopReadout(reading, digits, dmmLabel(func, tc));
   const shown = loop.shown;
@@ -208,7 +209,7 @@ function HoldPanel() {
 function ThermocouplePanel() {
   const shown = useDev((s) => shownFunc(s).func === 'TEMP' || s.junctionNeeded);
   const tc = useDev((s) => shownFunc(s).tc);
-  const native = useDev((s) => fwHas(s.idn?.fw, 'v022'));
+  const native = useDev((s) => dmmNativeTc(deviceOf(s)));
   const noTemp = useDev((s) => native && shownFunc(s).func === 'TEMP' && !!liveReading(s)?.blank);
   const cj = useDev((s) => s.dmm.cj);
   const tcCj = useDev((s) => s.tcCj);
@@ -338,7 +339,7 @@ const CHARGED: DmmFunc[] = ['ADC', 'MADC', 'LOOP'];
 function Statistics({ sc }: { sc: Scale }) {
   const dstats = useDev((s) => s.dstats);
   const charged = useDev((s) => s.recorded !== null && CHARGED.includes(s.recorded.func));
-  const format = useDev((s) => dmmFormatter(s.idn?.fw, s.recorded?.func));
+  const format = useDev((s) => dmmFormat(deviceOf(s), s.recorded?.func));
   const n = dstats.n;
   // Average and σ resolve below one display count, so they get two extra decimals.
   const fmt = (x: number, extra = 0) => (n ? Object.values(format(x, sc, extra)).join(' ') : '—');
@@ -362,7 +363,7 @@ function FunctionPanel() {
   const func = useDev((s) => shownFunc(s).func); // °C lights up for an app thermocouple type too
   const junctionNeeded = useDev((s) => s.junctionNeeded);
   const acv = useDev(acVolts);
-  const groups = useDev((s) => (fwHas(s.idn?.fw, 'loop') ? LOOP_GROUPS : GROUPS));
+  const groups = useDev((s) => (dmmLoop(deviceOf(s)) ? LOOP_GROUPS : GROUPS));
   const zeroBased = useDev((s) => !!s.loopSet?.zeroBased);
   return (
     <Panel title={t('Function')}>

@@ -1,6 +1,7 @@
 import { Activity } from 'lucide-react';
 import { useEffect, useRef, type PointerEvent, type RefObject } from 'react';
-import { fwHas, ONE_INPUT, oneInput, vdiv, XY_TB_MAX, type Model } from '../device';
+import { vdiv } from '../device';
+import { timebaseCount, useDevice, xyOff } from './screens';
 import { ADC_PER_DIV, mathUnit, meanNear, xyAxis, xyPair, xyRatio, xySource, type Frame, type MathOp, type XySrc } from '../frame';
 import { fmtStable, fmtVolt } from '../format';
 import { mathBlocker, mathShown, useDev, type CursorMode, type State, type XyStyle } from '../store';
@@ -15,21 +16,16 @@ const STYLES: { id: XyStyle; label: string; title: string }[] = [
   { id: 'lines', label: N_('Lines'), title: N_('Consecutive samples joined') },
 ];
 
-const blocker = (s: State['scope'], fw: string | undefined, model: Model) =>
-  oneInput(model) ? t(ONE_INPUT)
-    : !fwHas(fw, 'desktop') ? t('X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)')
-    : !(s.ch[0].on && s.ch[1].on) ? t('X-Y needs CH1 and CH2 on') : null;
-
 // Y-T | XY, and in XY the trace style. Entering XY does what the meter's own X-Y does (trace_move.cpp
 // XyMode::enter): Auto sweep, timebase at most 100 ms/div.
 export function XyControls() {
   const s = useDev((st) => st.scope);
   const xy = useDev((st) => st.xy);
   const style = useDev((st) => st.xyStyle);
-  const why = blocker(s, useDev((st) => st.idn?.fw), useDev((st) => st.model));
+  const dev = useDevice(), why = xyOff(dev, s.ch);
   const choose = (on: boolean) => {
     const { set, patch } = useDev.getState();
-    if (on) patch('scope', { sweep: 'AUTO', tb: Math.min(s.tb, XY_TB_MAX) });
+    if (on) patch('scope', { sweep: 'AUTO', tb: Math.min(s.tb, timebaseCount(dev, true) - 1) });
     set({ xy: on });
   };
   return (
