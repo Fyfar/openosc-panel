@@ -1,5 +1,5 @@
 // The scope trigger panel: Edge and the qualified types (Pulse width, Runt, Rise/fall time, FW.qualTrig).
-import { decidesHigh, FW, fwHas, isBand, TRIG_TIME, TRIG_TYPES, type TrigType, type TrigWhen } from '../device';
+import { decidesHigh, FW, fwHas, hantekBlocker, isBand, scopeLists, TRIG_TIME, TRIG_TYPES, type Slope, type TrigType, type TrigWhen } from '../device';
 import { fmtTime, fmtVolt, parseSI } from '../format';
 import { extent } from '../frame';
 import * as io from '../io';
@@ -13,12 +13,13 @@ type SetScope = (p: Partial<Scope>) => void;
 const SWEEPS = [{ id: 'AUTO', label: 'Auto' }, { id: 'NORM', label: 'Normal' }, { id: 'SING', label: 'Single' }] as const;
 const WHEN_LABEL: Record<TrigWhen, string> = { ANY: N_('Any'), LESS: N_('< max'), GRE: N_('> min'), INS: N_('Inside'), OUTS: N_('Outside') };
 
+const ARROW: Record<Slope, string> = { POS: '↑', NEG: '↓', RFAL: '↑↓' };
 // One line for the top bar, the Trigger section and the PNG: "Runt ↑ CH1 1 V–2 V", "Pulse ↑ <50 µs CH1 2 V".
 export function trigText(tg: ScopeTrig): string {
   if (tg.type === 'VID') return t('Video CH{n}', { n: tg.src }); // its settings live on the meter only
   const found = TRIG_TYPES.find((x) => x.id === tg.type)?.label;
   const name = tg.type === 'SLOP' ? (tg.slope === 'POS' ? t('Rise') : t('Fall')) : tg.type === 'EDGE' ? '' : found && t(found);
-  const arrow = tg.type === 'SLOP' ? '' : tg.slope === 'POS' ? '↑' : '↓';
+  const arrow = tg.type === 'SLOP' ? '' : ARROW[tg.slope];
   const level = isBand(tg.type) ? `${fmtVolt(tg.lvLow)}–${fmtVolt(tg.lvHigh)}` : fmtVolt(tg.level);
   return [name, arrow, tg.type === 'EDGE' ? '' : condText(tg), `CH${tg.src}`, level].filter(Boolean).join(' ');
 }
@@ -39,7 +40,9 @@ export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m:
   const qual = useDev((st) => fwHas(st.idn?.fw, 'qualTrig'));
   const tg = s.trig, band = isBand(tg.type), pol = polarity(tg.type), video = tg.type === 'VID';
   const setT = (p: Partial<ScopeTrig>) => set({ trig: { ...tg, ...p } });
-  const need = qual ? undefined : t('Needs OpenOSC {fw} or newer', { fw: FW.qualTrig });
+  const not = useDev((st) => hantekBlocker(st.model)) ?? undefined;
+  const need = qual ? undefined : not ?? t('Needs OpenOSC {fw} or newer', { fw: FW.qualTrig });
+  const { slopes } = useDev(scopeLists), slope = { POS: pol.pos, NEG: pol.neg, RFAL: t('↑↓ Both') };
   // TIM:OFFS and TRIG:POS set the same firmware value (the trigger position), so both go to centre.
   const center = () => set({ hoff: 0, trig: { ...tg, pos: 50 } });
   return (
@@ -53,7 +56,7 @@ export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m:
       </Row>
       {!video && (
         <Row label={pol.label}>
-          <Seg size="xs" value={tg.slope} options={[{ id: 'POS', label: pol.pos }, { id: 'NEG', label: pol.neg }]} onChange={(slope) => setT({ slope })} />
+          <Seg size="xs" value={tg.slope} options={slopes.map((id) => ({ id, label: slope[id] }))} onChange={(slope) => setT({ slope })} />
         </Row>
       )}
       <Row label={t('Sweep')}>
@@ -62,7 +65,7 @@ export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m:
       {!video && (band ? <BandLevels s={s} setT={setT} /> : <LevelSlider s={s} v={tg.level} label={t('Level')} onChange={(level) => setT({ level })} />)}
       {tg.type !== 'EDGE' && !video && <TimeCondition tg={tg} setT={setT} say={say} />}
       <Slider label={t('Position')} value={tg.pos} min={0} max={100} step={0.5} show={`${tg.pos.toFixed(1)} %`} onChange={(pos) => setT({ pos })} />
-      <Toggle label={t('Noise reject')} on={tg.nrej} onChange={(nrej) => setT({ nrej })} />
+      <Toggle label={t('Noise reject')} on={tg.nrej} disabled={!!not} title={not} onChange={(nrej) => setT({ nrej })} />
       <div className="flex gap-2">
         {!band && !video && <Trigger50 s={s} set={set} say={say} />}
         <Btn className="flex-1" title={t('Trigger mark to the middle of the screen (pretrigger 50 %)')} onClick={center}>{t('Center trigger')}</Btn>

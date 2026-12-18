@@ -2,7 +2,7 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
 import { readdirSync, readFileSync } from 'node:fs';
-import { angleWidth, servoDuty, servoWidth, widthAngle, arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsData, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
+import { angleWidth, servoDuty, servoWidth, widthAngle, arbBlocker, genHalvesScope, SQUARE_ONLY, bodeEta, bodePlan, capsData, capsModel, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, scaleFor, scopeLists, shownWorkspace, VDIV_MV, WORKSPACES, MODELS, ONE_INPUT, oneInput, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
 import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
@@ -699,7 +699,7 @@ assert.deepEqual(unwrapPhase([42]), [42]);
   const st = useDev.getState(), ch = [{ ...st.scope.ch[0], coup: 'AC' as const, vdivMv: 1000, probe: 1 }, { ...st.scope.ch[1], coup: 'DC' as const, vdivMv: 200, probe: 10 }] as typeof st.scope.ch;
   const p3 = curveTracePlan({ model: 'ZT703S', scope: { ...st.scope, ch }, gen: st.gen, mathR: 100 });
   assert.deepEqual(p3.scope.ch.map((c) => [c.coup, c.vdivMv, c.probe, c.offsetDiv]), [['DC', 500, 1, -3], ['DC', 500, 1, -3]], 'ZT703S: 2.6 V in 7 div at ×1 → 500 mV/div, both alike');
-  assert.deepEqual([p3.gen, TIMEBASES[p3.scope.tb], p3.math.scale, p3.xyAxes], [{ shape: 'TRI', freq: 20, prof: 'CUST', low: 0, high: 4095 }, 20e-3, 5e-3, { x: 'CH2', y: 'MATH' }], 'full DAC range, 20 ms/div, 0.5 V ÷ 100 Ω = 5 mA/div');
+  assert.deepEqual([p3.gen, p3.scope.tb, p3.math.scale, p3.xyAxes], [{ shape: 'TRI', freq: 20, prof: 'CUST', low: 0, high: 4095 }, 20e-3, 5e-3, { x: 'CH2', y: 'MATH' }], 'full DAC range, 20 ms/div, 0.5 V ÷ 100 Ω = 5 mA/div');
   const p6 = curveTracePlan({ model: 'ZT706S', scope: { ...st.scope, ch }, gen: { ...st.gen, amp: 5 }, mathR: 10 });
   assert.deepEqual([p6.scope.ch[0].vdivMv, p6.gen, p6.math.scale], [1000, { shape: 'TRI', freq: 20 }, 0.1], 'ZT706S: 5 V amplitude → 1 V/div, amplitude left alone');
 }
@@ -965,13 +965,14 @@ assert.deepEqual([rssiOf('-73,NAN,0', 'wifi'), rssiOf('-73,-58,0', 'ble'), rssiO
 }
 assert.deepEqual(interleaveBlockers(4 | 8 | 64), ['timebase', 'not CH1 alone', 'generator DAC']);
 // Probe picker: 20 and 200 from the 0.22 level only (the firmware refuses them before, -222).
+const probesFor = (fw?: string) => scopeLists({ model: 'ZT703S', idn: fw ? { fw } : null }).probes;
 assert.deepEqual(probesFor('0.22.12'), [1, 10, 20, 50, 100, 200, 500, 1000, 10000]);
 assert.deepEqual(probesFor('0.21.19'), [1, 10, 50, 100, 500, 1000, 10000]);
 assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the 0.22 level');
 
 // --- screenWindow: 10 div around the trigger; untriggered (origin 0 or rounding dust) uses TRIG:POS
 {
-  const tb = 10; // TIMEBASES[10] = 20 µs/div → 200 µs screen = 2000 samples at 100 MSa/s
+  const tb = 20e-6; // 20 µs/div → 200 µs screen = 2000 samples at 100 MSa/s
   const s = { tb, trig: { src: 1, slope: 'POS', level: 0, nrej: false, pos: 50 } } as const;
   const at = (first: number, end: number) => ({ first, end, start: first, len: end - first });
   assert.deepEqual(screenWindow(65536, 1e-7, -1e-7 * 30000, s), at(29000, 31000), 'triggered at 30000');
@@ -989,7 +990,7 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
   assert.deepEqual(rounded(screenWindow(1000, 1e-7, 0, s)), [0, 1000, -501, 2000], 'record shorter than the screen: its pretrigger point (499) centred, untriggered');
   assert.deepEqual(rounded(screenWindow(1000, 1e-7, -1e-7 * 300, s)), [0, 1000, -700, 2000], 'record shorter than the screen: its trigger at TRIG:POS');
   // Bench, 0.30.0: Single at 500 µs/div (620 ns a sample), then 100 ns/div: 1.6 samples on a 1 µs screen.
-  const z = screenWindow(262144, 6.2e-7, -6.2e-7 * 100000, { ...s, tb: TIMEBASES.indexOf(1e-7) });
+  const z = screenWindow(262144, 6.2e-7, -6.2e-7 * 100000, { ...s, tb: 1e-7 });
   assert.deepEqual([z.first, z.end], [99999, 100002], 'sparse: the samples around the screen, one past each edge');
   assert.ok(Math.abs(z.start - (100000 - 0.5 * 1e-6 / 6.2e-7)) < 1e-9 && Math.abs(z.len * 6.2e-7 - 1e-6) < 1e-15, 'sparse: the screen is exactly 1 µs, centred on the trigger');
 }
@@ -1155,7 +1156,7 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
     const from = { ...sc, interleave: mode === 'OFF' ? 'AUTO' as const : 'OFF' as const };
     assert.deepEqual(scopeDiff(from, { ...from, interleave: mode }), ['WAV:SNAP', `ACQ:INT ${mode}`], `interleave ${mode}`);
   }
-  assert.ok(!scopeDiff(sc, { ...sc, tb: sc.tb + 1 }).includes('WAV:SNAP'), 'other settings release it themselves');
+  assert.ok(!scopeDiff(sc, { ...sc, tb: 2 * sc.tb }).includes('WAV:SNAP'), 'other settings release it themselves');
 }
 
 // --- trigDiff: the meter refuses (-222) a band end that crosses the other (measured 0.21.19). Replaying the

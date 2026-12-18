@@ -2,10 +2,13 @@
 // identification, and SYST:MODE switching inside one serial session, against a fake that answers as its
 // docs/scpi.md says. Run: `npm run check:hantek`.
 import { assert, passed } from './assert.mts';
-import { arbBlocker, bodeBlocker, fwHas, hantekModel, isIdn, parseIdn, screenOf, shapeBlocker, workspaceBlocker } from '../src/device.ts';
+import { arbBlocker, bodeBlocker, fwHas, hantekModel, isIdn, isRolling, parseIdn, scopeLists, screenOf, shapeBlocker, workspaceBlocker } from '../src/device.ts';
 import { sleep } from '../src/link.ts';
 import { connect, disconnect, setMode } from '../src/io/index.ts';
-import { scopeData } from '../src/io/scopeData.ts';
+import { keepRecord, scopeData } from '../src/io/scopeData.ts';
+import { indexNear } from '../src/format.ts';
+import { scopeDiff, SETTINGS_Q, settingsOf } from '../src/io/scopeSettings.ts';
+import { screenWindow } from '../src/io/scopeZoom.ts';
 import { timeWindow, type Frame } from '../src/frame.ts';
 import { startDmmLog } from '../src/dmmlog.ts';
 import { onDecoder, useDev } from '../src/store.ts';
@@ -31,6 +34,47 @@ const st = useDev.getState;
   // The Decoder saved with another meter: the Trace is shown, and the loop reads it.
   const saved = { workspace: { scope: 'decoder' as const }, idn: id };
   assert.deepEqual([onDecoder({ ...saved, model: '2Cx2' }), onDecoder({ ...saved, model: 'ZT703S' })], [false, true]);
+}
+
+// --- the scope's own lists: every step read back is the step shown, and is sent back as the same value ---------
+{
+  const before = st();
+  const idn = parseIdn(HANTEK), reply = Object.fromEntries(Object.keys(SETTINGS_Q).map((k) => [k, 'NAN'])) as Parameters<typeof settingsOf>[0];
+  const read = (p: Partial<typeof reply>) => ({ ...st().scope, ...settingsOf({ ...reply, p1: '1', p2: '1', s1: '1', s2: '1', ...p }, null, []) });
+  useDev.setState({ model: '2Cx2', idn });
+  const lists = scopeLists(st());
+  assert.deepEqual([lists.timebases.length, lists.timebases[0], lists.timebases.at(-1), lists.probes], [34, 5e-9, 500, [1, 10, 100, 1000]], '34 time bases (src/timebase.rs)');
+  for (const tb of lists.timebases) {
+    const s = read({ tb: tb.toExponential() });
+    assert.equal(s.tb, tb);
+    assert.deepEqual(scopeDiff({ ...s, tb: 0 }, s), [`TIM:SCAL ${tb}`]);
+  }
+  for (const mv of lists.vdivMv) for (const probe of lists.probes) assert.equal(read({ p1: `${probe}`, s1: ((mv * probe) / 1000).toExponential() }).ch[0].vdivMv, mv, `${mv} mV ×${probe}`);
+  const s = read({ c1: 'GND', c2: 'AC', slope: 'RFAL', roll: '1', tb: '0.1' });
+  assert.deepEqual([s.ch[0].coup, s.ch[1].coup, s.trig.slope, isRolling(s), isRolling({ ...s, sweep: 'NORM' }), isRolling({ ...s, tb: 0.05 })], ['GND', 'AC', 'RFAL', true, true, false]);
+  // Its roll has time 0 at the newest sample, which goes to the right edge: 300 samples at 100 Sa/s, then 3072.
+  const roll = { ...s, tb: 1 }, frame = (n: number) => ({ ch: 0, seq: 1, xinc: 0.01, xorig: -n * 0.01, volts: new Float32Array(n), win: { ...screenWindow(n, 0.01, -n * 0.01, roll), interval: 0.01 } }) as unknown as Frame;
+  const short = timeWindow(roll, frame(300), null);
+  assert.deepEqual([+short.t0.toFixed(6), short.span], [-10, 10]);
+  assert.deepEqual(screenWindow(3072, 0.01, -30.72, roll), { first: 2072, end: 3072, start: 2072, len: 1000 });
+  assert.equal(screenWindow(3072, 0.01, -15.36, { ...roll, roll: false }).first, 1036, 'without it around the trigger');
+  assert.deepEqual(scopeDiff({ ...s, ch: [{ ...s.ch[0], coup: 'DC' }, s.ch[1]], trig: { ...s.trig, slope: 'POS' } }, s), ['CHAN1:COUP GND', 'TRIG:EDGE:SLOP RFAL']);
+  // The trigger type the meter before it was left on: Edge is all this firmware has.
+  useDev.getState().patch('scope', { trig: { ...st().scope.trig, type: 'RUNT' } });
+  assert.equal(read({}).trig.type, 'EDGE');
+  // A capture of 100 ms/div and slower comes in growing parts, each with its own number: one record of the history.
+  const part = (n: number) => { scopeData.record = { samples: n, interval: 0.01, origin0: 0, seq: n }; keepRecord([frame(n)], true); return scopeData.history.length; };
+  useDev.getState().patch('scope', { ...read({ tb: '1', mdep: '3072' }), sweep: 'NORM' });
+  keepRecord([], false); // the history of these settings begins
+  assert.deepEqual([400, 1500, 1500, 3072, 3072, 300, 900, 200].map(part), [1, 1, 1, 1, 1, 2, 2, 3], 'a part with fewer samples begins the next capture');
+  assert.equal(scopeData.history[0][0].volts.length, 3072, 'the whole capture is the one kept');
+  // X-Y ends at 100 ms/div: from a slower time base, set on the scope's keys, a step goes to its last entry.
+  assert.deepEqual([indexNear([1, 2, 5], 2), indexNear([1, 2, 5], 10), indexNear([1, 2, 5], 0.5)], [1, 3, -1]);
+  useDev.setState({ model: 'ZT703S', idn: parseIdn(IDN) });
+  assert.deepEqual([2000, 3072, 4096].map(part), [4, 5, 6], 'OpenOSC: every record is one');
+  const z = read({ c1: 'GND', slope: 'RFAL', roll: '1', tb: '0.1' });
+  assert.deepEqual([read({ tb: '2e-7' }).tb, read({ s1: '0.01' }).ch[0].vdivMv, z.ch[0].coup, z.trig.slope, isRolling(z)], [250e-9, 20, 'DC', 'POS', false], 'OpenOSC keeps its own');
+  useDev.setState({ model: before.model, idn: before.idn });
 }
 
 // --- a scope in one serial session: the screen is state of the scope, unknown queries answer NAN ----------

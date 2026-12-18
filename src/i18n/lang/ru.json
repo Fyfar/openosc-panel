@@ -935,5 +935,7 @@
   "The virtual scope of the hantek2xx2-fw firmware, running on this computer. Start it with {command}": "Виртуальный осциллограф прошивки hantek2xx2-fw на этом компьютере. Запуск: {command}",
   "the simulator closed the connection": "симулятор закрыл соединение",
   "no connection to the simulator. Start it and allow this page to access the local network if the browser asks": "нет соединения с симулятором. Запустите его и разрешите странице доступ к локальной сети, если браузер спросит",
-  "no answer from the simulator. Close any other program connected to it": "симулятор не отвечает. Закройте другие подключённые к нему программы"
+  "no answer from the simulator. Close any other program connected to it": "симулятор не отвечает. Закройте другие подключённые к нему программы",
+  "Roll works at 100 ms/div and slower": "Прокрутка работает от 100 мс/дел и медленнее",
+  "↑↓ Both": "↑↓ Оба"
 }

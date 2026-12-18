@@ -935,5 +935,7 @@
   "The virtual scope of the hantek2xx2-fw firmware, running on this computer. Start it with {command}": "在本机上运行的 hantek2xx2-fw 固件虚拟示波器。启动命令：{command}",
   "the simulator closed the connection": "模拟器关闭了连接",
   "no connection to the simulator. Start it and allow this page to access the local network if the browser asks": "无法连接模拟器。请启动它；如果浏览器询问，请允许此页面访问本地网络",
-  "no answer from the simulator. Close any other program connected to it": "模拟器没有响应。请关闭连接到它的其他程序"
+  "no answer from the simulator. Close any other program connected to it": "模拟器没有响应。请关闭连接到它的其他程序",
+  "Roll works at 100 ms/div and slower": "滚动模式仅在 100 ms/div 及更慢时可用",
+  "↑↓ Both": "↑↓ 双沿"
 }

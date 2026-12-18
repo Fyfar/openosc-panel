@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { AudioWaveform, ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fwHas, REDUCTIONS, type Reduction, genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, interleaveBlocker, isHantek, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
+import { fwHas, REDUCTIONS, type Reduction, genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, interleaveBlocker, isHantek, MODELS, ONE_INPUT, oneInput, ROLL_MODE_MIN, scopeLists, vdiv } from '../device';
 import { approxFreq } from '../meas';
 import { timeWindow, type Interp, type Refs } from '../frame';
 import { clamp, fmtStable, fmtTime, fmtVolt } from '../format';
@@ -137,7 +137,7 @@ function zoomText(st: State): string | null {
   const k = io.screenWindow(r.samples, r.interval, r.origin0, st.scope).len / z.len;
   return `${fmtTime((z.len * r.interval) / 10)}/div · zoom ×${k >= 10 ? Math.round(k) : +k.toPrecision(2)}`;
 }
-const tdivText = (st: State) => zoomText(st) ?? `${fmtTime(TIMEBASES[st.scope.tb])}/div`;
+const tdivText = (st: State) => zoomText(st) ?? `${fmtTime(st.scope.tb)}/div`;
 
 function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; halved: boolean }) {
   const tdiv = useDev(tdivText), zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);
@@ -344,10 +344,10 @@ function InterleaveState({ requested, state }: { requested: State['scope']['inte
 }
 
 function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: Partial<Channel>) => void }) {
-  const color = CH_COLOR[i], probes = useDev((s) => probesFor(s.idn?.fw));
+  const color = CH_COLOR[i], { probes, vdivMv } = useDev(scopeLists);
   return (
     <div className={clsx('space-y-3', !c.on && 'pointer-events-none opacity-40')}>
-      <Stepper label={t("Volts/div")} value={VDIV_MV.indexOf(c.vdivMv)} count={VDIV_MV.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: VDIV_MV[k] })} />
+      <Stepper label={t("Volts/div")} value={vdivMv.indexOf(c.vdivMv)} count={vdivMv.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: vdivMv[k] })} />
       {/* Screen position; the meter takes ±4 div of analog offset around its own view shift (shiftDiv). */}
       <Slider label={c.shiftDiv ? t('Position (meter view {shift})', { shift: `${c.shiftDiv > 0 ? '+' : ''}${c.shiftDiv.toFixed(2)}` }) : t('Position')} value={c.offsetDiv}
         {...offsetRange(c)} step={OFFSET_STEP} reset={c.shiftDiv} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
@@ -394,6 +394,7 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
   const shared = s.ch[0].on && s.ch[1].on && !isHantek(model); // a Hantek scope has its points for each channel
   const depths = memory.map((d) => (shared ? d / 2 : d));
   const why = interleaveBlocker(model) ?? undefined;
+  const tooFast = s.rollMode && s.tb < ROLL_MODE_MIN; // refused there (-221)
   return (
     <div className="space-y-3">
       <Row label={t('Points / channel')}>
@@ -401,7 +402,7 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
       </Row>
       <Row label={t('Sample rate')}><span className="font-mono">{fmtSps(status.srate)}</span></Row>
       {halved && <p className="flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {t(HALVED_NOTE)}</p>}
-      <Toggle label={t("Roll mode (slow timebases)")} on={s.roll} onChange={(roll) => set({ roll })} />
+      <Toggle label={t("Roll mode (slow timebases)")} on={s.roll} disabled={tooFast} title={tooFast ? t('Roll works at 100 ms/div and slower') : undefined} onChange={(roll) => set({ roll })} />
       {fwHas(useDev((st) => st.idn?.fw), 'mean') && <Samples value={s.reduction} set={set} />}
       <Interpolation />
       <Row label={t("CH1 interleave")}>

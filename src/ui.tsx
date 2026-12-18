@@ -205,9 +205,9 @@ export function SegOrSelect<T extends string>({ label, value, options, onChange 
   );
 }
 
-export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+export function Toggle({ on, onChange, label, disabled, title }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; title?: string }) {
   return (
-    <label className={clsx('flex items-center justify-between gap-3 text-xs', disabled && 'opacity-40')}>
+    <label title={title} className={clsx('flex items-center justify-between gap-3 text-xs', disabled && 'opacity-40')}>
       <span className="text-muted">{label}</span>
       <button
         role="switch"

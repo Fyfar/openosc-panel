@@ -1,13 +1,14 @@
 // Which part of a record goes on screen: the normal 10-div window, a stopped record's zoom, and the stopped pass's
 // wake-up on a zoom change.
 import { onDecoder, type State, useDev } from '../store';
-import { TIMEBASES } from '../device';
+import { inRollMode } from '../device';
 import { clamp } from '../format';
 import { get, set } from './core';
 import { pretrigIdx } from '../frame';
 import { scopeData, type Rec } from './scopeData';
 
 type Scope = State['scope'];
+type Placing = Pick<Scope, 'tb'> & Partial<Pick<Scope, 'roll' | 'rollMode'>> & { trig: Pick<Scope['trig'], 'pos'> };
 
 export const LIVE_PTS = 1024; // ~screen width
 
@@ -20,9 +21,10 @@ export const LIVE_PTS = 1024; // ~screen width
 // screen, as the device does. Under LIVE_PTS either way: the stride stays 1. A screen longer than the
 // record (a stopped record viewed at a slower timebase) reads all of it, placed by its trigger.
 // `zoom` (a stopped record's, heldZoom): that window instead, cut the same way.
-export function screenWindow(samples: number, interval: number, origin0: number, s: Pick<Scope, 'tb'> & { trig: Pick<Scope['trig'], 'pos'> }, zoom: View | null = null) {
+export function screenWindow(samples: number, interval: number, origin0: number, s: Placing, zoom: View | null = null) {
   if (zoom) return cut(samples, zoom.start, zoom.len);
-  const pos = s.trig.pos / 100, len = (10 * TIMEBASES[s.tb]) / interval, S = Math.round(len);
+  const pos = s.trig.pos / 100, len = (10 * s.tb) / interval, S = Math.round(len);
+  if (inRollMode(s)) return cut(samples, samples - len, len); // no trigger: the newest samples
   const idx = Math.round(-origin0 / interval), trig = idx > 0 ? idx : pretrigIdx(samples, s.trig.pos);
   return cut(samples, trig - pos * (S < samples && len + 3 > LIVE_PTS ? S : len), len); // whole samples: placed by S
 }
@@ -56,7 +58,7 @@ function step125(v: number, dir: 1 | -1) {
 // `cur` null: the normal screen window. A step snaps the time/div to 1-2-5 around the screen fraction `at`; pan
 // moves by screens; Fit is the whole record, unsnapped. Clamped to [MIN_ZOOM, the record or the normal screen,
 // whichever is longer] and to the record's ends. null: back on the normal screen (a record shorter than it).
-export function nextZoom(rec: Rec, s: Pick<Scope, 'tb'> & { trig: Pick<Scope['trig'], 'pos'> }, cur: View | null, act: ZoomAct): View | null {
+export function nextZoom(rec: Rec, s: Placing, cur: View | null, act: ZoomAct): View | null {
   const normal = screenWindow(rec.samples, rec.interval, rec.origin0, s), N = rec.samples;
   const from = cur ?? { start: normal.start, len: normal.len }, max = Math.max(N, normal.len);
   let { start, len } = from;

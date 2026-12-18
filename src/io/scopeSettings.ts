@@ -1,6 +1,6 @@
 // The scope's settings over SCPI: edits as commands (scopeDiff), the status/settings queries and their replies.
 import type { State } from '../store';
-import { REDUCTIONS, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, fwHas, isBand, type TrigWhen, vdiv } from '../device';
+import { REDUCTIONS, TRIG_READ_TYPES, fwHas, isBand, isHantek, scopeLists, type TrigWhen, vdiv } from '../device';
 import { finite, get, link, nearest, now, num, on, onOff } from './core';
 import { swapChan } from '../link';
 
@@ -19,7 +19,7 @@ export function scopeDiff(a: Scope, b: Scope): string[] {
     // ponytail: Rigol sign convention assumed (shown = v + offset); flip here if traces move the wrong way.
     if (scal || A.offsetDiv !== B.offsetDiv) c.push(`${n}:OFFS ${+((B.offsetDiv - B.shiftDiv) * vd).toPrecision(4)}`); // the meter's view shift stays (#64)
   });
-  if (a.tb !== b.tb) c.push(`TIM:SCAL ${TIMEBASES[b.tb]}`);
+  if (a.tb !== b.tb) c.push(`TIM:SCAL ${b.tb}`);
   if (a.hoff !== b.hoff) c.push(`TIM:OFFS ${+b.hoff.toPrecision(4)}`);
   c.push(...trigDiff(a.trig, b.trig, qualTrig()));
   if (a.sweep !== b.sweep && b.sweep !== 'SING') c.push(`TRIG:SWE ${b.sweep}`);
@@ -203,7 +203,7 @@ function qualOf(r: QualReply, t: Scope['trig']): Partial<Scope['trig']> {
 
 // q: the qualified trigger replies, null on firmware without them (the fields then keep their value).
 export function settingsOf(r: Settings, q: QualReply | null, view: string[]): Partial<Scope> {
-  const cur = get().scope;
+  const cur = get().scope, lists = scopeLists(get());
   const ch = (i: 0 | 1) => {
     const n = i + 1, probe = num(r[`p${n}` as 'p1']), vd = num(r[`s${n}` as 's1']), offs = num(r[`o${n}` as 'o1']);
     const c = cur.ch[i];
@@ -211,9 +211,9 @@ export function settingsOf(r: Settings, q: QualReply | null, view: string[]): Pa
     const pm = parseFloat(view[i] ?? ''), shiftDiv = Number.isFinite(pm) ? +(((500 - pm) * 8) / 1000).toFixed(2) : c.shiftDiv;
     return {
       on: on(r[`d${n}` as 'd1']),
-      coup: r[`c${n}` as 'c1'] === 'AC' ? 'AC' as const : 'DC' as const,
+      coup: lists.coups.find((c) => c === r[`c${n}` as 'c1']) ?? 'DC',
       probe: Number.isFinite(probe) ? probe : c.probe,
-      vdivMv: Number.isFinite(vd) && Number.isFinite(probe) ? nearest(VDIV_MV, (vd / probe) * 1000) : c.vdivMv,
+      vdivMv: Number.isFinite(vd) && Number.isFinite(probe) ? nearest(lists.vdivMv, (vd / probe) * 1000) : c.vdivMv,
       offsetDiv: Number.isFinite(offs) && vd > 0 ? +(offs / vd + shiftDiv).toFixed(2) : c.offsetDiv,
       shiftDiv,
     };
@@ -221,19 +221,20 @@ export function settingsOf(r: Settings, q: QualReply | null, view: string[]): Pa
   const tb = num(r.tb);
   return {
     ch: [ch(0), ch(1)],
-    ...(Number.isFinite(tb) ? { tb: TIMEBASES.indexOf(nearest(TIMEBASES, tb)) } : {}),
+    ...(Number.isFinite(tb) ? { tb: nearest(lists.timebases, tb) } : {}),
     ...(Number.isFinite(num(r.hoff)) ? { hoff: num(r.hoff) } : {}),
     trig: {
       ...cur.trig,
-      ...(q ? qualOf(q, cur.trig) : {}),
+      ...(q ? qualOf(q, cur.trig) : isHantek(get().model) ? { type: 'EDGE' as const } : {}), // a Hantek has Edge only, whatever the meter before it had
       src: r.src.endsWith('2') ? 2 : 1,
-      slope: r.slope.startsWith('NEG') ? 'NEG' : 'POS',
+      slope: lists.slopes.find((x) => r.slope.startsWith(x)) ?? 'POS',
       level: Number.isFinite(num(r.lev)) ? num(r.lev) : cur.trig.level,
       nrej: r.nrej === 'NAN' ? cur.trig.nrej : on(r.nrej),
       pos: Number.isFinite(num(r.pos)) ? num(r.pos) : cur.trig.pos,
     },
     ...(Number.isFinite(num(r.mdep)) ? { mdepth: num(r.mdep) } : {}),
     roll: on(r.roll),
+    rollMode: isHantek(get().model),
     interleave: interleaveOf(r.int),
     ...(REDUCTIONS[parseInt(view[2] ?? '')] ? { reduction: REDUCTIONS[parseInt(view[2])] } : {}),
   };

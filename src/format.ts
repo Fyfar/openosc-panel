@@ -2,6 +2,12 @@
 import { t } from './i18n';
 
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+// Where a value is in an ascending list of steps. One past its end (a time base slower than X-Y takes, chosen on the
+// scope's keys) is the place after the last, so a step down goes to the last entry and not to the first.
+export const indexNear = (list: number[], v: number) => {
+  const k = list.indexOf(v);
+  return k < 0 && v > list[list.length - 1] ? list.length : k;
+};
 
 export function fmtTime(s: number): string {
   const a = Math.abs(s);

@@ -3,10 +3,11 @@
 import { clsx } from 'clsx';
 import { ChevronRight, Play, Square, StepForward } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef } from 'react';
-import { ONE_INPUT, oneInput, TIMEBASES, VDIV_MV, XY_TB_MAX } from '../device';
-import { clamp, fmtTime } from '../format';
+import { useShallow } from 'zustand/react/shallow';
+import { ONE_INPUT, oneInput, scopeLists, XY_TB_MAX } from '../device';
+import { clamp, fmtTime, indexNear } from '../format';
 import * as io from '../io';
-import { patchCh, useDev, type ScopeFold } from '../store';
+import { patchCh, useDev, type ScopeFold, type State } from '../store';
 import { Btn, CH_COLOR, Seg, Slider, Stepper, typingIn } from '../ui';
 import { TriggerBody, trigText } from './ScopeTrigger';
 import { N_, t } from '../i18n';
@@ -87,18 +88,20 @@ export function ChannelSwitch({ i }: { i: 0 | 1 }) {
 }
 
 export function Coupling({ i }: { i: 0 | 1 }) {
-  const c = useDev((st) => st.scope.ch[i]);
-  return <Seg size="xs" value={c.coup} options={[{ id: 'DC', label: 'DC', disabled: !c.on }, { id: 'AC', label: 'AC', disabled: !c.on }]} onChange={(coup) => patchCh(i, { coup })} />;
+  const c = useDev((st) => st.scope.ch[i]), { coups } = useDev(scopeLists);
+  return <Seg size="xs" value={c.coup} options={coups.map((id) => ({ id, label: id, disabled: !c.on }))} onChange={(coup) => patchCh(i, { coup })} />;
 }
+
+// The time bases the view takes: X-Y ends at XY_TB_MAX.
+const timebases = (st: State) => scopeLists(st).timebases.filter((tb) => !st.xy || tb <= XY_TB_MAX);
 
 export function HorizontalFold() {
   const s = useDev((st) => st.scope);
-  const xy = useDev((st) => st.xy);
-  const tb = TIMEBASES[s.tb];
+  const tbs = useDev(useShallow(timebases)), tb = s.tb;
   return (
     <Fold title={t('Horizontal')} summary={`${fmtTime(tb)}/div · ${fmtTime(s.hoff)}`} {...useFold('hor')}>
       <div className="space-y-3">
-        <Stepper label={t('Time/div')} value={s.tb} count={xy ? XY_TB_MAX + 1 : TIMEBASES.length} display={fmtTime(tb)} onChange={(tb) => setScope({ tb })} />
+        <Stepper label={t('Time/div')} value={indexNear(tbs, tb)} count={tbs.length} display={fmtTime(tb)} onChange={(k) => setScope({ tb: tbs[k] })} />
         <Slider label={t('Offset')} value={s.hoff / tb} min={-5} max={5} step={0.1} show={fmtTime(s.hoff)} onChange={(d) => setScope({ hoff: d * tb })} />
       </div>
     </Fold>
@@ -149,12 +152,12 @@ export function useScopeKeys(say: (m: string) => void, channels: boolean) {
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || field || dialog || st.shot || st.lease || st.link !== 'connected') return;
       const s = st.scope, i = sel.current, arrow = e.key.startsWith('Arrow');
       if (arrow && slider) return;
-      const step = (k: number, n: number, d: number) => clamp(k + d, 0, n - 1);
+      const step = (list: number[], v: number, d: number) => list[clamp(indexNear(list, v) + d, 0, list.length - 1)];
       const vdiv = (d: number) => {
         if (!s.ch[i].on) return say(t('CH{n} is off', { n: i + 1 }));
-        patchCh(i, { vdivMv: VDIV_MV[step(VDIV_MV.indexOf(s.ch[i].vdivMv), VDIV_MV.length, d)] });
+        patchCh(i, { vdivMv: step(scopeLists(st).vdivMv, s.ch[i].vdivMv, d) });
       };
-      const tb = (d: number) => st.patch('scope', { tb: step(s.tb, st.xy ? XY_TB_MAX + 1 : TIMEBASES.length, d) });
+      const tb = (d: number) => st.patch('scope', { tb: step(timebases(st), s.tb, d) });
       const once = (f: () => void) => { if (!e.repeat) f(); };
       const act: Record<string, () => void> = {
         ' ': () => once(() => void (st.scopeStatus.stat === 'STOP' ? io.scopeRun() : io.scopeStop())),

@@ -1,6 +1,6 @@
 // Oscilloscope: status/settings reads, windowed frame fetch, the live loop, persistence, run control, export.
 // Settings codec in scopeSettings.ts, shared data and history in scopeData.ts, screen/zoom windows in scopeZoom.ts.
-import { fwHas, isHantek, isRolling, linkLabel, PERSIST_INFINITE, TIMEBASES, isWireless } from '../device';
+import { fwHas, isRolling, linkLabel, isHantek, PERSIST_INFINITE, isWireless } from '../device';
 import { addMeas, measure, phaseDelay, type Meas } from '../meas';
 import { AutoChoice, autoInputs, type Frame, type RecordWindow } from '../frame';
 import { scopeCsvParts } from '../scopeCsv';
@@ -257,7 +257,7 @@ function geoKey() {
 
 // How long a fresh record can take: its own duration, or the screen at the timebase now set (a
 // change not yet applied leaves the old record's geometry, e.g. 10 ms/div → 1 s/div).
-const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * TIMEBASES[get().scope.tb]);
+const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * get().scope.tb);
 
 // Both channels of one acquisition in one block (firmware ≥ 0.21.9). `view` (0.22.7): WAV:VIEW? sends `pts`
 // min/max pairs in the same format but releases the record once staged, so the meter keeps capturing while
@@ -462,7 +462,7 @@ async function livePass(st: Live) {
   const s = get().scope;
   const chans = ([0, 1] as const).filter((i) => s.ch[i].on);
   st.preview = false;
-  const readUnder = statsKey();
+  const readUnder = statsKey(), before = st.seen;
   const got = chans.length && !paused ? await fetchLive(st, chans, readsDue(st, chans)) : [];
   const complete = show(got, chans, st); // to the screen before the reads below
   // A preview released its record: whatever fell due during it waits for the next pass, which keeps it.
@@ -472,8 +472,12 @@ async function livePass(st: Live) {
   else if (hiddenOverAir()) {
     if (!st.preview) await link.run(['WAV:SNAP']); // a held record pauses the device's capture and display
     await sleep(HIDDEN_PASS_MS);
-  }
+  } else if (isHantek(get().model) && got.length && st.seen === before) await nap(HANTEK_PASS_MS);
 }
+
+// hantek2xx2-fw answers WAV:PRE? and WAV:DATA? with the capture it holds, however old (only WAV:FRAM? waits), and at
+// 100 ms/div and slower it reads what there is of a capture four times a second. A pass that got nothing new waits.
+const HANTEK_PASS_MS = 50;
 
 // A hidden tab draws nothing: over Wi-Fi / BLE the loop lets the record go and leaves the module's link alone between
 // passes. Readouts and statistics keep coming, slower (Chrome runs this timer about once a second when hidden). USB: full rate.

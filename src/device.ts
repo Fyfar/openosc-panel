@@ -80,19 +80,31 @@ export function signalWarning(s: Signal, kind: LinkKind): string | null {
 // (OpenOSC src/esp32c3/main/scpi_websocket.cpp).
 export const reconnectMs = (kind: LinkKind) => (kind === 'wifi' ? 35_000 : RECONNECT_MS);
 
-export const TIMEBASES = [
+const TIMEBASES = [
   10e-9, 25e-9, 50e-9, 100e-9, 250e-9, 500e-9,
   1e-6, 2e-6, 5e-6, 10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6,
   1e-3, 2e-3, 5e-3, 10e-3, 20e-3, 50e-3, 100e-3, 200e-3, 500e-3,
   1, 2, 5, 10, 20,
 ];
 
+// hantek2xx2-fw (docs/scpi.md, SYST:CAP? TIMEBASE): 1-2-5 all the way.
+const TIMEBASES_HANTEK = [
+  5e-9, 10e-9, 20e-9, 50e-9, 100e-9, 200e-9, 500e-9,
+  1e-6, 2e-6, 5e-6, 10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6,
+  1e-3, 2e-3, 5e-3, 10e-3, 20e-3, 50e-3, 100e-3, 200e-3, 500e-3,
+  1, 2, 5, 10, 20, 50, 100, 200, 500,
+];
+
 // Roll runs with Auto sweep from 200 ms/div (wiki: Oscilloscope → Roll mode), Edge trigger only
-// (firmware request.hpp rolling(): a qualified type takes finite records).
-export const isRolling = (s: { roll: boolean; sweep: string; tb: number; trig: { type: string } }) =>
-  s.roll && s.sweep === 'AUTO' && TIMEBASES[s.tb] >= 0.2 && s.trig.type === 'EDGE';
+// (firmware request.hpp rolling(): a qualified type takes finite records). `rollMode`: Hantek, where Roll is a
+// display mode of its own, in any sweep from ROLL_MODE_MIN on.
+export const ROLL_MODE_MIN = 100e-3;
+type RollMode = { roll?: boolean; rollMode?: boolean; tb: number };
+export const inRollMode = (s: RollMode) => !!s.roll && !!s.rollMode && s.tb >= ROLL_MODE_MIN;
+export const isRolling = (s: RollMode & { sweep: string; trig: { type: string } }) =>
+  (s.rollMode ? inRollMode(s) : !!s.roll && s.sweep === 'AUTO' && s.tb >= 0.2 && s.trig.type === 'EDGE');
 // The meter's X-Y caps the timebase at 100 ms/div (firmware trace_move.hpp MaximumTimebaseNs: Roll starts above).
-export const XY_TB_MAX = TIMEBASES.indexOf(100e-3);
+export const XY_TB_MAX = 100e-3;
 
 // Scope persistence in ms, the meter's list (ui/scope/control_properties.cpp Persistences); its Infinite is 65535.
 export const PERSIST_INFINITE = 65535;
@@ -101,10 +113,20 @@ export type Persist = (typeof PERSISTENCES)[number];
 
 // mV/div at the input, before probe ratio.
 export const VDIV_MV = [20, 40, 50, 100, 200, 500, 1000, 2000, 2500, 5000, 10000];
+const VDIV_MV_HANTEK = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
 // Probe ratios the firmware takes (CHANn:PROB); 20 and 200 from the 0.22 level (acquisition/probe_attenuation.hpp).
 const PROBES = [1, 10, 50, 100, 500, 1000, 10000];
 const PROBES_V022 = [1, 10, 20, 50, 100, 200, 500, 1000, 10000];
-export const probesFor = (fw: string | undefined) => (fwHas(fw, 'v022') ? PROBES_V022 : PROBES);
+const PROBES_HANTEK = [1, 10, 100, 1000];
+export type Coupling = 'DC' | 'AC' | 'GND';
+export type Slope = 'POS' | 'NEG' | 'RFAL'; // RFAL: both edges
+// What the scope's own lists offer on a model.
+type ScopeLists = { timebases: number[]; vdivMv: number[]; probes: number[]; coups: Coupling[]; slopes: Slope[] };
+const LISTS: ScopeLists = { timebases: TIMEBASES, vdivMv: VDIV_MV, probes: PROBES, coups: ['DC', 'AC'], slopes: ['POS', 'NEG'] };
+const LISTS_V022: ScopeLists = { ...LISTS, probes: PROBES_V022 };
+const LISTS_HANTEK: ScopeLists = { timebases: TIMEBASES_HANTEK, vdivMv: VDIV_MV_HANTEK, probes: PROBES_HANTEK, coups: ['DC', 'AC', 'GND'], slopes: ['POS', 'NEG', 'RFAL'] };
+export const scopeLists = (s: { model: Model; idn: { fw: string } | null }) =>
+  (isHantek(s.model) ? LISTS_HANTEK : fwHas(s.idn?.fw, 'v022') ? LISTS_V022 : LISTS);
 export const MEM_DEPTHS = [65536, 131072, 262144, 524288];
 
 export type Shape = 'SIN' | 'SQU' | 'TRI' | 'HALF' | 'POS' | 'RAMP';
@@ -141,7 +163,7 @@ export const isBand = (x: TrigType) => x === 'RUNT' || x === 'SLOP';
 export const TRIG_TIME = { min: 1e-9, max: 1 }; // TRIG:TIME:LOW/UPP, seconds (TriggerSettings)
 // The band level a Runt or Rise/fall trigger decides on (firmware docs/SCOPE_TRIGGERS.md): a positive runt
 // its low, a negative one its high; a rise its high, a fall its low.
-export const decidesHigh = (x: { type: TrigType; slope: 'POS' | 'NEG' }) => (x.type === 'SLOP') === (x.slope === 'POS');
+export const decidesHigh = (x: { type: TrigType; slope: Slope }) => (x.type === 'SLOP') === (x.slope === 'POS');
 
 // Per-model limits, from OpenOSC 0.21.7 source (generator/waveform.hpp, generator/capabilities.hpp,
 // module_wave.cpp, acquisition/interleave.hpp) and the wiki's Supported Devices / Signal Generator.
@@ -263,6 +285,7 @@ export const ONE_INPUT = N_('The ZT702S has one input');
 export const SQUARE_ONLY = 'The ZT702S generator plays a square only';
 const NO_BODE = 'Bode needs a sine generator and CH2: the ZT702S has neither';
 const NOT_ON_HANTEK = N_('Not available on the Hantek scopes');
+export const hantekBlocker = (model: Model): string | null => (isHantek(model) ? t(NOT_ON_HANTEK) : null); // what only OpenOSC has
 export const bodeBlocker = (model: Model): string | null => (MODELS[model].bode ? null : isHantek(model) ? t(NOT_ON_HANTEK) : NO_BODE);
 export const shapeBlocker = (model: Model, shape: Shape): string | null =>
   MODELS[model].maxHz[shape] ? null : isHantek(model) ? t(NOT_ON_HANTEK) : SQUARE_ONLY;

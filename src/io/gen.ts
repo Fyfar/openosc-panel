@@ -1,5 +1,5 @@
 // Signal generator: settings diff (order matters, see genDiff) and readback.
-import { arbBlocker, bodeTimebase, MODELS, SHAPES, TIMEBASES, VDIV_MV, vdiv, widestShape, type GenFunc, type Model, type Shape } from '../device';
+import { arbBlocker, bodeTimebase, MODELS, SHAPES, VDIV_MV, vdiv, widestShape, type GenFunc, type Model, type Shape } from '../device';
 import { mathScaleNear } from '../frame';
 import type { State } from '../store';
 import { arbBlock, codesOf } from '../arb';
@@ -126,7 +126,7 @@ export function curveTracePlan(st: Pick<State, 'model' | 'scope' | 'gen' | 'math
     xyAxes: { x: 'CH2', y: 'MATH' } as const,
     math: { op: 'SUB' as const, perR: true, scale: mathScaleNear(vdiv(ch[0]) / st.mathR), offsetDiv: TRACE.zeroDiv },
     gen: { shape: 'TRI' as const, freq: TRACE.hz, ...(levels && { prof: 'CUST' as const, low: 0, high: 4095 }) },
-    scope: { ch, tb: TIMEBASES.indexOf(bodeTimebase(TRACE.hz)) },
+    scope: { ch, tb: bodeTimebase(TRACE.hz) },
   };
 }
 // The generator isn't polled in Scope and genDiff sends only a change: read it first, so a shape changed on the

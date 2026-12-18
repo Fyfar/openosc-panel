@@ -935,5 +935,7 @@
   "The virtual scope of the hantek2xx2-fw firmware, running on this computer. Start it with {command}": "Das virtuelle Oszilloskop der Firmware hantek2xx2-fw auf diesem Computer. Starten mit {command}",
   "the simulator closed the connection": "der Simulator hat die Verbindung geschlossen",
   "no connection to the simulator. Start it and allow this page to access the local network if the browser asks": "keine Verbindung zum Simulator. Starten Sie ihn und erlauben Sie dieser Seite den Zugriff auf das lokale Netzwerk, falls der Browser fragt",
-  "no answer from the simulator. Close any other program connected to it": "keine Antwort vom Simulator. Schließen Sie andere Programme, die mit ihm verbunden sind"
+  "no answer from the simulator. Close any other program connected to it": "keine Antwort vom Simulator. Schließen Sie andere Programme, die mit ihm verbunden sind",
+  "Roll works at 100 ms/div and slower": "Roll funktioniert ab 100 ms/div und langsamer",
+  "↑↓ Both": "↑↓ Beide"
 }
