@@ -55,7 +55,7 @@ const HELP: [head: string, text: string][] = [
   [N_('Levels'), N_('can differ a few percent between channels; ≈ marks a rough value.')],
   [N_('Weak peaks'), N_('far below the strongest may be the scope\'s own (8-bit ADC).')],
   [N_('Window:'), N_('Hann suits most signals; DC is removed.')],
-  ['THD', `is the RMS of harmonics 2–${THD_MAX_H} over the fundamental, fitted to the samples (2 periods are enough). Under ${THD_FLOOR_PCT} % it is the scope's own (8-bit ADC, measured on a ZT703S), and so may be a single harmonic under ~0.3 %.`],
+  ['THD', `is the RMS of harmonics 2–${THD_MAX_H} over the fundamental, fitted to the samples (2 periods are enough). Under ${THD_FLOOR_PCT} % it is the scope's own (8-bit ADC), and so may be a single harmonic under ~0.3 %.`],
 ];
 
 // Marker frequencies in Hz, NaN until first shown. Replaced, never mutated: a new object = a move.

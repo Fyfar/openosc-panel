@@ -492,7 +492,6 @@
   "range change refused": "cambio di range rifiutato",
   "Rare glitch: trigger on it (Pulse or Runt, Normal) with ∞, so every record that comes holds it.": "Glitch raro: fai trigger su di esso (Pulse o Runt, Normal) con ∞, così ogni acquisizione che arriva lo contiene.",
   "Rate": "Velocità",
-  "Raw DAC codes 0–4095. The ZT703S generator has no voltage calibration; measure the output with the scope.": "Codici DAC grezzi 0–4095. Il generatore dello ZT703S non ha calibrazione di tensione; misura l'uscita con lo scope.",
   "Re-enumerating…": "Nuova enumerazione…",
   "Read the folder again": "Rileggi la cartella",
   "Reading the decoder…": "Lettura del decoder…",
@@ -625,7 +624,6 @@
   "Temperature": "Temperatura",
   "Test": "Test",
   "That trace is flat: nothing to scale.": "Questa traccia è piatta: niente da scalare.",
-  "The bare generator sweeps one direction only (ZT703S about 0–2.6 V, ZT706S 0 to its amplitude); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.": "Il solo generatore spazza in una sola direzione (ZT703S circa 0–2.6 V, ZT706S da 0 alla sua ampiezza); corrente fino al suo picco ÷ R. I LED blu e bianchi (da circa 2.7 V in su) richiedono un buffer o un amplificatore prima di R: altrimenti è facoltativo, per sweep più ampi o bipolari, nessuna impostazione necessaria. Scegli R vicina alla resistenza del componente: una piccola caduta su R ingrandisce la differenza tra CH1 e CH2.",
   "The bit rate can't be above the FD data rate ({rate}): raise that first": "Il bit rate non può superare la velocità dati FD ({rate}): aumenta prima quella",
   "The bit rate is out of range at this sample rate: change Time/div.": "Il bit rate è fuori range a questa frequenza di campionamento: cambia il Tempo/div.",
   "the chosen device has no Bluetooth GATT server": "il dispositivo scelto non ha un server Bluetooth GATT",
@@ -926,5 +924,9 @@
   "Needs both channels from one capture (WAV:FRAM?)": "Richiede entrambi i canali da un'unica acquisizione (WAV:FRAM?)",
   "The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer": "Il tester per servo richiede un'onda quadra a 50 Hz con passi di duty cycle di 0,5 % o più fini",
   "Bode needs a sine generator": "Bode richiede un generatore sinusoidale",
-  "Bode needs two inputs": "Bode richiede due ingressi"
+  "Bode needs two inputs": "Bode richiede due ingressi",
+  "Raw DAC codes 0–4095. This generator has no voltage calibration; measure the output with the scope.": "Codici DAC grezzi 0–4095. Questo generatore non ha calibrazione di tensione; misura l'uscita con lo scope.",
+  "The bare generator sweeps one direction only ({range}); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.": "Il solo generatore spazza in una sola direzione ({range}); corrente fino al suo picco ÷ R. I LED blu e bianchi (da circa 2.7 V in su) richiedono un buffer o un amplificatore prima di R: altrimenti è facoltativo, per sweep più ampi o bipolari, nessuna impostazione necessaria. Scegli R vicina alla resistenza del componente: una piccola caduta su R ingrandisce la differenza tra CH1 e CH2.",
+  "about 0–2.6 V": "circa 0–2.6 V",
+  "0 to its amplitude": "da 0 alla sua ampiezza"
 }

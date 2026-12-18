@@ -492,7 +492,6 @@
   "range change refused": "Bereichswechsel abgelehnt",
   "Rare glitch: trigger on it (Pulse or Runt, Normal) with ∞, so every record that comes holds it.": "Seltener Glitch: mit ∞ darauf triggern (Puls oder Runt, Normal), damit jede folgende Aufzeichnung ihn enthält.",
   "Rate": "Rate",
-  "Raw DAC codes 0–4095. The ZT703S generator has no voltage calibration; measure the output with the scope.": "Rohe DAC-Codes 0–4095. Der Generator des ZT703S hat keine Spannungskalibrierung; den Ausgang mit dem Oszilloskop messen.",
   "Re-enumerating…": "Neu enumerieren…",
   "Read the folder again": "Ordner erneut lesen",
   "Reading the decoder…": "Decoder wird gelesen…",
@@ -625,7 +624,6 @@
   "Temperature": "Temperatur",
   "Test": "Test",
   "That trace is flat: nothing to scale.": "Diese Kurve ist flach: Nichts zu skalieren.",
-  "The bare generator sweeps one direction only (ZT703S about 0–2.6 V, ZT706S 0 to its amplitude); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.": "Der Generator allein fährt nur in eine Richtung (ZT703S etwa 0–2,6 V, ZT706S 0 bis zu seiner Amplitude); Strom bis zu seinem Spitzenwert ÷ R. Blaue und weiße LEDs (ab etwa 2,7 V) brauchen vor R einen Puffer oder Verstärker: sonst optional, für größere oder bipolare Sweeps, ohne Einstellung. R nahe am Widerstand des Bauteils wählen: Ein kleiner Spannungsabfall an R vergrößert den Unterschied zwischen CH1 und CH2.",
   "The bit rate can't be above the FD data rate ({rate}): raise that first": "Die Bitrate darf nicht über der FD-Datenrate ({rate}) liegen: zuerst diese erhöhen",
   "The bit rate is out of range at this sample rate: change Time/div.": "Die Bitrate liegt bei dieser Abtastrate außerhalb des Bereichs: Zeit/Div ändern.",
   "the chosen device has no Bluetooth GATT server": "das gewählte Gerät hat keinen Bluetooth-GATT-Server",
@@ -926,5 +924,9 @@
   "Needs both channels from one capture (WAV:FRAM?)": "Benötigt beide Kanäle aus einer Erfassung (WAV:FRAM?)",
   "The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer": "Der Servotester braucht ein 50-Hz-Rechteck mit Tastgrad-Schritten von 0,5 % oder feiner",
   "Bode needs a sine generator": "Bode benötigt einen Sinusgenerator",
-  "Bode needs two inputs": "Bode benötigt zwei Eingänge"
+  "Bode needs two inputs": "Bode benötigt zwei Eingänge",
+  "Raw DAC codes 0–4095. This generator has no voltage calibration; measure the output with the scope.": "Rohe DAC-Codes 0–4095. Dieser Generator hat keine Spannungskalibrierung; den Ausgang mit dem Oszilloskop messen.",
+  "The bare generator sweeps one direction only ({range}); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.": "Der Generator allein fährt nur in eine Richtung ({range}); Strom bis zu seinem Spitzenwert ÷ R. Blaue und weiße LEDs (ab etwa 2,7 V) brauchen vor R einen Puffer oder Verstärker: sonst optional, für größere oder bipolare Sweeps, ohne Einstellung. R nahe am Widerstand des Bauteils wählen: Ein kleiner Spannungsabfall an R vergrößert den Unterschied zwischen CH1 und CH2.",
+  "about 0–2.6 V": "etwa 0–2,6 V",
+  "0 to its amplitude": "0 bis zu seiner Amplitude"
 }

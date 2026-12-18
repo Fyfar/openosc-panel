@@ -79,6 +79,7 @@ export function XyBelow({ line }: { line: RefObject<HTMLParagraphElement | null>
 // While an axis is MATH ÷ R: the curve tracer's wiring and what limits it.
 function CurveTraceNote() {
   const on = useDev((st) => st.math.perR && mathShown(st) && (st.xyAxes.x === 'MATH' || st.xyAxes.y === 'MATH'));
+  const gen = useDevice().gen;
   const out = useDev((st) => st.gen.out); // as last read (Curve trace reads it); the meter's keys can change it unseen
   if (!on) return null;
   return (
@@ -90,7 +91,7 @@ function CurveTraceNote() {
         </p>
       )}
       <p>{t("Wiring: generator → CH1 → R → CH2 → part → ground. X = CH2 (the part's voltage), Y = (CH1 − CH2) ÷ R (its current).")}</p>
-      <p>{t("The bare generator sweeps one direction only (ZT703S about 0–2.6 V, ZT706S 0 to its amplitude); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.")}</p>
+      <p>{t("The bare generator sweeps one direction only ({range}); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.", { range: gen.level === 'dac' ? t('about 0–2.6 V') : t('0 to its amplitude') })}</p>
       <p>{t("CH1, CH2 and the generator share one ground. Keep CH1 and CH2 on the same V/div; check the scope input rating and set the probe ratio for large voltages. CH1/CH2 offset and gain mismatch read as current that isn't there: run the meter's Scope Zero and DC Gain calibration for both channels at the V/div in use. Read V ÷ I toward the top of the sweep.")}</p>
     </div>
   );

@@ -1,4 +1,6 @@
 // Self-check for the device capability record (src/caps/). Run: `npm run check`.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { assert, passed } from './assert.mts';
 import { nums, parseCaps, text, words } from '../src/caps/fields.ts';
 import { openoscCaps } from '../src/caps/openosc.ts';
@@ -104,6 +106,67 @@ import { derivedOff } from '../src/caps/derive.ts';
   assert.deepEqual(bare((c) => (c.gen.duty.step = 1)).servo, 'The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer');
   assert.deepEqual(bare((c) => (c.gen.maxHz.SQU = 0)).servo, 'The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer', 'no square');
   assert.deepEqual(bare((c) => (c.gen.minHz = 60)).servo, 'The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer', '50 Hz below the range');
+}
+
+// --- Guard (design D6.1): no device knowledge in code outside src/caps/. Comments are stripped first, so
+// measurement notes ("measured on a ZT703S") may stay; idn.model (the SCPI profile) is not the board.
+// Code without its comments, line breaks kept. Strings, templates (with ${} nesting) and regex literals are copied.
+function stripComments(src: string) {
+  let out = '', i = 0;
+  const stack: number[] = []; // brace depth at each open ${
+  let depth = 0;
+  const copyUntil = (end: string) => { const s = i; i++; while (i < src.length && src[i] !== end) { if (src[i] === '\\') i++; if (src[i] === '\n' && end !== '`') break; i++; } i++; out += src.slice(s, i); };
+  const regexOk = () => { const m = /(\S*)\s*$/.exec(out)![1]; return m === '' || /[(,=:[!&|?{};+\-*%<>~^]$/.test(m) || /\b(return|typeof|case|in|of)$/.test(m); };
+  const template = () => { // from after ` or after the } closing a ${
+    while (i < src.length) {
+      const c = src[i];
+      if (c === '\\') { out += src.slice(i, i + 2); i += 2; continue; }
+      if (c === '`') { out += c; i++; return; }
+      if (c === '$' && src[i + 1] === '{') { out += '${'; i += 2; stack.push(depth); return; }
+      out += c; i++;
+    }
+  };
+  while (i < src.length) {
+    const c = src[i], n = src[i + 1];
+    if (c === '/' && n === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '/' && n === '*') { const e = src.indexOf('*/', i + 2), end = e < 0 ? src.length : e + 2; out += src.slice(i, end).replace(/[^\n]/g, ''); i = end; continue; }
+    if (c === '"' || c === "'") { copyUntil(c); continue; }
+    if (c === '`') { out += c; i++; template(); continue; }
+    if (c === '/' && regexOk()) { // a regex literal, with its [...] classes
+      let cls = false; out += c; i++;
+      while (i < src.length && src[i] !== '\n') { const d = src[i]; out += d; i++; if (d === '\\') { out += src[i]; i++; } else if (d === '[') cls = true; else if (d === ']') cls = false; else if (d === '/' && !cls) break; }
+      continue;
+    }
+    if (c === '{') depth++;
+    if (c === '}') { if (stack.length && stack.at(-1) === depth) { stack.pop(); out += c; i++; template(); continue; } depth--; }
+    out += c; i++;
+  }
+  return out;
+}
+const walk = (d: string): string[] => readdirSync(d).flatMap((f) => {
+  const p = join(d, f);
+  return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(p) ? [p] : [];
+});
+const GUARD: [string, RegExp][] = [
+  ['fwHas(', /\bfwHas\(/], ['FW.', /\bFW\./], ['idn.fw', /\bidn\??\.fw\b/], ['store model', /\b(s|st|state|get\(\))\.model\b/],
+  ['MODELS', /\bMODELS\b/], ['board name', /ZT70\d|XE-70/],
+];
+const findings = (file: string, src: string) => {
+  const code = stripComments(src).split('\n');
+  assert.equal(code.length, src.split('\n').length, `${file}: the comment stripper keeps line numbers`);
+  return code.flatMap((l, k) => GUARD.filter(([, r]) => r.test(l)).map(([n]) => `${file}:${k + 1} ${n}`));
+};
+{
+  const sample = [
+    "const a = 'http://x'; // ZT703S comment", "/* MODELS */ const r = /'[/]/g, b = `${`ZT703S ${1}`}`;",
+    'const c = x / 2 / y; if (s.model) fwHas(fw, FW.min);', "const d = { model: idn.model }; get().model; idn?.fw; 'XE-70x';",
+  ].join('\n');
+  assert.deepEqual(findings('sample', sample),
+    ['sample:2 board name', 'sample:3 fwHas(', 'sample:3 FW.', 'sample:3 store model', 'sample:4 idn.fw', 'sample:4 store model', 'sample:4 board name'],
+    'the guard sees code, skips comments, and reads past strings, templates and regex literals');
+  const files = walk('src').filter((f) => !f.startsWith(join('src', 'caps')) && !f.includes(join('i18n', 'lang')));
+  assert.ok(files.length > 50, 'the guard scans src/');
+  assert.deepEqual(files.flatMap((f) => findings(f, readFileSync(f, 'utf8'))), [], 'no firmware, board or model check outside src/caps/');
 }
 
 passed('check-caps');

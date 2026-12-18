@@ -271,7 +271,7 @@ function LevelPanel({ g, set }: { g: Gen; set: SetGen }) {
         ))}
         <p className="flex gap-1.5 text-[11px] text-muted">
           <Info size={13} className="shrink-0" />
-          {t('Raw DAC codes 0–4095. The ZT703S generator has no voltage calibration; measure the output with the scope.')}
+          {t('Raw DAC codes 0–4095. This generator has no voltage calibration; measure the output with the scope.')}
         </p>
       </div>
     </Panel>
