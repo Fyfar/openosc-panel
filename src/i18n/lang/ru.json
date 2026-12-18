@@ -922,11 +922,20 @@
   "{v} is outside −100000 … 100000: unchanged.": "{v} вне диапазона −100000 … 100000: не изменено.",
   "Needs two inputs": "Нужны два входа",
   "Needs both channels from one capture (WAV:FRAM?)": "Нужны оба канала из одного захвата (WAV:FRAM?)",
-  "The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer": "Тестеру сервоприводов нужен меандр 50 Гц с шагом скважности 0,5 % или мельче",
   "Bode needs a sine generator": "Для Боде нужен генератор синуса",
   "Bode needs two inputs": "Для Боде нужны два входа",
   "Raw DAC codes 0–4095. This generator has no voltage calibration; measure the output with the scope.": "Необработанные коды DAC 0–4095. У этого генератора нет калибровки по напряжению; измеряйте выход осциллографом.",
   "The bare generator sweeps one direction only ({range}); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.": "Генератор сам по себе развёртывает только в одну сторону ({range}); ток до его пика ÷ R. Синим и белым светодиодам (от примерно 2.7 V) нужен буфер или усилитель перед R; в остальных случаях он необязателен — для более широкой или двуполярной развёртки, настройка не нужна. Выбирайте R близким к сопротивлению элемента: малое падение на R усиливает расхождение CH1/CH2.",
-  "about 0–2.6 V": "примерно 0–2.6 V",
-  "0 to its amplitude": "от 0 до своей амплитуды"
+  "0 to its amplitude": "от 0 до своей амплитуды",
+  "about 0–{v} V": "примерно 0–{v} V",
+  "The decoder is off at the meter: turn it on there.": "Декодер выключен на приборе: включите его там.",
+  "This device has no decoder": "У этого устройства нет декодера",
+  "This device has no files": "У этого устройства нет файлов",
+  "This device has no interleave": "У этого устройства нет чередования (interleave)",
+  "This device has no multimeter": "У этого устройства нет мультиметра",
+  "This device has no scope calibration": "У этого устройства нет калибровки осциллографа",
+  "This device has no signal generator": "У этого устройства нет генератора сигналов",
+  "This device has no such trigger": "У этого устройства нет такого триггера",
+  "This generator has no arbitrary waveform": "У этого генератора нет сигнала произвольной формы",
+  "This generator has no such shape": "У этого генератора нет такой формы"
 }

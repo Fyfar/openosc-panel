@@ -1,6 +1,6 @@
 // The scope trigger panel: Edge and the qualified types (Pulse width, Runt, Rise/fall time, FW.qualTrig).
 import { decidesHigh, isBand, TRIG_TIME, TRIG_TYPES, type TrigType, type TrigWhen } from '../device';
-import { qualTrigOff, trigTypes, useDevice } from './screens';
+import { trigTypes, useDevice } from './screens';
 import { fmtTime, fmtVolt, parseSI } from '../format';
 import { extent } from '../frame';
 import * as io from '../io';
@@ -37,7 +37,7 @@ function polarity(type: TrigType) {
 }
 
 export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m: string) => void }) {
-  const need = qualTrigOff(useDevice());
+  const types = trigTypes(useDevice());
   const tg = s.trig, band = isBand(tg.type), pol = polarity(tg.type), video = tg.type === 'VID';
   const setT = (p: Partial<ScopeTrig>) => set({ trig: { ...tg, ...p } });
   // TIM:OFFS and TRIG:POS set the same firmware value (the trigger position), so both go to centre.
@@ -47,7 +47,7 @@ export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m:
       <Row label={t('Type')}>
         <Seg size="xs" value={tg.type} onChange={(type) => setT({ type })}
           options={[
-            ...trigTypes().map((o) => ({ ...o, label: t(o.label), disabled: o.id !== 'EDGE' && !!need, title: o.id === 'EDGE' ? undefined : need })),
+            ...types.map(({ off, ...o }) => ({ ...o, label: t(o.label), disabled: !!off, title: off })),
             ...(video ? [{ id: 'VID' as const, label: t('Video'), disabled: true, title: t('Set on the meter: standard, sync and line are changed there') }] : []),
           ]} />
       </Row>

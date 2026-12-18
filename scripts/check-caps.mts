@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { assert, passed } from './assert.mts';
 import { nums, parseCaps, text, words } from '../src/caps/fields.ts';
 import { openoscCaps } from '../src/caps/openosc.ts';
+import { ampLimit, bodeMaxHz } from '../src/device.ts';
 import { msgText, type Caps } from '../src/caps/index.ts';
-import { derivedOff } from '../src/caps/derive.ts';
+import { derivedOff, modeOff } from '../src/caps/derive.ts';
 
 // --- SYST:CAP? parser: the OpenOSC 0.23 line and hantek2xx2-fw's (its docs/scpi.md "Capabilities")
 {
@@ -62,7 +63,14 @@ import { derivedOff } from '../src/caps/derive.ts';
   assert.deepEqual([tone(`MODEL=ZT703S,${CAP}`), tone('DATA=WAVE;TON'), tone(CAP.replace(';TONE', '')), tone('')], [true, false, false, false], 'TONE: only that word in DATA');
 
   const z706 = openoscCaps('ZT706S', '0.23.31', `MODEL=ZT706S,CHAN=2,${CAP}`);
-  assert.deepEqual([z706.gen.level, z706.gen.ack, z706.gen.settleS, z706.gen.sineByAmp, z706.gen.halvesScope], ['amp', true, 0.6, true, false]);
+  assert.deepEqual([z706.gen.level, z706.gen.ack, z706.gen.settleS, z706.gen.halvesScope, z706.gen.dacTopV], ['amp', true, 0.6, false, null]);
+  // The module's amplitude bands (each up to, not at, its Hz) and its sine top by amplitude (up to and at its V), at every edge.
+  const amp = (sh: string, hz: number) => ampLimit(z706.gen, sh as never, hz);
+  assert.deepEqual([amp('SIN', 999_999), amp('SIN', 1e6), amp('SIN', 7e6), amp('SIN', 10e6), amp('TRI', 999_999), amp('TRI', 1e6), amp('POS', 2e6), amp('RAMP', 1), amp('SQU', 2e6)],
+    [5, 4, 3.5, 3, 5, 4, 4, 4, 5]);
+  assert.deepEqual([3, 3.01, 3.5, 4, 4.1].map((v) => bodeMaxHz(z706.gen, v)), [10e6, 9.52e6, 9.52e6, 6.9e6, 995e3]);
+  const z703g = openoscCaps('ZT703S', '0.23.31').gen;
+  assert.deepEqual([z703g.sineByAmp, z703g.ampMax, z703g.dacTopV, bodeMaxHz(z703g, 9)], [null, null, 2.6, 223_214], 'ZT703S: DAC levels, sine by its stream limit');
   assert.deepEqual([z706.gen.maxHz.SIN, z706.gen.minHz, z706.gen.duty.min, z706.gen.arb?.maxPts, z706.dmm.counts], [10_000_000, 1, 1, 255, 66000]);
   assert.match(msgText(z706.gen.arbNote)!, /ZT706S: AWG/);
 
@@ -89,23 +97,27 @@ import { derivedOff } from '../src/caps/derive.ts';
 {
   const off = (c: Caps) => Object.fromEntries(Object.entries(derivedOff(c)).map(([k, m]) => [k, msgText(m ?? undefined) ?? null]));
   const ONE = 'The ZT702S has one input';
-  assert.deepEqual(off(openoscCaps('ZT702S', '0.23.31')), { xy: ONE, math: ONE, bode: 'Bode needs a sine generator and CH2: the ZT702S has neither', servo: null }, '702: one input outranks the rest; servo at 0.5 % steps');
+  assert.deepEqual(off(openoscCaps('ZT702S', '0.23.31')), { xy: ONE, math: ONE, bode: 'Bode needs a sine generator and CH2: the ZT702S has neither' }, '702: one input outranks the rest');
   assert.deepEqual(off(openoscCaps('ZT702S', '0.20.9')).xy, ONE, 'one input outranks the firmware level');
-  assert.deepEqual(off(openoscCaps('ZT703S', '0.23.31')), { xy: null, math: null, bode: null, servo: null });
+  assert.deepEqual(off(openoscCaps('ZT703S', '0.23.31')), { xy: null, math: null, bode: null });
   assert.deepEqual(off(openoscCaps('ZT706S', '0.21.4')), {
     xy: 'X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)',
-    math: 'MATH needs firmware 0.21.9 or newer (both channels from one acquisition)', bode: null, servo: null,
+    math: 'MATH needs firmware 0.21.9 or newer (both channels from one acquisition)', bode: null,
   }, '0.21.4: no frames, Bode still on (single-channel reads)');
 
   // A device that reports parts only (no adapter texts): each missing part named.
   const base = openoscCaps('ZT703S', '0.23.31');
   const bare = (p: (c: Caps) => void) => { const c = structuredClone(base); c.why = {}; p(c); return off(c); };
-  assert.deepEqual(bare((c) => (c.channels = 1)), { xy: 'Needs two inputs', math: 'Needs two inputs', bode: 'Bode needs two inputs', servo: null });
-  assert.deepEqual(bare((c) => (c.scope.frames = false)), { xy: 'Needs both channels from one capture (WAV:FRAM?)', math: 'Needs both channels from one capture (WAV:FRAM?)', bode: null, servo: null });
+  assert.deepEqual(bare((c) => (c.channels = 1)), { xy: 'Needs two inputs', math: 'Needs two inputs', bode: 'Bode needs two inputs' });
+  assert.deepEqual(bare((c) => (c.scope.frames = false)), { xy: 'Needs both channels from one capture (WAV:FRAM?)', math: 'Needs both channels from one capture (WAV:FRAM?)', bode: null });
   assert.deepEqual(bare((c) => (c.gen.maxHz.SIN = 0)).bode, 'Bode needs a sine generator');
-  assert.deepEqual(bare((c) => (c.gen.duty.step = 1)).servo, 'The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer');
-  assert.deepEqual(bare((c) => (c.gen.maxHz.SQU = 0)).servo, 'The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer', 'no square');
-  assert.deepEqual(bare((c) => (c.gen.minHz = 60)).servo, 'The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer', '50 Hz below the range');
+  assert.deepEqual(bare((c) => (c.gen = null)).bode, 'Bode needs a sine generator', 'no generator: no Bode');
+  // A missing part: its instrument is off, the others stay.
+  const tabs = (c: Caps) => (['dmm', 'scope', 'gen', 'bode'] as const).map((m) => msgText(modeOff(c, m) ?? undefined) ?? null);
+  assert.deepEqual(tabs(base), [null, null, null, null]);
+  assert.deepEqual(tabs({ ...base, gen: null }), [null, null, 'This device has no signal generator', 'Bode needs a sine generator']);
+  assert.deepEqual(tabs({ ...base, dmm: null }), ['This device has no multimeter', null, null, null]);
+  assert.deepEqual(tabs(openoscCaps('ZT702S', '0.23.31')), [null, null, null, 'Bode needs a sine generator and CH2: the ZT702S has neither']);
 }
 
 // --- Guard (design D6.1): no device knowledge in code outside src/caps/. Comments are stripped first, so
@@ -148,8 +160,10 @@ const walk = (d: string): string[] => readdirSync(d).flatMap((f) => {
   return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(p) ? [p] : [];
 });
 const GUARD: [string, RegExp][] = [
-  ['fwHas(', /\bfwHas\(/], ['FW.', /\bFW\./], ['idn.fw', /\bidn\??\.fw\b/], ['store model', /\b(s|st|state|get\(\))\.model\b/],
+  ['fwHas(', /\bfwHas\(/], ['FW.', /\bFW\./], ['idn.fw', /\bidn\??\.fw\b/], ['model', /(?<!\bidn\??)\.model\b|\{[^}]*\bmodel\b[^}]*\}\s*=/],
   ['MODELS', /\bMODELS\b/], ['board name', /ZT70\d|XE-70/],
+  ['board/firmware test', /\.(board|firmware)\s*(?:[=!]==?|\.\s*(?:startsWith|endsWith|includes|match|indexOf|split|slice|localeCompare)\b)/],
+  ['adapter import', /from\s+['"][./]*caps\/(openosc|fields)['"]/],
 ];
 const findings = (file: string, src: string) => {
   const code = stripComments(src).split('\n');
@@ -160,9 +174,12 @@ const findings = (file: string, src: string) => {
   const sample = [
     "const a = 'http://x'; // ZT703S comment", "/* MODELS */ const r = /'[/]/g, b = `${`ZT703S ${1}`}`;",
     'const c = x / 2 / y; if (s.model) fwHas(fw, FW.min);', "const d = { model: idn.model }; get().model; idn?.fw; 'XE-70x';",
+    "useDev((x) => x.model); const { model } = st; c.board === 'X'; dev.firmware.startsWith('1'); boardLabel(c.board);",
+    "import { fwHas } from '../caps/openosc'; import { msgText } from '../caps';",
   ].join('\n');
   assert.deepEqual(findings('sample', sample),
-    ['sample:2 board name', 'sample:3 fwHas(', 'sample:3 FW.', 'sample:3 store model', 'sample:4 idn.fw', 'sample:4 store model', 'sample:4 board name'],
+    ['sample:2 board name', 'sample:3 fwHas(', 'sample:3 FW.', 'sample:3 model', 'sample:4 idn.fw', 'sample:4 model', 'sample:4 board name',
+     'sample:5 model', 'sample:5 board/firmware test', 'sample:6 adapter import'],
     'the guard sees code, skips comments, and reads past strings, templates and regex literals');
   const files = walk('src').filter((f) => !f.startsWith(join('src', 'caps')) && !f.includes(join('i18n', 'lang')));
   assert.ok(files.length > 50, 'the guard scans src/');

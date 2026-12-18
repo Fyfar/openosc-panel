@@ -8,6 +8,7 @@ import { sleep } from '../link';
 import type { State } from '../store';
 import { tcCelsius, tcOf, type TcType } from '../thermocouple';
 import { t } from '../i18n';
+import { need } from '../caps';
 import { alert, alive, ctl, downloadCsv, get, lastSent, link, now, num, on, onOff, remote, set } from './core';
 
 type Dmm = State['dmm'];
@@ -36,8 +37,9 @@ export function dmmDiff(a: Dmm, b: Dmm, v022 = false): string[] {
 
 // DMM profile commands (not SYST:DMM:) carry DMM: on the 0.22 level (0.22.10, SCPI_DESKTOP.md): it reaches the
 // DMM in either profile, also under SYST:PAR, where a bare AUTO in the scope profile is the scope's Auto Setup.
+const dmmCaps = () => need(get().caps, 'dmm');
 const METER_CMD = /^(CONF:|AUTO|RANGe|FUNC|READ\?)/;
-const toMeter = (lines: string[]) => (get().caps.dmm.prefix ? lines.map((c) => (METER_CMD.test(c) ? `DMM:${c}` : c)) : lines);
+const toMeter = (lines: string[]) => (dmmCaps().prefix ? lines.map((c) => (METER_CMD.test(c) ? `DMM:${c}` : c)) : lines);
 
 const typeCmd = (a: Dmm, b: Dmm, v022: boolean) => (v022 && a.tcType !== b.tcType ? [`SYST:DMM:TEMP:TYPE ${b.tcType ?? 'K'}`] : []);
 
@@ -54,7 +56,9 @@ const UNIT_Q = 'SYST:DMM:TEMP:UNIT?';
 const TYPE_Q = 'SYST:DMM:TEMP:TYPE?'; // 0.22 level only
 
 export async function flushDmm(a: Dmm, b: Dmm) {
-  const c = dmmDiff(a, b, get().caps.dmm.nativeTc);
+  const dmm = get().caps.dmm;
+  if (!dmm) return;
+  const c = dmmDiff(a, b, dmm.nativeTc);
   if (!c.length) return;
   // CONF changes the function, SYST:DMM:TEMP:TYPE (0.22 level) what TEMP converts: either way the reading
   // in flight is of the old one.
@@ -88,7 +92,7 @@ function funcFromDevice(s: string, ranges: number[]): DmmFunc | null {
 async function readDmmCfg() {
   // FUNC2 FREQ: SYST:DMM:RES? reports the secondary (AC Hz) only after it; the flag is off at boot.
   // *CLS: CJUN? queues -230 when no junction is stored; don't leave it for the console to report.
-  const v022 = get().caps.dmm.nativeTc;
+  const v022 = dmmCaps().nativeTc;
   const [func, list, auto, hold, rel, hmode, cjun, unit, type] = await link.texts(toMeter(['FUNC2 FREQ', 'FUNC?', 'SYST:DMM:RANG:LIST?', 'AUTO?', 'SYST:DMM:HOLD?', 'SYST:DMM:REL?', 'SYST:DMM:HOLD:MODE?', 'SYST:DMM:TEMP:CJUN?', UNIT_Q, ...(v022 ? [TYPE_Q] : []), '*CLS']));
   const ranges = list.split(',').slice(1).map(Number).filter(Number.isFinite);
   const f = funcFromDevice(func, ranges);
@@ -213,7 +217,7 @@ async function readDeviceSide() {
 // cost elsewhere: the Voltage warning in V DC / V AC (0.23 level), the 4-20 mA loop's in the loop.
 type Menu = 'warn' | 'loop' | 'none';
 function menuShown(): Menu {
-  if (get().caps.dmm.warn && /^V(DC|AC)$/.test(get().dmm.func)) return 'warn';
+  if (dmmCaps().warn && /^V(DC|AC)$/.test(get().dmm.func)) return 'warn';
   return inLoop() ? 'loop' : 'none';
 }
 
@@ -226,7 +230,7 @@ function applyMenu(menu: Menu, replies: string[]) {
 // (readDeviceSide, every 1.5 s), once when it starts showing (readDmmCfg), and after the panel writes one.
 const LOOP_Q = LOOP_ROWS.map((row) => `SYST:DMM:CONT? ${row}`);
 const MENU_Q: Record<Menu, string[]> = { warn: WARN_Q, loop: LOOP_Q, none: [] };
-const inLoop = () => get().caps.dmm.loop && get().dmm.func === 'LOOP';
+const inLoop = () => dmmCaps().loop && get().dmm.func === 'LOOP';
 
 // On entering the loop its rows are read once (after our CONF:LOOP the poll's code-14 config read finds them
 // read); on leaving they are dropped, so a return reads them again instead of showing the last visit's.

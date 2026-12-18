@@ -30,6 +30,18 @@ export const msgText = (m: Msg | undefined) => (m ? t(m.text, m.values) : undefi
 // The features a device may lack, each with the reason shown on its disabled control.
 export type Feature = 'ch2' | 'bode' | 'files' | 'cal' | 'qualTrig' | 'xy' | 'math' | 'arb' | 'shapes' | 'decoderSetup';
 
+// A part the caller only reaches once the device has it (its instrument is on): a missing one is a bug, not a limit.
+export function need<K extends 'gen' | 'dmm' | 'decoder'>(c: Caps, k: K): NonNullable<Caps[K]> {
+  const part = c[k];
+  if (!part) throw new Error(`The device has no ${k}`);
+  return part as NonNullable<Caps[K]>;
+}
+
+export type GenCaps = NonNullable<Caps['gen']>;
+
+// A value by bands of an input: the first band's value whose bound holds, else `rest`.
+export type Steps = { bands: [number, number][]; rest: number };
+
 export type Caps = {
   board: string; // label only, never branched on
   firmware: string; // label only
@@ -38,6 +50,7 @@ export type Caps = {
   scope: {
     timebases: number[]; // s/div
     xyMaxTb: number; // s/div: the slowest timebase X-Y and MATH take
+    rollTb: number; // s/div: Roll (Auto, Edge, ACQ:ROLL on) from here
     vdivMv: number[]; // at the input, 1X
     probes: number[];
     depths: number[]; // ACQ:MDEP choices, the whole budget (two channels share it)
@@ -52,6 +65,7 @@ export type Caps = {
     swap: boolean; // SYST:SET? "display.swap_channels"
     calibration: boolean;
   };
+  // null: the device has no such part; its instrument is off and nothing about it is sent or checked.
   gen: {
     maxHz: Record<Shape, number>; // 0: the shape doesn't exist
     minHz: number;
@@ -62,10 +76,12 @@ export type Caps = {
     ack: boolean; // each generator command waits for *OPC?
     settleS: number; // extra time per Bode point
     halvesScope: boolean; // output on the capture's bus: the scope's top rate halves while it plays (DAC shapes, AWG)
-    sineByAmp: boolean; // the sine's top frequency falls with amplitude (ampLimit/sineMaxAt tables)
+    sineByAmp: Steps | null; // the sine's top Hz by amplitude: [V, Hz] at or under that V
+    ampMax: { shapes: Partial<Record<string, Steps>>; rest: number } | null; // 'amp' level: the top V, [Hz, V] under that Hz
+    dacTopV: number | null; // 'dac' level: the output at code 4095, unloaded
     arb: { minPts: number; maxPts: number; maxRate: number } | null;
     arbNote: Msg | null;
-  };
+  } | null;
   dmm: {
     counts: number;
     prefix: boolean; // DMM: in front of the meter's profile commands
@@ -73,12 +89,13 @@ export type Caps = {
     valueText: boolean; // R and C with each value's own prefix
     loop: boolean; // CONF:LOOP
     warn: boolean; // SYST:DMM:CONT? WARN*
-  };
+  } | null;
   session: {
     oneSession: boolean; // a mode switch keeps the USB port (no re-enumeration)
     par: boolean; // SYST:PAR?
   };
-  decoder: { setup: boolean; protocols: string[]; irRc: boolean };
+  decoder: { setup: boolean; protocols: string[]; irRc: boolean } | null;
+  files: boolean; // MMEM: the meter's own files
   signal: boolean; // SYST:WIRE:RSSI?
   buzzer: boolean; // SYST:WIRE:BUZZ
   tone: boolean; // WAV:TONE?

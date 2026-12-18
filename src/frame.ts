@@ -43,17 +43,17 @@ type TimeView = Parameters<typeof isRolling>[0] & { trig: { pos: number } };
 
 // A rolling record has no trigger. A stopped one under Roll settings (Auto, Stop after a Single) keeps its
 // trigger and is placed by it, as on the device (bench 0.30.0).
-export const rolls = (s: TimeView, f: Frame) => isRolling(s) && !triggered(f);
+export const rolls = (s: TimeView, f: Frame, rollTb: number) => isRolling(s, rollTb) && !triggered(f);
 
 // The time span across the plot: the frame's own window. Roll (Auto, ≥ 200 ms/div) fills from the
 // right: a record still shorter than the screen ends at its right edge, at the real timebase, as on the device.
 // No frame: time 0 (the trigger) at the trigger point, where a frame would put it (references still show).
 // Zoomed: the zoom's window, so a step redraws the frames held at once, until its own read arrives.
-export function timeWindow(s: TimeView, f0: Frame | undefined, zoom: { start: number; len: number } | null) {
+export function timeWindow(s: TimeView, f0: Frame | undefined, zoom: { start: number; len: number } | null, rollTb: number) {
   const screen = 10 * s.tb;
   if (!f0) return { t0: -(s.trig.pos / 100) * screen, span: screen };
   const fspan = f0.xinc * f0.volts.length, w = f0.win;
-  if (rolls(s, f0) && fspan < screen) return { t0: f0.xorig + fspan - screen, span: screen };
+  if (rolls(s, f0, rollTb) && fspan < screen) return { t0: f0.xorig + fspan - screen, span: screen };
   const v = zoom ?? w;
   return w && v ? { t0: f0.xorig + (v.start - w.first) * w.interval, span: v.len * w.interval } : { t0: f0.xorig, span: fspan };
 }

@@ -922,11 +922,20 @@
   "{v} is outside −100000 … 100000: unchanged.": "{v} 超出 −100000 … 100000：保持不变。",
   "Needs two inputs": "需要两个输入",
   "Needs both channels from one capture (WAV:FRAM?)": "需要来自同一次采集的两个通道 (WAV:FRAM?)",
-  "The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer": "舵机测试需要 50 Hz 方波，占空比步进不大于 0.5 %",
   "Bode needs a sine generator": "波特图需要正弦信号发生器",
   "Bode needs two inputs": "波特图需要两个输入",
   "Raw DAC codes 0–4095. This generator has no voltage calibration; measure the output with the scope.": "原始 DAC 码 0–4095。该信号发生器没有电压校准；请用示波器测量输出。",
   "The bare generator sweeps one direction only ({range}); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.": "单独的信号发生器只能单向扫描（{range}）；电流最大为其峰值 ÷ R。蓝色和白色 LED（约 2.7 V 及以上）需要在 R 前加缓冲器或放大器；其他情况下可选，用于更大或双极性扫描，无需设置。请选择接近元件电阻的 R：R 上的压降太小会放大 CH1/CH2 的失配。",
-  "about 0–2.6 V": "约 0–2.6 V",
-  "0 to its amplitude": "从 0 到其幅度"
+  "0 to its amplitude": "从 0 到其幅度",
+  "about 0–{v} V": "约 0–{v} V",
+  "The decoder is off at the meter: turn it on there.": "仪表上的解码器已关闭：请在仪表上打开。",
+  "This device has no decoder": "此设备没有解码器",
+  "This device has no files": "此设备没有文件功能",
+  "This device has no interleave": "此设备没有交替采样",
+  "This device has no multimeter": "此设备没有万用表",
+  "This device has no scope calibration": "此设备没有示波器校准",
+  "This device has no signal generator": "此设备没有信号发生器",
+  "This device has no such trigger": "此设备没有这种触发",
+  "This generator has no arbitrary waveform": "该信号发生器没有任意波形",
+  "This generator has no such shape": "该信号发生器没有这种波形"
 }

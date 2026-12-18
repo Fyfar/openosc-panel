@@ -29,7 +29,7 @@ import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
 import { chartKey, measuredAs } from '../src/dmmlog.ts';
 import { addRecord, clearPersistence, colourize, newPersistence, PERSIST_COLS, PERSIST_ROWS } from '../src/persist.ts';
 import { dragPatch, plotHandles } from '../src/views/plotHandles.ts';
-import { shownMeasPicks, toggleMeasPick } from '../src/views/screens.ts';
+import { shownMeasPicks, stepAt, timebaseSteps, toggleMeasPick } from '../src/views/screens.ts';
 import { capsModel, fwAtLeast, fwHas, genMaxHz, MODELS, ONE_INPUT, openoscCaps, probesFor, SQUARE_ONLY } from '../src/caps/openosc.ts';
 // A board's record with no firmware level read: the uncapped limits (genMaxHz without dacCap).
 const C = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => openoscCaps(m, undefined), G = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => C(m).gen;
@@ -1906,31 +1906,31 @@ for (const [type, volts, junction, what] of [
   const rowOf = (grid: Float32Array, r: number) => grid.subarray(r * PERSIST_COLS, (r + 1) * PERSIST_COLS);
   const hits = (grid: Float32Array) => grid.reduce((n, v) => n + (v ? 1 : 0), 0);
   const p = newPersistence(), g = p.grids[0];
-  addRecord(p, [flat(0)], s, 'linear', 0, 1000);
+  addRecord(p, [flat(0)], s, 'linear', 0, 1000, 0.2);
   assert.equal(hits(g), PERSIST_COLS, 'a flat line fills one row');
   assert.ok(rowOf(g, 128).every((v) => v === 1), 'at 0 V: row 128, one hit a column');
-  addRecord(p, [flat(2)], s, 'linear', 500, 1000);
+  addRecord(p, [flat(2)], s, 'linear', 500, 1000, 0.2);
   near(g[128 * PERSIST_COLS + 10], 0.5, 1e-6, 'setting 1 s: halved after 0.5 s running');
   near(g[64 * PERSIST_COLS + 10], 1, 1e-6, 'the new record at full weight (2 V: row 64)');
-  addRecord(p, [flat(2)], s, 'linear', 0, 1000);
+  addRecord(p, [flat(2)], s, 'linear', 0, 1000, 0.2);
   near(g[128 * PERSIST_COLS + 10], 0.5, 1e-6, 'no running time (stopped): no fade');
-  addRecord(p, [flat(2)], s, 'linear', 500, 1000);
+  addRecord(p, [flat(2)], s, 'linear', 500, 1000, 0.2);
   assert.equal(g[128 * PERSIST_COLS + 10], 0, 'a trace seen once is gone at the setting');
   assert.equal(p.records, 4, 'four records counted');
   clearPersistence(p);
   assert.ok(hits(g) === 0 && p.records === 0 && p.max[0] === 0, 'clear empties the grid and the count');
-  addRecord(p, [flat(0)], s, 'linear', 0, Infinity);
-  addRecord(p, [flat(2)], s, 'linear', 3.6e6, Infinity);
+  addRecord(p, [flat(0)], s, 'linear', 0, Infinity, 0.2);
+  addRecord(p, [flat(2)], s, 'linear', 3.6e6, Infinity, 0.2);
   near(g[128 * PERSIST_COLS + 10], 1, 0, 'Infinite: an hour later, full weight');
   clearPersistence(p);
-  addRecord(p, [flat(5)], s, 'linear', 0, Infinity);
+  addRecord(p, [flat(5)], s, 'linear', 0, Infinity, 0.2);
   assert.equal(hits(g), 0, 'a signal past the top adds nothing (no bar along the edge)');
   const tall: Frame = { ...flat(0), lo: new Float32Array(1024).fill(-1), hi: new Float32Array(1024).fill(9) };
-  addRecord(p, [tall], s, 'linear', 0, Infinity);
+  addRecord(p, [tall], s, 'linear', 0, Infinity, 0.2);
   assert.ok(rowOf(g, 0).every((v) => v === 1) && rowOf(g, 160).every((v) => v === 1) && rowOf(g, 161).every((v) => !v), 'a span past the top is cut at it: rows 0…160 (−1 V)');
   clearPersistence(p);
   const sparse: Frame = { ch: 1, seq: 0, xinc: 1e-3, xorig: 0, volts: Float32Array.of(0, 1, 0), win: { first: 0, end: 3, interval: 1e-3, start: 0, len: 3 } };
-  addRecord(p, [sparse], s, 'linear', 0, Infinity);
+  addRecord(p, [sparse], s, 'linear', 0, Infinity, 0.2);
   const g2 = p.grids[1], col = (x: number) => { const r: number[] = []; for (let y = 0; y < PERSIST_ROWS; y++) if (g2[y * PERSIST_COLS + x]) r.push(y); return r; };
   assert.ok(Array.from({ length: 680 }, (_, x) => col(x + 1).length > 0).every(Boolean), 'a 3-sample frame fills the columns between samples');
   assert.ok(col(170).includes(112), 'half way up the joined line at column 170 (0.5 V: row 112)');
@@ -1944,7 +1944,7 @@ for (const [type, volts, junction, what] of [
   assert.equal(alpha(2), 48, 'a faded cell at the floor');
   assert.ok(out[3] === 0 && (out[0] & 0xffffff) === 0x0000ff, 'empty transparent, the colour kept');
   clearPersistence(p);
-  for (let i = 0; i < 200; i++) addRecord(p, [flat((i % 2) * 2)], s, 'linear', 16, 250);
+  for (let i = 0; i < 200; i++) addRecord(p, [flat((i % 2) * 2)], s, 'linear', 16, 250, 0.2);
   const steady = g[64 * PERSIST_COLS + 10];
   assert.ok(steady > 4 && steady < 8 && p.max[0] === steady, `250 ms at a record every 16 ms: a steady weight (${steady}), neither piling up nor gone`);
 }
@@ -2020,7 +2020,9 @@ for (const [type, volts, junction, what] of [
   assert.ok(full.length < MEAS_MAX && full.every((p) => MEAS_PICKS.includes(p)), 'fixture: one short of MEAS_MAX on CH1');
   assert.deepEqual(toggleMeasPick(one, [...full.slice(1), '1:vpp', '2:rms'], '0:min'), [...full.slice(1), '0:min', '1:vpp'].sort((a, b) => MEAS_PICKS.indexOf(a) - MEAS_PICKS.indexOf(b)), 'hidden picks fill the room left under MEAS_MAX');
   assert.deepEqual(toggleMeasPick(one, [...full, '1:vpp', '2:rms'], '0:min'), [...full, '0:min'].sort((a, b) => MEAS_PICKS.indexOf(a) - MEAS_PICKS.indexOf(b)), 'and give way to new ones at MEAS_MAX');
-  const stop = 10e6, max = bodeMaxHz(two.gen, 1); // a saved Stop above this device's sine
+  const xySteps = timebaseSteps(two, true); // the meter's knob read back 200 ms under X-Y: a step down is 100 ms
+  assert.deepEqual([stepAt(xySteps, 0.2), xySteps[stepAt(xySteps, 0.2) - 1], stepAt(xySteps, 1e-3)], [xySteps.length, 0.1, xySteps.indexOf(1e-3)], 'off-list timebase steps from where it would sit');
+  const stop = 10e6, max = bodeMaxHz(two.gen!, 1); // a saved Stop above this device's sine
   near(bodeSweepPlan({ start: 10, stop, custom: true, ppd: 10, count: 50 }, max).at(-1)!, max, 1e-6, 'saved Stop over the ceiling: the plan ends at the nearest offered value');
 }
 

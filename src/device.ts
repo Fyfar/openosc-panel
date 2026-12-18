@@ -4,9 +4,8 @@
 import { N_, t } from './i18n';
 import { dmmRangeText, dmmValueText, fmtHz, type DmmFormat } from './format';
 import { tcRange, type TcType } from './thermocouple';
-import type { Caps } from './caps';
+import type { Caps, GenCaps, Steps } from './caps';
 
-type GenCaps = Caps['gen'];
 
 export type Mode = 'dmm' | 'scope' | 'gen' | 'bode';
 export type Profile = 'DS1052' | 'XDM1041';
@@ -86,12 +85,10 @@ export const TIMEBASES = [
   1, 2, 5, 10, 20,
 ];
 
-// Roll runs with Auto sweep from 200 ms/div (wiki: Oscilloscope → Roll mode), Edge trigger only
-// (firmware request.hpp rolling(): a qualified type takes finite records).
-export const isRolling = (s: { roll: boolean; sweep: string; tb: number; trig: { type: string } }) =>
-  s.roll && s.sweep === 'AUTO' && s.tb >= 0.2 && s.trig.type === 'EDGE';
-// The meter's X-Y caps the timebase at 100 ms/div (firmware trace_move.hpp MaximumTimebaseNs: Roll starts above).
-export const XY_TB_MAX = 100e-3;
+// Roll runs with Auto sweep from the device's roll timebase (`caps.scope.rollTb`), Edge trigger only (a qualified
+// type takes finite records).
+export const isRolling = (s: { roll: boolean; sweep: string; tb: number; trig: { type: string } }, rollTb: number) =>
+  s.roll && s.sweep === 'AUTO' && s.tb >= rollTb && s.trig.type === 'EDGE';
 
 // Scope persistence in ms, the meter's list (ui/scope/control_properties.cpp Persistences); its Infinite is 65535.
 export const PERSIST_INFINITE = 65535;
@@ -174,15 +171,15 @@ const INTERLEAVE_BLOCKERS: [number, string][] = [
 ];
 export const interleaveBlockers = (bits: number) => INTERLEAVE_BLOCKERS.filter(([b]) => bits & b).map(([, name]) => name);
 
-// ZT706S module: highest amplitude (V) for a shape at a frequency (module_wave.cpp limitMillivolts).
-export function ampLimit(shape: GenFunc, hz: number): number {
-  if (shape === 'SIN') return hz < 1e6 ? 5 : hz < 7e6 ? 4 : hz < 10e6 ? 3.5 : 3;
-  if (shape === 'TRI' || shape === 'HALF' || shape === 'POS') return hz < 1e6 ? 5 : 4;
-  return shape === 'RAMP' ? 4 : 5;
+// The highest amplitude (V) for a shape at a frequency: the device's bands, each up to (not at) its Hz.
+export function ampLimit(gen: GenCaps, shape: GenFunc, hz: number): number {
+  const a = gen.ampMax;
+  if (!a) return Infinity;
+  const s = a.shapes[shape];
+  return s ? (s.bands.find(([below]) => hz < below)?.[1] ?? s.rest) : a.rest;
 }
-
-// ZT706S: the highest sine the module plays at an amplitude (capabilities.hpp sineMaximumMillihertz).
-const sineMaxAt = (volts: number) => (volts <= 3 ? 10e6 : volts <= 3.5 ? 9.52e6 : volts <= 4 ? 6.9e6 : 995e3);
+// The highest sine at an amplitude: each band up to and at its V.
+const sineMaxAt = (s: Steps, volts: number) => s.bands.find(([upTo]) => volts <= upTo)?.[1] ?? s.rest;
 
 // ZT703S: the generator's DAC stream shares the bus with the capture, so the scope's maximum sample
 // rate is halved while it runs (firmware bus_load.cpp); AWG plays through the same DAC. A Dedicated square on PWM (drive PWM, or from
@@ -194,7 +191,7 @@ export function genHalvesScope(gen: GenCaps, g: { out: boolean; shape: GenFunc; 
 export const HALVED_NOTE = N_('Generator on: scope max sample rate is halved while it runs (the DAC shares the bus with the capture).');
 
 // Top of a Bode sweep: the sine limit, on the ZT706S also capped by the amplitude set.
-export const bodeMaxHz = (gen: GenCaps, volts: number) => Math.min(gen.maxHz.SIN, gen.sineByAmp ? sineMaxAt(volts) : Infinity);
+export const bodeMaxHz = (gen: GenCaps, volts: number) => Math.min(gen.maxHz.SIN, gen.sineByAmp ? sineMaxAt(gen.sineByAmp, volts) : Infinity);
 
 // A Bode point's timebase: at least 4 periods on the 10 divisions.
 export const bodeTimebase = (f: number, timebases: number[]) => timebases.find((tb) => tb * 10 >= 4 / f) ?? timebases.at(-1)!;
@@ -210,7 +207,7 @@ export const bodeTimebase = (f: number, timebases: number[]) => timebases.find((
 export const bodeEta = (plan: number[], c: Pick<Caps, 'gen' | 'scope' | 'tone'>, via: LinkKind = 'usb') => plan.reduce((s, f) => {
   const r = 10 * bodeTimebase(f, c.scope.timebases), tone = c.tone, settle = Math.max(0.08, 5 / f), usb = via === 'usb';
   const point = tone ? settle + 2.5 * r + (usb ? 0.17 : 0.4) : usb ? Math.max(0.5, settle + 3 * (r + Math.min(r, 1.2))) : settle + 2.5 * r + 0.2;
-  return s + point + c.gen.settleS;
+  return s + point + (c.gen?.settleS ?? 0); // shown only on the Bode tab, which needs a generator
 }, 0);
 
 // The Bode view shows a "slow signal" line on these points (they take ~3.5–24 s). Rounded like the

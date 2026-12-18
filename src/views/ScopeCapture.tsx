@@ -3,7 +3,7 @@
 import { clsx } from 'clsx';
 import { ChevronRight, Play, Square, StepForward } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef } from 'react';
-import { ch2Off, deviceOf, timebaseSteps, useDevice, vdivSteps } from './screens';
+import { ch2Off, deviceOf, stepAt, timebaseSteps, useDevice, vdivSteps } from './screens';
 import { clamp, fmtTime } from '../format';
 import * as io from '../io';
 import { patchCh, useDev, type ScopeFold } from '../store';
@@ -98,7 +98,7 @@ export function HorizontalFold() {
   return (
     <Fold title={t('Horizontal')} summary={`${fmtTime(tb)}/div · ${fmtTime(s.hoff)}`} {...useFold('hor')}>
       <div className="space-y-3">
-        <Stepper label={t('Time/div')} value={steps.indexOf(tb)} count={steps.length} display={fmtTime(tb)} onChange={(k) => setScope({ tb: steps[k] })} />
+        <Stepper label={t('Time/div')} value={stepAt(steps, tb)} count={steps.length} display={fmtTime(tb)} onChange={(k) => setScope({ tb: steps[k] })} />
         <Slider label={t('Offset')} value={s.hoff / tb} min={-5} max={5} step={0.1} show={fmtTime(s.hoff)} onChange={(d) => setScope({ hoff: d * tb })} />
       </div>
     </Fold>
@@ -153,9 +153,9 @@ export function useScopeKeys(say: (m: string) => void, channels: boolean) {
       const vdiv = (d: number) => {
         if (!s.ch[i].on) return say(t('CH{n} is off', { n: i + 1 }));
         const steps = vdivSteps(dev);
-        patchCh(i, { vdivMv: steps[step(steps.indexOf(s.ch[i].vdivMv), steps.length, d)] });
+        patchCh(i, { vdivMv: steps[step(stepAt(steps, s.ch[i].vdivMv), steps.length, d)] });
       };
-      const tb = (d: number) => { const steps = timebaseSteps(dev, st.xy); st.patch('scope', { tb: steps[step(steps.indexOf(s.tb), steps.length, d)] }); };
+      const tb = (d: number) => { const steps = timebaseSteps(dev, st.xy); st.patch('scope', { tb: steps[step(stepAt(steps, s.tb), steps.length, d)] }); };
       const once = (f: () => void) => { if (!e.repeat) f(); };
       const act: Record<string, () => void> = {
         ' ': () => once(() => void (st.scopeStatus.stat === 'STOP' ? io.scopeRun() : io.scopeStop())),

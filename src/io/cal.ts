@@ -3,7 +3,6 @@
 // nothing else talks to the meter meanwhile: a waveform read pending while a run holds the scope stalls the
 // meter's one-command queue.
 import { CAL_NONE, CAL_RESULTS, cellKey, frameMean, gainBefore, parseCalGain, parseCalStat, type CalRun, type CalStat, type CalView, type GainResult, type ZeroResult } from '../cal';
-import { VDIV_MV } from '../device';
 import { qualTrig } from '../caps';
 import type { Frame } from '../frame';
 import { fmtVolt } from '../format';
@@ -52,7 +51,7 @@ async function readStored(cells: Cell[], zero: boolean) {
 // batch: the zero in force and every range's stored gain.
 export async function calBegin() {
   set({ cal: CAL_NONE });
-  const cells = chans().flatMap((ch) => VDIV_MV.map((mv) => ({ ch, mv })));
+  const cells = chans().flatMap((ch) => get().caps.scope.vdivMv.map((mv) => ({ ch, mv })));
   const r = await link.texts(['SYST:REM?', ...storedQ(cells, true)], wait()).catch(() => null);
   if (r) applyStored(cells, true, r.slice(1));
   remoteWas = on(r?.[0] ?? '0');

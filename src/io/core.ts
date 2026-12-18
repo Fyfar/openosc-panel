@@ -39,7 +39,7 @@ const ctlMs = () => (link.kind === 'usb' ? 3000 : 6000);
 export async function ctl(cmds: Line[], timeout = ctlMs(), quiet = false): Promise<string | null> {
   if (link.closed) return t('not connected');
   if (cmds.some(isGen)) timeout = Math.max(timeout, 8000);
-  const opc = get().caps.gen.ack;
+  const opc = !!get().caps.gen?.ack;
   try {
     const out = await link.texts(['*CLS', ...cmds.flatMap((c) => (opc && isGen(c) ? [c, '*OPC?'] : [c])), 'SYST:ERR?'], timeout);
     const err = out.at(-1)!;

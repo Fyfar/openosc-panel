@@ -38,7 +38,7 @@ export function XyControls() {
         <AxisPicker axis="x" />
         <AxisPicker axis="y" />
         <Seg size="xs" value={style} options={STYLES.map((o) => ({ ...o, label: t(o.label), title: t(o.title) }))} onChange={(xyStyle) => useDev.getState().set({ xyStyle })} />
-        <Btn onClick={() => void io.curveTrace()} title={t(TRACE_HINT)}><Activity size={13} /> <span className="@max-6xl/bar:sr-only">{t('Curve trace')}</span></Btn>
+        {dev.gen && <Btn onClick={() => void io.curveTrace()} title={t(TRACE_HINT)}><Activity size={13} /> <span className="@max-6xl/bar:sr-only">{t('Curve trace')}</span></Btn>}
       </>}
     </>
   );
@@ -81,7 +81,7 @@ function CurveTraceNote() {
   const on = useDev((st) => st.math.perR && mathShown(st) && (st.xyAxes.x === 'MATH' || st.xyAxes.y === 'MATH'));
   const gen = useDevice().gen;
   const out = useDev((st) => st.gen.out); // as last read (Curve trace reads it); the meter's keys can change it unseen
-  if (!on) return null;
+  if (!on || !gen) return null; // the curve tracer's wiring and generator notes
   return (
     <div className="space-y-0.5 text-[11px] text-muted">
       {!out && (
@@ -91,7 +91,7 @@ function CurveTraceNote() {
         </p>
       )}
       <p>{t("Wiring: generator → CH1 → R → CH2 → part → ground. X = CH2 (the part's voltage), Y = (CH1 − CH2) ÷ R (its current).")}</p>
-      <p>{t("The bare generator sweeps one direction only ({range}); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.", { range: gen.level === 'dac' ? t('about 0–2.6 V') : t('0 to its amplitude') })}</p>
+      <p>{t("The bare generator sweeps one direction only ({range}); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.", { range: gen.dacTopV ? t('about 0–{v} V', { v: gen.dacTopV }) : t('0 to its amplitude') })}</p>
       <p>{t("CH1, CH2 and the generator share one ground. Keep CH1 and CH2 on the same V/div; check the scope input rating and set the probe ratio for large voltages. CH1/CH2 offset and gain mismatch read as current that isn't there: run the meter's Scope Zero and DC Gain calibration for both channels at the V/div in use. Read V ÷ I toward the top of the sweep.")}</p>
     </div>
   );

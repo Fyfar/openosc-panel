@@ -10,7 +10,7 @@ const text = new TextDecoder();
 const due = { poll: 0, cfg: 0 };
 let hash = '';
 
-const decSetup = () => get().caps.decoder.setup;
+const decSetup = () => !!get().caps.decoder?.setup;
 
 // The edit order the meter needs: the protocol first (it switches the decoder on or off), then the
 // settings in force for it. Nothing for settings of another protocol.

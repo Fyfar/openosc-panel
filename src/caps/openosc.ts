@@ -3,7 +3,7 @@
 import { MEM_DEPTHS, TIMEBASES, TRIG_TYPES, VDIV_MV, type Shape } from '../device';
 import { DEC_PROTOCOLS } from '../decoder';
 import { N_ } from '../i18n';
-import { parseCaps, words } from './fields';
+import { parseCaps, text, words } from './fields';
 import type { Caps, Feature, Link, Msg } from '.';
 
 // "0.21.9" ≥ "0.21.8"; an unknown version counts as old.
@@ -41,7 +41,7 @@ export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.
 export type Model = 'ZT702S' | 'ZT703S' | 'ZT706S';
 // SYST:CAP? (0.23 level): `KEY=value` fields, MODEL the board. null: no MODEL, or one this panel doesn't know.
 export function capsModel(reply: string): Model | null {
-  const model = reply.split(',').find((f) => f.startsWith('MODEL='))?.slice('MODEL='.length).trim();
+  const model = text(parseCaps(reply), 'MODEL');
   return model === 'ZT702S' || model === 'ZT703S' || model === 'ZT706S' ? model : null;
 }
 export const MODELS: Record<Model, {
@@ -107,6 +107,9 @@ export function genMaxHz(model: Model, fw: string | undefined): Record<Shape, nu
   return { ...m, SIN: Math.min(m.SIN, ZT703S_DAC_MAX), POS: Math.min(m.POS, ZT703S_DAC_MAX) };
 }
 
+// The firmware level each decoder protocol came with.
+const DEC_FW: Record<string, FwFeature> = { UART: 'v022', I2C: 'v022', SPI: 'v022', LIN: 'v022', CAN: 'v022', RS232: 'v022', RS485: 'v022', DMX512: 'v022', ONEWIRE: 'v023', MODBUS: 'v023', WS2812: 'v023', IR: 'v023', MDIO: 'v023', MAVLINK: 'rcDec', SBUS: 'rcDec', CRSF: 'rcDec', DSHOT: 'rcDec' };
+
 const msg = (text: string, values?: Msg['values']): Msg => ({ text, values });
 
 export const OPENOSC_CONNECT = { title: msg(N_('Connect your ZT702S, ZT703S or ZT706S')), firmware: msg(N_('OpenOSC firmware {fw} or newer'), { fw: FW.min }) };
@@ -137,7 +140,8 @@ const interleaveNote = (model: Model, m: Board) =>
 
 const scopeOf = (model: Model, m: Board, fw: string | undefined, has: Has): Caps['scope'] => ({
   timebases: TIMEBASES,
-  xyMaxTb: 100e-3,
+  rollTb: 0.2, // wiki: Oscilloscope → Roll mode; firmware request.hpp rolling()
+  xyMaxTb: 100e-3, // firmware trace_move.hpp MaximumTimebaseNs: Roll starts above
   vdivMv: VDIV_MV,
   probes: probesFor(fw),
   depths: m.depths,
@@ -165,8 +169,18 @@ function genOf(model: Model, m: Board, fw: string | undefined): Caps['gen'] {
     ack: module,
     settleS: module ? 0.6 : 0,
     halvesScope: model === 'ZT703S',
-    sineByAmp: m.amplitude,
-    arb: m.arb,
+    // ZT706S module (module_wave.cpp limitMillivolts, capabilities.hpp sineMaximumMillihertz)
+    sineByAmp: m.amplitude ? { bands: [[3, 10e6], [3.5, 9.52e6], [4, 6.9e6]], rest: 995e3 } : null,
+    ampMax: m.amplitude ? {
+      shapes: {
+        SIN: { bands: [[1e6, 5], [7e6, 4], [10e6, 3.5]], rest: 3 },
+        TRI: { bands: [[1e6, 5]], rest: 4 }, HALF: { bands: [[1e6, 5]], rest: 4 }, POS: { bands: [[1e6, 5]], rest: 4 },
+        RAMP: { bands: [], rest: 4 },
+      },
+      rest: 5,
+    } : null,
+    dacTopV: m.levels ? 2.6 : null, // ZT703S codes 0–4095 unloaded, owner bench 2026-12-13
+    arb: fwHas(fw, 'v022') ? m.arb : null, // AWG over SCPI from the 0.22 level
     arbNote: module ? msg(N_('ZT706S: AWG has not run on hardware upstream yet; levels are nominal.')) : null,
   };
 }
@@ -185,7 +199,8 @@ export function openoscCaps(model: Model, fw: string | undefined, capReply = '')
     gen: genOf(model, m, fw),
     dmm: { counts: m.counts, prefix: has('v022'), nativeTc: has('v022'), valueText: has('v022'), loop: has('loop'), warn: has('v023') },
     session: { oneSession: model === 'ZT702S', par: has('v022') },
-    decoder: { setup: has('v022'), protocols: DEC_PROTOCOLS.filter((p) => has(p.fw)).map((p) => p.id), irRc: has('rcDec') },
+    decoder: { setup: has('v022'), protocols: DEC_PROTOCOLS.map((p) => p.id).filter((id) => has(DEC_FW[id])), irRc: has('rcDec') },
+    files: has('desktop'),
     signal: has('v023'),
     buzzer: has('buzz'),
     tone: words(parseCaps(capReply), 'DATA', ['TONE'] as const).length > 0,

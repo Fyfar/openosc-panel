@@ -13,7 +13,7 @@ const asked = () => (useDev.getState().fwWarn ? msgText(useDev.getState().caps.f
 import { bodePlan, TIMEBASES } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
-import { readArb, uploadArb } from '../src/io/gen.ts';
+import { curveTrace, readArb, uploadArb } from '../src/io/gen.ts';
 import { arbBlock, codesOf } from '../src/arb.ts';
 
 // --- framing: a binary block is cut by its length, not by the 0x0a bytes inside it --------
@@ -553,6 +553,29 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   const second = await capsAfter('0.21.9', '', 'NAN', '-241,"Hardware missing"');
   assert.deepEqual([second.board, second.firmware, second.tone, second.gen.ack, second.scope.swap, second.scope.trigTypes, Object.keys(second.why).sort()],
     ['ZT703S', 'OpenOSC 0.21.9', false, false, false, ['EDGE'], ['arb', 'cal', 'decoderSetup', 'qualTrig']], 'second: a ZT703S on 0.21.9, nothing left of the first');
+}
+
+// --- a part the device lacks: its instrument stays off and nothing about it is sent or checked ---
+{
+  const dev = fakePort((c) => (c === '*IDN?' ? 'OpenOSC,DS1052,TEST0001,0.23.31' : c.includes('?') ? '0' : null));
+  fakeSerial(dev.port);
+  useDev.setState({ link: 'disconnected', mode: 'scope', error: null });
+  await connect();
+  await sleep(300); // the connect's own generator read, made while the record still had one
+  const st = useDev.getState();
+  useDev.setState({ caps: { ...st.caps, gen: null, dmm: null, decoder: null } }); // as a device that reports no such parts
+  const from = dev.written.length;
+  await setMode('gen');
+  await setMode('dmm');
+  await curveTrace();
+  await readArb();
+  useDev.getState().patch('gen', { freq: 1234, out: true });
+  useDev.getState().patch('dmm', { func: 'VAC' });
+  await sleep(300);
+  const sent = unmark(dev.written.slice(from)), part = /^(SOUR|OUTP|CONF|FUNC|AUTO|RANG|READ|DMM:|SYST:DMM|SYST:MODE|DEC:)/i;
+  assert.equal(useDev.getState().mode, 'scope', 'no Generator or Multimeter tab to switch to');
+  assert.deepEqual(sent.filter((c) => part.test(c)), [], 'no generator, meter or decoder command, query or limit check');
+  await disconnect();
 }
 
 // --- Swap CH1/CH2: SCPI keeps the physical inputs, so a swapped link exchanges CHAN1 and CHAN2 on the way out, and a

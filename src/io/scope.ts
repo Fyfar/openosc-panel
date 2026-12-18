@@ -607,9 +607,9 @@ function persistRecord(got: Frame[], fresh: boolean) {
     clearPersist();
     return;
   }
-  if (!fresh || !st.persist || st.xy || heldZoom(st) || isRolling(st.scope)) return;
+  if (!fresh || !st.persist || st.xy || heldZoom(st) || isRolling(st.scope, st.caps.scope.rollTb)) return;
   const settingMs = st.persist === PERSIST_INFINITE ? Infinity : st.persist;
-  addRecord(scopeData.persist, got, st.scope, st.scopeInterp, persistOf.runMs - persistOf.at, settingMs);
+  addRecord(scopeData.persist, got, st.scope, st.scopeInterp, persistOf.runMs - persistOf.at, settingMs, st.caps.scope.rollTb);
   persistOf.at = persistOf.runMs;
 }
 

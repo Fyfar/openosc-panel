@@ -1,6 +1,6 @@
 // Signal generator: settings diff (order matters, see genDiff) and readback.
 import { bodeTimebase, SHAPES, vdiv, widestShape, type GenFunc, type Shape } from '../device';
-import type { Caps } from '../caps';
+import { need, type GenCaps } from '../caps';
 import { mathScaleNear } from '../frame';
 import type { State } from '../store';
 import { arbBlock, codesOf } from '../arb';
@@ -8,7 +8,6 @@ import { ctl, fail, finite, get, link, on, onOff, remote, set } from './core';
 import { t } from '../i18n';
 
 type Gen = State['gen'];
-type GenCaps = Caps['gen'];
 const PROF = { DED: 'DEDicated', LOW: 'LOW', HIGH: 'HIGH', CUST: 'CUSTom' } as const;
 export const SHAPE_CMD = { SIN: 'SINusoid', SQU: 'SQUare', TRI: 'TRIangle', HALF: 'HALF', POS: 'POSitive', RAMP: 'RAMP' } as const;
 const funcCmd = (f: GenFunc) => `SOUR:FUNC ${f === 'ARB' ? 'ARBitrary' : SHAPE_CMD[f]}`;
@@ -57,7 +56,9 @@ export function genDiff(a: Gen, b: Gen, gen: GenCaps): string[] {
 }
 
 export async function flushGen(a: Gen, b: Gen) {
-  const c = genDiff(a, b, get().caps.gen);
+  const gen = get().caps.gen;
+  if (!gen) return;
+  const c = genDiff(a, b, gen);
   if (c.length) { await ctl(c); await readGen(); }
 }
 
@@ -71,9 +72,11 @@ function parseLevels([prof, low, high, drive]: string[], g: Gen): Partial<Gen> {
 // Never throws: a failed read leaves the store as it is. AWG queries only where the meter has AWG: an unknown
 // query gets no reply at all (a timeout and a resync).
 export async function readGen() {
-  const { gen } = get().caps, levels = gen.level === 'dac', amplitude = gen.level === 'amp';
+  const { gen } = get().caps;
+  if (!gen) return;
+  const levels = gen.level === 'dac', amplitude = gen.level === 'amp';
   const extra = levels ? ['SOUR:LEV:PROF?', 'SOUR:LEV:LOW?', 'SOUR:LEV:HIGH?', 'SOUR:SQU:DRIV?'] : amplitude ? ['SOUR:VOLT?'] : [];
-  const arb = get().caps.why.arb ? [] : ['SOUR:ARB:SRAT?'];
+  const arb = gen.arb ? ['SOUR:ARB:SRAT?'] : [];
   const r = await link.texts(['SOUR:FUNC?', 'SOUR:FREQ?', 'SOUR:PULS:DCYC?', 'OUTP?', 'OUTP:STAR?', ...extra, ...arb]).catch(() => null);
   if (!r) return;
   remote('gen', parseGen(r, get().gen, gen, arb.length > 0), true);
@@ -94,7 +97,7 @@ export function parseGen(r: string[], g: Gen, gen: GenCaps, arb: boolean): Gen {
 
 // The meter's AWG table (Arbitrary workspace): on entering it and after an upload. Never throws.
 export async function readArb() {
-  if (get().caps.why.arb) return;
+  if (!get().caps.gen?.arb) return;
   const r = await link.run(['SOUR:ARB:SOUR?', 'SOUR:ARB:POIN?', 'SOUR:ARB:DATA?']).catch(() => null);
   if (!r) return;
   const [src, pts, data] = r, source = src.text?.toUpperCase();
@@ -119,10 +122,10 @@ export async function uploadArb(codes: Uint16Array): Promise<string | null> {
 // one V/div, probe and offset, so their offset and gain errors cancel in CH1 − CH2 (AC would drop the sweep's DC).
 // A 20 Hz triangle over the generator's full range: slow enough that a part's capacitance doesn't open the curve
 // into a loop; 0 V three divisions below the centre, since the bare generator sweeps one direction only.
-const TRACE = { hz: 20, zeroDiv: -3, divs: 7, dacTopV: 2.6 }; // dacTopV: ZT703S codes 0–4095 unloaded, owner bench 2026-12-13
+const TRACE = { hz: 20, zeroDiv: -3, divs: 7 };
 export function curveTracePlan(st: Pick<State, 'caps' | 'scope' | 'gen' | 'mathR'>) {
-  const { vdivMv: VDIV_MV, timebases } = st.caps.scope, levels = st.caps.gen.level === 'dac', peak = levels ? TRACE.dacTopV : st.gen.amp;
-  const probe = st.scope.ch[0].probe, vdivMv = VDIV_MV.find((mv) => (mv * probe / 1000) * TRACE.divs >= peak) ?? VDIV_MV.at(-1)!;
+  const { vdivMv: steps, timebases } = st.caps.scope, gen = need(st.caps, 'gen'), levels = gen.level === 'dac', peak = gen.dacTopV ?? st.gen.amp;
+  const probe = st.scope.ch[0].probe, vdivMv = steps.find((mv) => (mv * probe / 1000) * TRACE.divs >= peak) ?? steps.at(-1)!;
   const ch = st.scope.ch.map((c) => ({ ...c, coup: 'DC' as const, probe, vdivMv, offsetDiv: TRACE.zeroDiv })) as State['scope']['ch'];
   return {
     xyAxes: { x: 'CH2', y: 'MATH' } as const,
@@ -134,6 +137,7 @@ export function curveTracePlan(st: Pick<State, 'caps' | 'scope' | 'gen' | 'mathR
 // The generator isn't polled in Scope and genDiff sends only a change: read it first, so a shape changed on the
 // meter's keys still ends on the triangle. Output on/off is left as it is.
 export async function curveTrace() {
+  if (!get().caps.gen) return;
   await readGen();
   const p = curveTracePlan(get());
   set({ xyAxes: p.xyAxes, math: p.math });

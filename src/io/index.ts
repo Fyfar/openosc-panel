@@ -4,6 +4,7 @@
 // are cited inline.
 import { LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
 import { learnCaps } from '../caps';
+import { modeOff } from '../caps/derive';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
@@ -225,11 +226,12 @@ async function afterOpen() {
   const remoteOn = on(await link.q('SYST:REM?').catch(() => '0'));
   const { profile, mode } = get();
   const fits = PROFILE_OF[mode] === null || PROFILE_OF[mode] === profile;
-  set({ remote: remoteOn, link: 'connected', mode: fits ? mode : profile === 'XDM1041' ? 'dmm' : 'scope' });
+  const next = fits ? mode : profile === 'XDM1041' ? 'dmm' : 'scope';
+  set({ remote: remoteOn, link: 'connected', mode: modeOff(get().caps, next) ? 'scope' : next });
   // After the loop's first batch, where the scope holds a frame: its 9 queries took 4 ms there, ~380 ms
   // before it (ZT703S, 0.21.19). The view shows the defaults meanwhile.
   startLoop();
-  void readGen();
+  if (get().caps.gen) void readGen();
   void watchProfile();
 }
 
@@ -425,7 +427,7 @@ async function followProfile(idn: string) {
 }
 
 export async function setMode(m: Mode) {
-  if (get().link === 'switching' || get().link === 'reconnecting' || get().lease) return;
+  if (get().link === 'switching' || get().link === 'reconnecting' || get().lease || modeOff(get().caps, m)) return;
   oweLeave(m);
   set({ mode: m });
   const id = await stopLoop(); // the scope loop releases its held frame on exit
@@ -455,7 +457,7 @@ async function toProfile(want: Profile) {
 function startLoop() {
   const { mode, profile, logging, armed, lease } = get();
   if (lease) return; // Files (until closeFiles) or a Bode sweep holds the link
-  if ((mode === 'dmm' || (mode === 'gen' && (logging || armed))) && serves('XDM1041')) runLoop('dmm', dmmLoop);
+  if ((mode === 'dmm' || (mode === 'gen' && (logging || armed))) && serves('XDM1041') && get().caps.dmm) runLoop('dmm', dmmLoop);
   else if (mode === 'scope' && serves('DS1052')) runLoop('scope', scopeLoop);
   else set({ stats: t('{link} · {profile} profile · idle', { link: LINK_LABEL[link.kind], profile }) });
 }

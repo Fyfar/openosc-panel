@@ -26,7 +26,7 @@ function clearPreview() {
 // converted here (the meter's own TEMP is then type K), on it the meter's TEMP of that type.
 export const measuredAs = (func: DmmFunc, tc: TcType | null, native: boolean) =>
   tc && func === (native ? 'TEMP' : 'MVDC') ? { func: 'TEMP' as const, tc } : { func, tc: null };
-export const nativeTc = (s: Pick<State, 'caps'>) => s.caps.dmm.nativeTc;
+export const nativeTc = (s: Pick<State, 'caps'>) => !!s.caps.dmm?.nativeTc;
 
 // The function the panel shows: the store's, with the app's type (before the meter confirms it too).
 export const shownFunc = (s: State) => measuredAs(s.dmm.func, s.tc, nativeTc(s));

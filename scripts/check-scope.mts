@@ -11,7 +11,7 @@ import { heldZoom, nextZoom, screenWindow, zoomScope } from '../src/io/scopeZoom
 import { scopeDiff, swapGrouped } from '../src/io/scopeSettings.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
 import { openoscCaps } from '../src/caps/openosc.ts';
-import { PERSIST_INFINITE, TIMEBASES, XY_TB_MAX } from '../src/device.ts';
+import { PERSIST_INFINITE, TIMEBASES } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecoder, fakePort, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
 
 // --- record zoom: the window of a stopped record in the screenWindow shape; 1-2-5 steps around the pointer, an
@@ -569,7 +569,7 @@ await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
   await until(() => previews(s.dev.written.slice(at)) >= 2 && !scopeData.math, 'MATH off: previews again, no MATH frame');
   useDev.setState({ math: MATH_ON });
   s.cfg['TIM:SCAL?'] = '0.2';
-  await until(() => useDev.getState().scope.tb > XY_TB_MAX, '200 ms/div read back');
+  await until(() => useDev.getState().scope.tb > useDev.getState().caps.scope.xyMaxTb, '200 ms/div read back');
   await sleep(1200);
   const mode = s.dev.written.filter((c) => c.startsWith('WAV:POIN:MODE')).at(-1); // sent only when it changes
   assert.ok(scopeData.math === null && mode === 'WAV:POIN:MODE PEAK', `MATH at 200 ms/div: not shown, PEAK reads as without it (${mode})`);

@@ -36,7 +36,8 @@ function linesFor(model: Model, fw: string): string[] {
   add('board', [sc.boardLabel(d), sc.firmwareLabel(d)]);
   for (const mode of Object.keys(WORKSPACES) as (keyof typeof WORKSPACES)[])
     for (const w of WORKSPACES[mode]) add(`workspace ${mode}/${w.id}`, sc.workspaceOff(d, w.id));
-  add('bode tab', sc.bodeTabOff(d));
+  add('bode tab', sc.modeTabOff(d, 'bode'));
+  add('mode tabs', (['dmm', 'scope', 'gen'] as const).map((m) => sc.modeTabOff(d, m)));
   add('files', sc.filesOff(d));
   add('calibration', sc.calOff(d));
   add('ch2', sc.ch2Off(d));
@@ -45,7 +46,7 @@ function linesFor(model: Model, fw: string): string[] {
   for (const k of MEAS_KEYS) add(`readout ${k}`, sc.measKindOff(d, MEAS_PICKS.includes(`0:${k}` as MeasPick)));
   add('probes', sc.probeChoices(d));
   add('V/div', sc.vdivSteps(d));
-  add('time/div steps', [sc.timebaseCount(d, false), sc.timebaseCount(d, true)]);
+  add('time/div steps', [sc.timebaseSteps(d, false).length, sc.timebaseSteps(d, true).length]);
   for (const [name, ch] of CHANNELS) {
     add(`depths ${name}`, sc.memDepths(d, ch));
     add(`x-y ${name}`, sc.xyOff(d, ch));
@@ -55,8 +56,8 @@ function linesFor(model: Model, fw: string): string[] {
   add('samples', sc.samplesShown(d));
   add('overview', sc.overviewShown(d));
   add('interleave', [sc.interleaveOff(d), sc.interleaveNote(d)]);
-  add('qualified triggers', sc.qualTrigOff(d));
-  add('trigger types', sc.trigTypes().map((x) => x.id));
+  add('qualified triggers', sc.trigTypes(d).find((x) => x.id !== 'EDGE')?.off);
+  add('trigger types', sc.trigTypes(d).map((x) => x.id));
   add('decoder setup', [sc.decoderSetup(d), sc.decoderOffText(d)]);
   add('decoder protocols', sc.decProtocolChoices(d).map((p) => [p.id, p.label, p.off ?? null]));
   for (const [k, f] of choiceFields) add(`decoder ${k}`, sc.decFieldOptions(d, f).filter((o) => o.disabled).map((o) => [o.id, o.title]));

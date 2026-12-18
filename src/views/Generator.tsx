@@ -297,9 +297,9 @@ function OutputPanel({ g, dev, over, set }: { g: Gen; dev: Device; over: boolean
   );
 }
 
-// ZT706S: module amplitude, 0.1 V steps, capped by shape and frequency (ampLimit).
+// The 'amp' level (ZT706S module): 0.1 V steps, capped by shape and frequency (ampLimit).
 function AmplitudePanel({ g, set }: { g: Gen; set: SetGen }) {
-  const cap = ampLimit(g.shape, g.freq);
+  const cap = ampLimit(genSpec(useDevice()), g.shape, g.freq);
   return (
     <Panel title={t('Amplitude')}>
       <div className="space-y-3">

@@ -922,11 +922,20 @@
   "{v} is outside −100000 … 100000: unchanged.": "{v} est hors de −100000 … 100000: inchangé.",
   "Needs two inputs": "Nécessite deux entrées",
   "Needs both channels from one capture (WAV:FRAM?)": "Nécessite les deux voies d'une même acquisition (WAV:FRAM?)",
-  "The servo tester needs a 50 Hz square with duty steps of 0.5 % or finer": "Le testeur de servo nécessite un carré à 50 Hz avec des pas de rapport cyclique de 0,5 % ou plus fins",
   "Bode needs a sine generator": "Bode nécessite un générateur sinus",
   "Bode needs two inputs": "Bode nécessite deux entrées",
   "Raw DAC codes 0–4095. This generator has no voltage calibration; measure the output with the scope.": "Codes DAC bruts 0–4095. Ce générateur n’a pas d’étalonnage en tension; mesurez la sortie avec l’oscilloscope.",
   "The bare generator sweeps one direction only ({range}); current up to its peak ÷ R. Blue and white LEDs (about 2.7 V and up) need a buffer or amplifier before R: optional otherwise, for larger or bipolar sweeps, no setting needed. Pick R near the part's resistance: a small drop across R magnifies the CH1/CH2 mismatch.": "Le générateur seul ne balaie que dans un sens ({range}); courant jusqu’à sa crête ÷ R. Les LED bleues et blanches (à partir d’environ 2.7 V) demandent un tampon ou un amplificateur avant R: sinon facultatif, pour des balayages plus larges ou bipolaires, aucun réglage nécessaire. Choisissez R proche de la résistance du composant: une faible chute sur R amplifie l’écart entre CH1 et CH2.",
-  "about 0–2.6 V": "environ 0–2.6 V",
-  "0 to its amplitude": "de 0 à son amplitude"
+  "0 to its amplitude": "de 0 à son amplitude",
+  "about 0–{v} V": "environ 0–{v} V",
+  "The decoder is off at the meter: turn it on there.": "Le décodeur est désactivé sur l’appareil : activez-le là-bas.",
+  "This device has no decoder": "Cet appareil n’a pas de décodeur",
+  "This device has no files": "Cet appareil n’a pas de fichiers",
+  "This device has no interleave": "Cet appareil n’a pas d’entrelacement",
+  "This device has no multimeter": "Cet appareil n’a pas de multimètre",
+  "This device has no scope calibration": "Cet appareil n’a pas d’étalonnage de l’oscilloscope",
+  "This device has no signal generator": "Cet appareil n’a pas de générateur de signaux",
+  "This device has no such trigger": "Cet appareil n’a pas ce déclenchement",
+  "This generator has no arbitrary waveform": "Ce générateur n’a pas de forme d’onde arbitraire",
+  "This generator has no such shape": "Ce générateur n’a pas cette forme"
 }

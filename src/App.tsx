@@ -11,7 +11,7 @@ import * as io from './io';
 import { choicesAt, here, linksAt, onModule } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
 import { setWorkspace, THEMES, unsavedData, useDev } from './store';
-import { boardLabel, bodeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
+import { boardLabel, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
 import { setTheme } from './theme';
 import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
 import { FilesDialog } from './views/Files';
@@ -136,7 +136,7 @@ function ModeTabs() {
   return (
     <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t('Instrument')}>
       {TABS.map((tab) => {
-        const none = tab.id === 'bode' ? bodeTabOff(dev) : null;
+        const none = modeTabOff(dev, tab.id);
         return (
           <button
             key={tab.id}
