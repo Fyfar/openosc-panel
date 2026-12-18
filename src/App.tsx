@@ -89,7 +89,7 @@ export function App() {
 }
 
 function Header() {
-  const { mode, remote, set, console: con } = useDev(useShallow((s) => ({ mode: s.mode, remote: s.remote, set: s.set, console: s.console })));
+  const { mode, remote, set, console: con, fast } = useDev(useShallow((s) => ({ mode: s.mode, remote: s.remote, set: s.set, console: s.console, fast: isHantek(s.model) && s.mode === 'scope' })));
   const gen = useDev((s) => s.gen);
 
   return (
@@ -113,7 +113,7 @@ function Header() {
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <NotIsolated />
         <LinkStatus />
-        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={t('SYST:REM — lock the device keys')}>
+        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={fast ? t('SYST:REM: more frames a second. The scope locks its keys and stops drawing the traces') : t('SYST:REM — lock the device keys')}>
           {remote ? <Lock size={13} /> : <LockOpen size={13} />} {remote ? t('Keys locked') : t('Keys unlocked')}
         </Btn>
         <Btn onClick={() => set({ shot: true })} title={t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>

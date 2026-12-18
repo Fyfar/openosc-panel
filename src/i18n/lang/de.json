@@ -937,5 +937,6 @@
   "no connection to the simulator. Start it and allow this page to access the local network if the browser asks": "keine Verbindung zum Simulator. Starten Sie ihn und erlauben Sie dieser Seite den Zugriff auf das lokale Netzwerk, falls der Browser fragt",
   "no answer from the simulator. Close any other program connected to it": "keine Antwort vom Simulator. Schließen Sie andere Programme, die mit ihm verbunden sind",
   "Roll works at 100 ms/div and slower": "Roll funktioniert ab 100 ms/div und langsamer",
-  "↑↓ Both": "↑↓ Beide"
+  "↑↓ Both": "↑↓ Beide",
+  "SYST:REM: more frames a second. The scope locks its keys and stops drawing the traces": "SYST:REM: mehr Bilder pro Sekunde. Das Oszilloskop sperrt seine Tasten und zeichnet keine Kurven mehr"
 }

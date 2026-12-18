@@ -937,5 +937,6 @@
   "no connection to the simulator. Start it and allow this page to access the local network if the browser asks": "нет соединения с симулятором. Запустите его и разрешите странице доступ к локальной сети, если браузер спросит",
   "no answer from the simulator. Close any other program connected to it": "симулятор не отвечает. Закройте другие подключённые к нему программы",
   "Roll works at 100 ms/div and slower": "Прокрутка работает от 100 мс/дел и медленнее",
-  "↑↓ Both": "↑↓ Оба"
+  "↑↓ Both": "↑↓ Оба",
+  "SYST:REM: more frames a second. The scope locks its keys and stops drawing the traces": "SYST:REM: больше кадров в секунду. Прибор блокирует свои кнопки и перестаёт рисовать сигнал"
 }

@@ -192,6 +192,8 @@ export function hantekModel(idn: Idn, caps: string): Model {
   const gen = caps.split(',').find((f) => f.startsWith('GEN='))?.slice('GEN='.length).trim();
   return (gen ? gen === 'AWG' : /^2D/.test(idn.model)) ? '2Dx2' : '2Cx2';
 }
+// SYST:REM makes its captures faster (REM=1): the scope then leaves out the traces on its own screen.
+export const hasFastRemote = (caps: string) => caps.split(',').some((f) => f.trim() === 'REM=1');
 // SYST:MODE? of hantek2xx2-fw: the screen it shows. null: no answer, or one this panel doesn't know.
 export const screenOf = (reply: string): 'scope' | 'dmm' | 'gen' | null =>
   ({ SCOP: 'scope', DMM: 'dmm', GEN: 'gen' } as const)[reply.trim()] ?? null;

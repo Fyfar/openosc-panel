@@ -73,6 +73,7 @@ export type State = {
   errors: number;
   idn: Idn | null;
   allPorts: boolean; // connect card: offer every serial port, not only OpenOSC's (io/ports.ts)
+  fastScope: boolean; // Hantek: SYST:REM while the panel shows the scope (io/index.ts scopeRemote)
   fwWarn: string | null; // firmware below FW.min or unreadable ('' then): connect waits for answerFw
   model: Model; // detected on connect (SOUR:VOLT? exists on ZT706S only)
   tone: boolean; // SYST:CAP? DATA lists TONE: Bode points measured by WAV:TONE? (bve#614)
@@ -224,6 +225,7 @@ export const useDev = create<State>((set) => ({
   errors: 0,
   idn: null,
   allPorts: false,
+  fastScope: true,
   fwWarn: null,
   model: 'ZT703S',
   tone: false,

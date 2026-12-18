@@ -4,7 +4,7 @@
 import { assert, passed } from './assert.mts';
 import { arbBlocker, bodeBlocker, fwHas, hantekModel, isIdn, isRolling, parseIdn, scopeLists, screenOf, shapeBlocker, workspaceBlocker } from '../src/device.ts';
 import { sleep } from '../src/link.ts';
-import { connect, disconnect, setMode } from '../src/io/index.ts';
+import { connect, disconnect, screenshot, setMode, setRemote } from '../src/io/index.ts';
 import { keepRecord, scopeData } from '../src/io/scopeData.ts';
 import { indexNear } from '../src/format.ts';
 import { scopeDiff, SETTINGS_Q, settingsOf } from '../src/io/scopeSettings.ts';
@@ -81,7 +81,7 @@ const st = useDev.getState;
 // `wave`: it captures, CH1 only: 3072 points at 1 MSa/s and 100 us/div, so 1000 of them are the screen. Every WAV:FRAM?
 // is a new capture whose trigger is a few points off the last one's, and no capture is kept between two queries.
 type Wave = { star: number; stop: number; poin: number; seq: number; trig: number };
-type Scope = { screen: 'SCOP' | 'DMM' | 'GEN'; sent: string[]; seq: number; wave: Wave | null };
+type Scope = { screen: 'SCOP' | 'DMM' | 'GEN'; sent: string[]; seq: number; rem: boolean; caps: string; wave: Wave | null };
 const CAPTURING: Record<string, string> = {
   'TIM:SCAL?': '1e-4', 'ACQ:SRAT?': '1e6', 'ACQ:MDEP?': '3072', 'TRIG:POS?': '50', 'TRIG:STAT?': 'TD', 'TRIG:SWE?': 'AUTO', 'TRIG:EDGE:SOUR?': 'CHAN1',
   'CHAN1:DISP?': '1', 'CHAN2:DISP?': '0', 'CHAN1:PROB?': '1', 'CHAN1:SCAL?': '1', 'CHAN1:OFFS?': '0',
@@ -110,10 +110,14 @@ const FIXED: Record<string, string> = {
   'SOUR:FUNC?': 'SQU', 'SOUR:FREQ?': '1000', 'TRIG:STAT?': 'STOP',
 };
 function scope(screen: Scope['screen'], ids: SerialPortInfo = { usbVendorId: 0x1209, usbProductId: 1 }) {
-  const m: Scope = { screen, sent: [], seq: 0, wave: null };
+  const m: Scope = { screen, sent: [], seq: 0, rem: false, caps: FIXED['SYST:CAP?'], wave: null };
   const dev = fakePort((c): Answer => {
     m.sent.push(c);
     if (c === 'SYST:MODE?') return m.screen;
+    if (c === 'SYST:CAP?') return m.caps;
+    if (c === 'SYST:REM?') return m.rem ? '1' : '0';
+    if (c.startsWith('SYST:REM ')) { m.rem = c.endsWith('ON'); return null; }
+    if (c === 'DISP:DATA?') return new TextEncoder().encode(m.rem ? '#17message\n' : '#16traces\n');
     if (c.startsWith('SYST:MODE ')) { m.screen = c.endsWith('DMM') ? 'DMM' : 'SCOP'; return null; }
     if (c === 'SYST:DMM:RES?') return m.screen === 'DMM' ? `0,1.5,0,NAN,0,0,1,0,0,${++m.seq},0` : `0,NAN,1,NAN,0,0,-1,0,0,${m.seq},0`;
     const wave = m.wave && capture(m.wave, c);
@@ -222,9 +226,48 @@ const modes = (m: Scope) => m.sent.filter((c) => c.startsWith('SYST:MODE '));
   unsub();
 }
 
+// --- SYST:REM for more frames: on with the scope view, off elsewhere; the header's button is the user's choice -------
+{
+  useDev.setState({ allPorts: true, fastScope: true });
+  const attach = (caps: string) => { const s = scope('SCOP'); s.m.caps += caps; granted = []; pick = s.dev.port; return s.m; };
+  const rems = (m: Scope) => m.sent.filter((c) => c.startsWith('SYST:REM '));
+
+  const m = attach(',REM=1,TRIGREC=FIXED');
+  await open('scope');
+  assert.deepEqual([st().link, m.rem, st().remote], ['connected', true, true]);
+  assert.equal(await (await screenshot())!.text(), 'traces', 'Remote is off for the picture');
+  await until(() => m.rem, 'and on again');
+  await setMode('dmm');
+  assert.deepEqual([m.rem, st().remote], [false, false], 'the keys work in the other views');
+  await Promise.all([setMode('scope'), setMode('dmm')]); // a second click while SYST:REM ON is on its way
+  assert.deepEqual([m.rem, st().remote, st().mode], [false, false, 'dmm'], 'and after two quick clicks');
+  await setRemote(true); // the user's own lock there
+  await setMode('scope');
+  await setMode('gen');
+  assert.deepEqual([m.rem, st().fastScope], [true, true], 'stays, and is no choice for the scope');
+  await setRemote(false);
+  await setMode('scope');
+  assert.equal(m.rem, true);
+  await setRemote(false);
+  await setMode('gen');
+  await setMode('scope');
+  assert.deepEqual([m.rem, st().fastScope], [false, false], 'turned off on the scope: not turned on again');
+  await disconnect();
+  const again = attach(',REM=1');
+  await open('scope');
+  assert.deepEqual(rems(again), [], 'nor after a new connection');
+  await disconnect();
+
+  useDev.setState({ fastScope: true });
+  const old = attach('');
+  await open('scope');
+  assert.deepEqual(rems(old), [], 'a firmware that does not report it');
+  await disconnect();
+}
+
 // --- captures: each drawn by its own x origin, the spectrum from a frame of its own, nothing held or let go --------
 {
-  useDev.setState({ allPorts: true, fft: false, workspace: { scope: 'decoder' } }); // the Decoder: saved with another meter
+  useDev.setState({ allPorts: true, fastScope: false, fft: false, workspace: { scope: 'decoder' } }); // the Decoder: saved with another meter
   const { m, dev } = scope('SCOP');
   m.wave = { star: 1, stop: 3072, poin: 0, seq: 0, trig: 1536 };
   granted = [];

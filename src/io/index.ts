@@ -2,7 +2,7 @@
 // SCPI sync subscription, and system commands. Instruments live in ./dmm ./scope ./gen ./bode,
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
-import { capsData, capsModel, fwHas, hantekModel, isHantek, linkLabel, MODELS, nextSignal, oneInput, parseIdn, parseSwap, screenOf, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile, isWireless } from '../device';
+import { capsData, capsModel, fwHas, hantekModel, hasFastRemote, isHantek, linkLabel, MODELS, nextSignal, oneInput, parseIdn, parseSwap, screenOf, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile, isWireless } from '../device';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
 import { sleep, type Transport } from '../link';
@@ -128,6 +128,7 @@ async function handshake(probe: boolean, tries?: number) {
   // par: read again before a switch that needs it (SYST:PAR?), never at connect.
   link.swapped = false;
   set({ ...identity(idn), via: link.kind, par: false, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null });
+  remoteByPanel = false; // the scope ended it when the port closed
   if (get().idn?.build) return openHantek();
   if (probe) await probeBoard();
   await readSwap();
@@ -137,9 +138,12 @@ async function handshake(probe: boolean, tries?: number) {
 // of them is on the screen, SYST:MODE? does, and only that one measures. `screen`: the one last known or asked for.
 let screen: ReturnType<typeof screenOf> = null;
 const profileOf = (s: typeof screen): Profile => (s === 'dmm' ? 'XDM1041' : 'DS1052');
+let fastRemote = false; // SYST:REM speeds up the captures
+let remoteByPanel = false; // and the panel turned it on for that
 async function openHantek() {
   const [caps, mode] = await link.texts(['SYST:CAP?', 'SYST:MODE?']).catch(() => ['', '']);
   screen = screenOf(mode);
+  fastRemote = hasFastRemote(caps);
   set({ model: hantekModel(get().idn!, caps), tone: false, par: true, profile: profileOf(screen) });
 }
 
@@ -253,7 +257,9 @@ async function opener(kind: Exclude<LinkKind, 'usb'>): Promise<() => Promise<Tra
 // works in both (Generator).
 async function afterOpen() {
   const remoteOn = on(await link.q('SYST:REM?').catch(() => '0'));
-  set({ remote: remoteOn, link: 'connected', mode: viewAtOpen() });
+  set({ remote: remoteOn, mode: viewAtOpen() });
+  await scopeRemote(); // before `connected`: no view can be chosen meanwhile
+  set({ link: 'connected' });
   // After the loop's first batch, where the scope holds a frame: its 9 queries took 4 ms there, ~380 ms
   // before it (ZT703S, 0.21.19). The view shows the defaults meanwhile.
   startLoop();
@@ -491,6 +497,7 @@ async function showMode(m: Mode, tell: boolean) {
   // A parallel switch never leaves `connected`, which ends a DMM log on a profile switch: end it here.
   if (get().par && m !== 'dmm' && m !== 'gen') stopDmmLog();
   if (current(id) && get().link === 'connected') {
+    await scopeRemote();
     if (m === 'gen') await readGen();
     startLoop();
   }
@@ -566,15 +573,45 @@ export async function closeCal() {
   if (current(id) && get().link === 'connected' && !get().lease) startLoop();
 }
 
+// The button in the header. On the scope of a Hantek it also chooses whether the panel turns Remote on there.
 export async function setRemote(v: boolean) {
-  if (await ctl([`SYST:REM ${onOff(v)}`])) return;
+  if (!(await sendRemote(v)) || !fastInScope()) return;
+  set({ fastScope: v });
+  remoteByPanel = v;
+}
+
+async function sendRemote(v: boolean) {
+  if (await ctl([`SYST:REM ${onOff(v)}`])) return false;
   const r = await link.q('SYST:REM?').catch(() => null);
   if (r !== null) set({ remote: on(r) });
+  return true;
 }
+
+// hantek2xx2-fw sends 20 frames a second while it draws the traces itself, and 45 to 62 under SYST:REM (its
+// docs/scpi.md, "Frames"). Remote locks the scope's keys, so it is on only while the panel shows the scope; a lock
+// the user asked for in another view stays.
+const fastInScope = () => isHantek(get().model) && fastRemote && get().mode === 'scope';
+// One at a time: a view chosen while SYST:REM ON was still on its way saw `remoteByPanel` unset, sent nothing, and
+// the keys stayed locked in that view.
+let remoteJob: Promise<void> = Promise.resolve();
+const scopeRemote = () => (remoteJob = remoteJob.then(async () => {
+  const want = fastInScope() && get().fastScope;
+  if (want === remoteByPanel || (want && get().remote)) return;
+  if (await sendRemote(want)) remoteByPanel = want;
+}).catch(() => {}));
+
+// Under SYST:REM a Hantek's screen has a message over traces that stand still: Remote is off for the picture, and
+// nothing else is read until the scope has drawn a new capture.
+const REDRAW_MS = 600;
+const readScreen = () => link.tx(async (run) => {
+  const hidden = isHantek(get().model) && get().remote;
+  if (hidden) { await run(['SYST:REM OFF']); await sleep(REDRAW_MS); }
+  try { return (await run(['DISP:DATA?'], 10000))[0]; } finally { if (hidden) await run(['SYST:REM ON']); }
+});
 
 export async function screenshot(): Promise<Blob | null> {
   try {
-    const [r] = await link.run(['DISP:DATA?'], 10000);
+    const r = await readScreen();
     if (!r.bin) { fail(t('Screenshot: {text}', { text: r.text ?? '' })); return null; }
     return new Blob([r.bin as BlobPart], { type: 'image/bmp' });
   } catch (e) {
