@@ -1,6 +1,8 @@
 // Self-check for the device capability record (src/caps/). Run: `npm run check`.
 import { assert, passed } from './assert.mts';
 import { nums, parseCaps, text, words } from '../src/caps/fields.ts';
+import { openoscCaps } from '../src/caps/openosc.ts';
+import { msgText } from '../src/caps/index.ts';
 
 // --- SYST:CAP? parser: the OpenOSC 0.23 line and hantek2xx2-fw's (its docs/scpi.md "Capabilities")
 {
@@ -28,6 +30,54 @@ import { nums, parseCaps, text, words } from '../src/caps/fields.ts';
   assert.deepEqual(nums(parseCaps('TIMEBASE=2e-3..1e-3'), 'TIMEBASE'), [], 'a range backwards gives nothing');
   assert.deepEqual(nums(parseCaps('TIMEBASE=1e-3..1e-3'), 'TIMEBASE'), [1e-3], 'one step');
   assert.deepEqual(nums(parseCaps('VDIV=5;1;x;1'), 'VDIV'), [1, 5], 'sorted, unique, non-numbers dropped');
+}
+
+// --- OpenOSC adapter: each board on the 0.21, 0.22 and 0.23 level. Values written out (from MODELS and the firmware
+// gates as of 0.52.0), never read from device.ts: a fact moved wrong must fail here.
+{
+  const CAP = 'DATA=WAVE;ENV;VIEW;MEAS;SPEC;BODE;DEC;CONT;MENU;LOOKS;BODECTL;TONE';
+  const z702 = openoscCaps('ZT702S', '0.23.31', `MODEL=ZT702S,CHAN=1,GEN=PIN,DMM=9999,INTL=NONE`);
+  assert.deepEqual([z702.board, z702.firmware, z702.channels], ['ZT702S', 'OpenOSC 0.23.31', 1]);
+  assert.deepEqual(z702.scope.depths, [4096, 8192, 16384, 32768]);
+  assert.deepEqual([z702.scope.interleave, z702.scope.swap, z702.tone], [false, false, false], '702: no interleave, no swap, no TONE in its CAP');
+  assert.deepEqual(Object.entries(z702.gen.maxHz).filter(([, v]) => v), [['SQU', 5_000_000]], '702: square only, to 5 MHz');
+  assert.deepEqual([z702.gen.level, z702.gen.minHz, z702.gen.duty.step, z702.gen.arb, z702.dmm.counts], ['fixed', 0.1, 0.5, null, 9999]);
+  assert.deepEqual([z702.session.oneSession, z702.gen.ack, z702.gen.halvesScope], [true, false, false]);
+  assert.deepEqual(Object.keys(z702.why).sort(), ['arb', 'bode', 'ch2', 'math', 'shapes', 'xy']);
+  assert.equal(msgText(z702.why.ch2), 'The ZT702S has one input');
+  assert.equal(msgText(z702.why.xy), 'The ZT702S has one input', 'one input outranks the firmware level');
+  assert.equal(msgText(z702.scope.interleaveNote), 'The ZT702S has one input: no interleave.');
+
+  const z703 = openoscCaps('ZT703S', '0.23.31', `MODEL=ZT703S,CHAN=2,${CAP}`);
+  assert.deepEqual([z703.channels, z703.scope.swap, z703.tone, z703.gen.level, z703.gen.halvesScope, z703.dmm.counts], [2, true, true, 'dac', true, 25000]);
+  assert.deepEqual([z703.gen.maxHz.SIN, z703.gen.maxHz.POS, z703.gen.maxHz.SQU], [223_214, 223_214, 1_000_000], '703 on 0.21.8+: DAC shapes capped by the slow profile');
+  assert.deepEqual(z703.scope.probes, [1, 10, 20, 50, 100, 200, 500, 1000, 10000]);
+  assert.deepEqual(z703.scope.trigTypes, ['EDGE', 'PULS', 'RUNT', 'SLOP']);
+  assert.deepEqual(Object.keys(z703.why), [], '703 on 0.23.31: nothing off');
+  assert.deepEqual(z703.decoder.protocols.length, 17);
+  assert.match(msgText(z703.scope.interleaveNote)!, /experimental on the ZT703S/);
+
+  const z706 = openoscCaps('ZT706S', '0.23.31', `MODEL=ZT706S,CHAN=2,${CAP}`);
+  assert.deepEqual([z706.gen.level, z706.gen.ack, z706.gen.settleS, z706.gen.sineByAmp, z706.gen.halvesScope], ['amp', true, 0.6, true, false]);
+  assert.deepEqual([z706.gen.maxHz.SIN, z706.gen.minHz, z706.gen.duty.min, z706.gen.arb?.maxPts, z706.dmm.counts], [10_000_000, 1, 1, 255, 66000]);
+  assert.match(msgText(z706.gen.arbNote)!, /ZT706S: AWG/);
+
+  const old = openoscCaps('ZT703S', '0.21.9');
+  assert.deepEqual(old.scope.probes, [1, 10, 50, 100, 500, 1000, 10000], '0.21: no 20 and 200');
+  assert.deepEqual(old.scope.trigTypes, ['EDGE'], '0.21.9: Edge only (qualified from 0.21.19)');
+  assert.deepEqual([old.scope.frames, old.scope.grouped, old.scope.mean, old.scope.view, old.dmm.prefix, old.decoder.setup, old.signal, old.tone],
+    [true, false, false, false, false, false, false, false]);
+  assert.deepEqual(old.decoder.protocols, [], 'no decoder protocols below 0.22.12');
+  assert.deepEqual(Object.keys(old.why).sort(), ['arb', 'cal', 'decoderSetup', 'qualTrig']);
+  assert.equal(msgText(old.why.qualTrig), 'Needs OpenOSC 0.21.19 or newer');
+  assert.equal(msgText(old.why.arb), 'The arbitrary waveform needs OpenOSC 0.22.12 or newer');
+
+  const mid = openoscCaps('ZT706S', '0.22.12');
+  assert.deepEqual([mid.scope.grouped, mid.scope.view, mid.dmm.nativeTc, mid.dmm.warn, mid.dmm.loop, mid.decoder.protocols.length, mid.decoder.irRc], [true, false, true, false, false, 8, false]);
+  assert.deepEqual(Object.keys(mid.why), ['cal'], '0.22.12: only calibration off');
+
+  const ancient = openoscCaps('ZT703S', '0.20.9');
+  assert.deepEqual([ancient.scope.frames, ancient.scope.trigTypes, msgText(ancient.why.xy)], [false, ['EDGE'], 'X-Y needs firmware 0.21.9 or newer (both channels from one acquisition)']);
 }
 
 passed('check-caps');
