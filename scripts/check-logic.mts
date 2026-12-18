@@ -2,7 +2,7 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
 import { readdirSync, readFileSync } from 'node:fs';
-import { angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta, bodePlan, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, interleaveBlockers, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, SHAPES, type TrigType } from '../src/device.ts';
+import { angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta, bodePlan, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, bodeMaxHz, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, interleaveBlockers, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
 import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
@@ -21,7 +21,7 @@ import { dmmDiff } from '../src/io/dmm.ts';
 import { endpointTenths, loopValue, mappedText, parseLoopSet, parseOptions, percentShown, percentText, type LoopSet } from '../src/loop.ts';
 import { curveTracePlan, genDiff, parseGen } from '../src/io/gen.ts';
 import { arbBlock, codesOf, fromTrace, parseArbCsv, PRESETS, presetTable, rateError } from '../src/arb.ts';
-import { initialTheme, mathBlocker, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
+import { initialTheme, mathBlocker, MEAS_MAX, MEAS_PICKS, resolveTheme, THEMES, unsavedData, useDev } from '../src/store.ts';
 import { loadPrefs, parsePrefs } from '../src/prefs.ts';
 import { setSound, setTestRef } from '../src/dmmtest.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
@@ -29,6 +29,7 @@ import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
 import { chartKey, measuredAs } from '../src/dmmlog.ts';
 import { addRecord, clearPersistence, colourize, newPersistence, PERSIST_COLS, PERSIST_ROWS } from '../src/persist.ts';
 import { dragPatch, plotHandles } from '../src/views/plotHandles.ts';
+import { shownMeasPicks, toggleMeasPick } from '../src/views/screens.ts';
 import { capsModel, fwAtLeast, fwHas, genMaxHz, MODELS, ONE_INPUT, openoscCaps, probesFor, SQUARE_ONLY } from '../src/caps/openosc.ts';
 // A board's record with no firmware level read: the uncapped limits (genMaxHz without dacCap).
 const C = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => openoscCaps(m, undefined), G = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => C(m).gen;
@@ -2004,6 +2005,23 @@ for (const [type, volts, junction, what] of [
   assert.equal(dragPatch(later, 'ch0', 0, 0, -1 / 8).ch![1].coup, 'AC');
   assert.equal(dragPatch(later, 'pos', 50, 0.1, 0).trig!.slope, 'NEG');
   near(dragPatch(later, 'level', 0, 0, -1 / 8).trig!.level, 1, 1e-9, 'from the press value, not the current one');
+}
+
+// --- Saved settings against the connected device: hidden or capped where shown, the saved copy keeps them -------
+{
+  const one = openoscCaps('ZT702S', '0.23.31'), two = openoscCaps('ZT703S', '0.23.31');
+  const saved = parsePrefs(JSON.stringify({ scopeMeas: ['0:freq', '1:vpp', '2:rms'] })).scopeMeas!;
+  assert.deepEqual(shownMeasPicks(one, saved), ['0:freq'], 'one input: the CH2 and MATH picks are not shown');
+  const ticked = toggleMeasPick(one, saved, '0:amp');
+  assert.deepEqual(ticked, ['0:freq', '0:amp', '1:vpp', '2:rms'], 'a tick on one input keeps the hidden picks saved');
+  assert.deepEqual(shownMeasPicks(two, ticked), ticked, 'and a two-input device shows them again');
+  assert.deepEqual(toggleMeasPick(one, saved, '0:freq'), ['1:vpp', '2:rms'], 'unticking a shown pick leaves the hidden ones');
+  const full = ['0:freq', '0:amp', '0:vpp', '0:duty', '0:rms', '0:mean', '0:max'] as const;
+  assert.ok(full.length < MEAS_MAX && full.every((p) => MEAS_PICKS.includes(p)), 'fixture: one short of MEAS_MAX on CH1');
+  assert.deepEqual(toggleMeasPick(one, [...full.slice(1), '1:vpp', '2:rms'], '0:min'), [...full.slice(1), '0:min', '1:vpp'].sort((a, b) => MEAS_PICKS.indexOf(a) - MEAS_PICKS.indexOf(b)), 'hidden picks fill the room left under MEAS_MAX');
+  assert.deepEqual(toggleMeasPick(one, [...full, '1:vpp', '2:rms'], '0:min'), [...full, '0:min'].sort((a, b) => MEAS_PICKS.indexOf(a) - MEAS_PICKS.indexOf(b)), 'and give way to new ones at MEAS_MAX');
+  const stop = 10e6, max = bodeMaxHz(two.gen, 1); // a saved Stop above this device's sine
+  near(bodeSweepPlan({ start: 10, stop, custom: true, ppd: 10, count: 50 }, max).at(-1)!, max, 1e-6, 'saved Stop over the ceiling: the plan ends at the nearest offered value');
 }
 
 passed('check-logic');

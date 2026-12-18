@@ -2,7 +2,7 @@ import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { dmmBase, dmmLabel, dmmScale, funcInfo, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
-import { deviceOf, dmmFormat, dmmLoop, dmmNativeTc } from './screens';
+import { deviceOf, dmmFormat, hasLoop, dmmNativeTc } from './screens';
 import { DB_TYPES, dbLevel, fmtCharge, fmtDuration, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
 import { stdDev } from '../stats';
@@ -363,7 +363,7 @@ function FunctionPanel() {
   const func = useDev((s) => shownFunc(s).func); // °C lights up for an app thermocouple type too
   const junctionNeeded = useDev((s) => s.junctionNeeded);
   const acv = useDev(acVolts);
-  const groups = useDev((s) => (dmmLoop(deviceOf(s)) ? LOOP_GROUPS : GROUPS));
+  const groups = useDev((s) => (hasLoop(deviceOf(s)) ? LOOP_GROUPS : GROUPS));
   const zeroBased = useDev((s) => !!s.loopSet?.zeroBased);
   return (
     <Panel title={t('Function')}>

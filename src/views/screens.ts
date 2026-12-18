@@ -4,7 +4,7 @@ import { bodeEta, bodeMaxHz, dmmFormatter, genHalvesScope, TRIG_TYPES, type DmmF
 import { fmtHz } from '../format';
 import { decOptions, decProtocols, type DecField } from '../decoder';
 import { t } from '../i18n';
-import { useDev, type State } from '../store';
+import { MEAS_MAX, MEAS_PICKS, useDev, type MeasPick, type State } from '../store';
 import { msgText, type Caps, type Feature } from '../caps';
 import { derivedOff } from '../caps/derive';
 
@@ -29,6 +29,15 @@ export const calOff = (d: Device) => why(d, 'cal') ?? null;
 export const ch2Off = (d: Device) => why(d, 'ch2');
 export const scopeChannels = (d: Device): (0 | 1)[] => (d.channels === 1 ? [0] : [0, 1]);
 export const measSources = (d: Device): (0 | 1 | 2)[] => (d.channels === 1 ? [0] : [0, 1, 2]); // CH2 and MATH columns
+// Saved readout picks this device can show; the rest stay saved for a device that has their source.
+const ownPick = (d: Device) => (p: MeasPick) => measSources(d).includes(+p[0] as 0);
+export const shownMeasPicks = (d: Device, picks: MeasPick[]) => picks.filter(ownPick(d));
+// The picks after ticking `p`: hidden ones are kept while the total stays within MEAS_MAX.
+export function toggleMeasPick(d: Device, picks: MeasPick[], p: MeasPick): MeasPick[] {
+  const shown = shownMeasPicks(d, picks), next = shown.includes(p) ? shown.filter((x) => x !== p) : [...shown, p];
+  const kept = picks.filter((x) => !ownPick(d)(x)).slice(0, MEAS_MAX - next.length);
+  return MEAS_PICKS.filter((x) => next.includes(x) || kept.includes(x));
+}
 export const probeChoices = (d: Device) => d.scope.probes;
 export const vdivSteps = (d: Device) => d.scope.vdivMv;
 // The time/div steps offered (s/div); in X-Y only those the meter's X-Y takes.
@@ -78,5 +87,5 @@ export const bodeTime = (d: Device, plan: number[], via: LinkKind) => bodeEta(pl
 // Multimeter
 export const dmmFormat = (d: Device, func: DmmFunc | undefined) => dmmFormatter(d.dmm.valueText, func);
 export const dmmNativeTc = (d: Device) => d.dmm.nativeTc;
-export const dmmLoop = (d: Device) => d.dmm.loop;
+export const hasLoop = (d: Device) => d.dmm.loop;
 export const dmmCounts = (d: Device) => d.dmm.counts;

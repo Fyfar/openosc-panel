@@ -69,7 +69,7 @@ function linesFor(model: Model, fw: string): string[] {
   for (const amp of [1, 3.5, 5]) add(`bode sine ${amp} V`, [sc.bodeSineMax(d, amp), sc.bodeSineText(d, amp)]);
   for (const via of ['usb', 'wifi', 'ble'] as const) add(`bode time ${via}`, sc.bodeTime(d, [10, 1000, 100_000], via).toFixed(2));
   for (const f of ['VDC', 'RES', 'CAP', 'TEMP', undefined] as const) add(`dmm format ${f}`, sc.dmmFormat(d, f));
-  add('dmm', { nativeTc: sc.dmmNativeTc(d), loop: sc.dmmLoop(d), counts: sc.dmmCounts(d) });
+  add('dmm', { nativeTc: sc.dmmNativeTc(d), loop: sc.hasLoop(d), counts: sc.dmmCounts(d) });
   return out;
 }
 

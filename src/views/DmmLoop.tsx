@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { deviceOf, dmmLoop } from './screens';
+import { deviceOf, hasLoop } from './screens';
 import { liveReading } from '../dmmlog';
 import * as io from '../io';
 import { ENDPOINT_MAX, endpointTenths, loopValue, mappedParts, type LoopRow, type LoopSet, type LoopTag, type LoopValue } from '../loop';
@@ -15,7 +15,7 @@ const NO_NAMES: string[] = [];
 
 // Under REL Δ the meter shows only the current difference: no values, no tag.
 const loopAmps = (s: State) => (s.dmm.rel ? null : (liveReading(s)?.v ?? null));
-const loopSetShown = (s: State) => (s.dmm.func === 'LOOP' && dmmLoop(deviceOf(s)) ? s.loopSet : null);
+const loopSetShown = (s: State) => (s.dmm.func === 'LOOP' && hasLoop(deviceOf(s)) ? s.loopSet : null);
 
 // The loop's values of the shown reading; null outside the loop or before its settings are read.
 function useLoopShown(): LoopShown | null {
