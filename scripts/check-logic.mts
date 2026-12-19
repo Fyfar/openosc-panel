@@ -6,7 +6,7 @@ import { angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta,
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
 import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
 import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, approxFreq, measure, phaseDelay, type MeasStat } from '../src/meas.ts';
+import { addMeas, approxFreq, hasMarks, measure, measureWithMarks, phaseDelay, type MeasStat } from '../src/meas.ts';
 import { addStat, emptyStats, fitLevels, histogram, spanAtLeast, stdDev, windowExtent, heldIdx, fitTrendZoom, stepTrendZoom } from '../src/stats.ts';
 import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear, spectrum, spectrumOf, type FftWindow, type Thd } from '../src/fft.ts';
 import { AutoChoice, autoInputs, shownAs, pointTime, triggered, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
@@ -605,6 +605,51 @@ assert.deepEqual(unwrapPhase([42]), [42]);
   assert.ok(Number.isNaN(m.pwid), `a pulse narrower than a column is not measured: ${m.pwid}`);
   m = measure(peakAt(cols([39, 61], len(21, (i) => 40 + i))));
   near(m.pwid / 1e-6, 22, 1, '+Width of a PEAK pulse with whole high columns');
+}
+
+// --- measureWithMarks: markers where the readout was measured, on the frame's time axis ------------------
+{
+  // Rise: a 4-sample ramp from sample 10, xorig 5 s: 10 % at 10.4, 90 % at 13.6; the markers' distance is the readout.
+  const ramp: Frame = { ch: 0, seq: 1, xinc: 1, xorig: 5, volts: Float32Array.from({ length: 400 }, (_, i) => Math.min(1, Math.max(0, (i - 10) / 4))) };
+  const { meas, marks } = measureWithMarks(ramp), r = marks.rise!;
+  near(r.t1 - r.t0, meas.rise, 1e-9, 'rise markers span the rise time');
+  near(r.t0, 5 + 10.4, 1e-6, "10 % crossing on the frame's time axis");
+  assert.deepEqual([+r.v0.toFixed(6), +r.v1.toFixed(6)], [0.1, 0.9], 'rise marker levels 10/90 %');
+  // Widths: a pulse cut by the left edge, then high 20, 30, 40 samples: the markers bracket the first complete one.
+  const highs = [[0, 10], [40, 60], [90, 120], [150, 190]];
+  const pwm: Frame = { ch: 0, seq: 1, xinc: 1e-6, xorig: 0, volts: Float32Array.from({ length: 200 }, (_, i) => (highs.some(([a, b]) => i >= a && i < b) ? 1 : 0)) };
+  const w = measureWithMarks(pwm).marks;
+  near(w.pwid!.t0 / 1e-6, 39.5, 1e-6, '+Width markers start at the first complete pulse, not the cut one');
+  near((w.pwid!.t1 - w.pwid!.t0) / 1e-6, 20, 1e-6, '+Width markers span that one pulse');
+  near(w.nwid!.t0 / 1e-6, 9.5, 1e-6, '−Width markers at the first complete low pulse');
+  near(w.pwid!.v0, 0.5, 1e-6, 'width markers at 50 %');
+  const flat = measureWithMarks({ ch: 0, seq: 1, xinc: 1, xorig: 0, volts: new Float32Array(100).fill(0.5) }).marks;
+  assert.deepEqual(flat, { rise: null, pwid: null, nwid: null }, 'a flat trace has no markers');
+  // PEAK: the markers come from the same midpoints the width does.
+  const cols = Array.from({ length: 100 }, (_, i) => (i > 39 && i < 61 ? 1 : i === 39 || i === 61 ? 0.5 : 0));
+  const lo = Float32Array.from(cols, (c) => (c === 1 ? 3.1 : -0.2)), hi = Float32Array.from(cols, (c) => (c ? 3.1 : -0.2));
+  const peak = measureWithMarks({ ch: 0, seq: 1, xinc: 1e-6, xorig: 0, volts: lo.map((l, i) => (l + hi[i]) / 2), lo, hi, scale: { yinc: 0.0375, zero: 0, yref: 128 } });
+  near(peak.marks.pwid!.t1 - peak.marks.pwid!.t0, peak.meas.pwid, 1e-12, 'PEAK: one pulse, markers span the readout');
+  assert.deepEqual(['rise', 'vpp', 'amp', 'mean', 'freq', 'period', 'duty', 'acRms', 'edges', 'phase'].map(hasMarks), [true, true, true, true, false, false, false, false, false, false], 'readouts with markers');
+}
+
+// --- scopeMark: the focused readout is dropped when its readout or its trace goes, and stays dropped -------
+{
+  const st0 = useDev.getState(), on = (c: boolean) => st0.scope.ch.map((ch, i) => (i ? ch : { ...ch, on: c }));
+  const ch = (c: boolean) => useDev.setState({ scope: { ...useDev.getState().scope, ch: on(c) as typeof st0.scope.ch } });
+  ch(true);
+  useDev.setState({ scopeMeas: ['0:rise', '0:vpp'], scopeMark: '0:rise' });
+  assert.equal(useDev.getState().scopeMark, '0:rise', 'a chosen readout of a shown channel stays focused');
+  useDev.setState({ scopeMeas: ['0:vpp'] });
+  assert.equal(useDev.getState().scopeMark, null, 'removed in Measure: focus dropped');
+  useDev.setState({ scopeMeas: ['0:rise', '0:vpp'] });
+  assert.equal(useDev.getState().scopeMark, null, 'chosen again: the markers do not come back unasked');
+  useDev.setState({ scopeMark: '0:vpp' });
+  ch(false);
+  assert.equal(useDev.getState().scopeMark, null, 'channel off: focus dropped');
+  useDev.setState({ scopeMeas: ['2:vpp'], scopeMark: '2:vpp', math: { ...st0.math, op: 'OFF' } });
+  assert.equal(useDev.getState().scopeMark, null, 'MATH not shown: focus dropped');
+  useDev.setState({ scope: st0.scope, scopeMeas: st0.scopeMeas, math: st0.math, scopeMark: null });
 }
 
 // --- phaseDelay: CH2 vs CH1 at rising 50 % crossings; phase as Bode (lag negative), delay in time order ------

@@ -5,7 +5,7 @@ import { sleep } from '../src/link.ts';
 import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
 import { curveTrace } from '../src/io/gen.ts';
-import { clearHistory, clearRef, freezeRef, scopeData, showHistory, shownMeas, stepHistory } from '../src/io/scopeData.ts';
+import { clearHistory, clearRef, freezeRef, scopeData, showHistory, shownMarks, shownMeas, stepHistory } from '../src/io/scopeData.ts';
 import { exportScope, scopeLoop, scopeRun, scopeSingle } from '../src/io/scope.ts';
 import { heldZoom, nextZoom, screenWindow, zoomScope } from '../src/io/scopeZoom.ts';
 import { scopeDiff, swapGrouped } from '../src/io/scopeSettings.ts';
@@ -752,6 +752,8 @@ await withScope({ fft: false, pulse: true, cfg: { 'TRIG:STAT?': 'STOP' } }, asyn
   const f = scopeData.frames[0], n = f.volts.length, wid = scopeData.meas[0]?.pwid ?? NaN;
   assert.ok(Math.abs(wid - ((n >> 1) - (n >> 2)) * f.xinc) < f.xinc / 100, `the browser's +Width merged into the device readouts: ${wid}`);
   assert.equal(scopeData.stats.get('0:pwid')?.run.n, 1, 'stopped: +Width counted once for the held record');
+  const pm = scopeData.marks[0]?.pwid;
+  assert.ok(pm && Math.abs(pm.t1 - pm.t0 - wid) < f.xinc / 100 && pm.t0 > f.xorig, `+Width markers of the measured record, on its time axis: ${JSON.stringify(pm)}`);
   assert.equal(scopeData.meas[0]?.pt, f.xinc, "the measured frame's time per point merged in");
   const m1 = meas();
   s.cfg['TIM:SCAL?'] = '1e-5';
@@ -866,10 +868,11 @@ await withScope({ fft: false }, async (s) => {
     assert.deepEqual([k(), scopeData.hist?.frames], [n - 1, h()[0]], 'Home: the oldest');
     stepHistory(5);
     assert.equal(k(), n - 1, 'past the oldest: stays');
+    assert.ok(shownMarks() === scopeData.hist?.marks && shownMarks()[0]?.pwid === null && scopeData.marks[0]?.pwid, "the oldest's markers are its own (flat: none)");
     assert.ok(shownMeas()[0]!.vpp < 0.1 && scopeData.meas[0]!.vpp > 0.5, `the oldest's readouts are its own (${shownMeas()[0]!.vpp} V, held ${scopeData.meas[0]!.vpp} V)`);
     for (let i = 0; i < 20; i++) stepHistory(i % 2 ? 1 : -1);
     showHistory(0);
-    assert.deepEqual([k(), scopeData.hist, shownMeas()], [0, null, scopeData.meas], 'End: the held record and its readouts');
+    assert.deepEqual([k(), scopeData.hist, shownMeas(), shownMarks()], [0, null, scopeData.meas, scopeData.marks], 'End: the held record, its readouts and markers');
     stepHistory(-1);
     assert.equal(k(), 0, 'past the held record: stays');
     assert.equal(calls, 0, 'stepping sends nothing');

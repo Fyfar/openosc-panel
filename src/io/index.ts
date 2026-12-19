@@ -22,7 +22,7 @@ export { alert, download, downloadCsv } from './core';
 export { clearDmmData, exportDmmLog, exportTestCsv, setLoop } from './dmm';
 export { exportDecCsv } from './decoder';
 export { discardSaved, restoreSaved } from './saved';
-export { clearHistory, clearRef, freezeRef, historyOn, onHistory, loadRefCsv, scopeData, showHistory, shownMeas, stepHistory } from './scopeData';
+export { clearHistory, clearRef, freezeRef, historyOn, onHistory, loadRefCsv, scopeData, showHistory, shownMarks, shownMeas, stepHistory } from './scopeData';
 export { clearPersist, exportScope, FFT_MAX, resetMeasStats, WIRELESS_FFT_MAX, scopeAuto, scopeForce, scopeRun, scopeSingle, scopeStop, setOverviewWidth } from './scope';
 export { heldZoom, resetZoom, screenWindow, zoomScope } from './scopeZoom';
 export { bodeStop, bodeSweep } from './bode';
