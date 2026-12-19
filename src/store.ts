@@ -63,7 +63,7 @@ export type XyStyle = 'dots' | 'lines';
 export const FFT_SCALES = ['DBV', 'DBFS', 'LIN'] as const;
 export type FftScale = (typeof FFT_SCALES)[number];
 export const DMM_FONTS = ['MONO', 'SANS'] as const; // DMM readout: bold mono (default) or medium sans
-type DmmFont = (typeof DMM_FONTS)[number];
+export type DmmFont = (typeof DMM_FONTS)[number];
 export type SaveOff = 'unavailable' | 'full' | 'other-tab' | 'failed'; // why the DMM recording isn't saved
 export type Cond = { above: boolean; v: number }; // a logging trigger condition, `v` in the base unit
 // The logging trigger (dmmlog.ts). `key`: the function and unit the conditions were entered in.

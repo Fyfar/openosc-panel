@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import {
   Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Type, Usb, Wifi, X,
+  Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -17,7 +17,7 @@ import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
 import { FilesDialog } from './views/Files';
 import { CalDialog } from './views/ScopeCal';
 import version from '../VERSION?raw';
-import { Dmm } from './views/Dmm';
+import { Dmm, READOUT_FONT } from './views/Dmm';
 import { DmmTest } from './views/DmmTest';
 import { Scope } from './views/Scope';
 import { ScopeDecoder } from './views/ScopeDecode';
@@ -124,7 +124,6 @@ function Header() {
         <Btn active={con} onClick={() => set({ console: !con })} title={t('SCPI console')}><SquareTerminal size={14} /></Btn>
         <LanguagePicker />
         <ThemePicker />
-		<FontPicker />
         <MoreMenu />
       </div>
     </header>
@@ -222,8 +221,11 @@ function WorkspaceRow() {
   );
 }
 
+// Themes, then the DMM readout font: one header button for the look.
 function ThemePicker() {
   const choice = useDev((s) => s.themeChoice);
+  const font = useDev((s) => s.dmmFont);
+  const fonts = [{ id: 'MONO', label: t('Mono, bold') }, { id: 'SANS', label: t('Sans, medium') }] as const;
   const items = [{ id: 'system', label: t('System'), kind: t('auto') } as const, ...THEMES.map((theme) => ({ ...theme, label: t(theme.label), kind: t(theme.kind) }))];
   return (
     <Menu id="theme-menu" trigger={<Palette size={14} />} title={t('Theme')} className="w-56 text-sm">
@@ -235,18 +237,11 @@ function ThemePicker() {
           <Check size={14} className={item.id === choice ? 'text-accent' : 'invisible'} />
         </MenuItem>
       ))}
-    </Menu>
-  );
-}
-
-function FontPicker() {
-  const font = useDev((s) => s.dmmFont);
-  const items = [{ id: 'MONO', label: t('Mono, bold') }, { id: 'SANS', label: t('Sans, medium') }] as const;
-  return (
-    <Menu id="font-menu" trigger={<Type size={14} />} title={t('DMM readout font')} className="w-48 text-sm">
-      {items.map((item) => (
+      <div role="separator" className="my-1 border-t border-border" />
+      <div className="px-2 py-1 text-[11px] text-muted">{t('DMM readout font')}</div>
+      {fonts.map((item) => (
         <MenuItem key={item.id} keepOpen onClick={() => set({ dmmFont: item.id })} pressed={item.id === font}>
-          <span className="flex-1">{item.label}</span>
+          <span className={clsx('flex-1', READOUT_FONT[item.id])}>{item.label}</span>
           <Check size={14} className={item.id === font ? 'text-accent' : 'invisible'} />
         </MenuItem>
       ))}
@@ -403,7 +398,7 @@ function ConnectScreen() {
       <div className="w-full max-w-lg space-y-4">
         <div className="flex items-center gap-2 text-lg font-semibold">
           <Activity size={22} className="text-accent" /> OpenOSC Panel
-          <div className="-my-0.5 ml-auto flex"><LanguagePicker /><ThemePicker /><FontPicker /></div>
+          <div className="-my-0.5 ml-auto flex"><LanguagePicker /><ThemePicker /></div>
         </div>
         <div className="rounded-lg border border-border bg-panel p-5">
           <h1 className="text-xl font-semibold">{msgText(connectTexts.title)}</h1>

@@ -9,7 +9,7 @@ import { stdDev } from '../stats';
 import * as io from '../io';
 import { acVolts, atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, setTrigSound, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 import { REC_MAX } from '../recording';
-import { set, useDev, type Cond, type SaveOff, type State } from '../store';
+import { set, useDev, type Cond, type DmmFont, type SaveOff, type State } from '../store';
 import { unlockTone } from '../tone';
 import { N_, t } from '../i18n';
 import { CLOCK, shownArmed, Trend, unreadable, YInput, type Scale } from './DmmTrend';
@@ -65,6 +65,10 @@ export function Dmm() {
 }
 
 // The live reading as the meter's screen shows it, its state badges and range, secondary and resolution.
+// Sans: lighter, like the meter's own screen. Neither ships a font file to the module (system fonts there).
+export const READOUT_FONT: Record<DmmFont, string> = { MONO: 'font-mono font-bold', SANS: 'font-sans font-medium' };
+const UNIT_FONT: Record<DmmFont, string> = { MONO: 'font-mono font-semibold', SANS: 'font-sans font-medium' };
+
 function Readout({ sc }: { sc: Scale }) {
   const dmm = useDev((s) => s.dmm);
   const ranges = useDev((s) => s.ranges);
@@ -84,7 +88,7 @@ function Readout({ sc }: { sc: Scale }) {
       <div className="@container flex items-end justify-center gap-4 py-6">
         <span
           className={clsx(
-            font === 'SANS' ? 'font-sans font-medium' : 'font-mono font-bold',
+            READOUT_FONT[font],
             'text-[length:clamp(3rem,14cqw,7rem)] leading-none tabular-nums',
             reading?.over ? 'text-danger' : dmm.hold ? 'text-amber' : live ? 'text-accent' : 'text-muted',
           )}
@@ -92,7 +96,7 @@ function Readout({ sc }: { sc: Scale }) {
         >
           {shown.text}
         </span>
-        <span className="mb-2 font-mono text-3xl font-semibold text-muted">{shown.unit}</span>
+        <span className={clsx('mb-2 text-3xl text-muted', UNIT_FONT[font])}>{shown.unit}</span>
       </div>
       <Warnings />
       <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
