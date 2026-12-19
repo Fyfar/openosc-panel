@@ -78,12 +78,14 @@ function Readout({ sc }: { sc: Scale }) {
   const shown = loop.shown;
   const live = reading !== null && !reading.blank && !reading.over;
   const acv = useDev(acVolts);
+  const font = useDev((s) => s.dmmFont);
   return (
     <Panel title={loop.title} right={<ReadoutBadges live={live} tag={loop.tag} />}>
       <div className="@container flex items-end justify-center gap-4 py-6">
         <span
           className={clsx(
-            'font-mono text-[length:clamp(3rem,14cqw,7rem)] leading-none font-bold tabular-nums',
+            font === 'SANS' ? 'font-sans font-medium' : 'font-mono font-bold',
+            'text-[length:clamp(3rem,14cqw,7rem)] leading-none tabular-nums',
             reading?.over ? 'text-danger' : dmm.hold ? 'text-amber' : live ? 'text-accent' : 'text-muted',
           )}
           style={live ? { textShadow: `0 0 28px color-mix(in srgb, var(--color-${dmm.hold ? 'amber' : 'accent'}) var(--glow-text), transparent)` } : undefined}

@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import {
   Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
+  Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Type, Usb, Wifi, X,
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -10,7 +10,7 @@ import { connectTexts, msgText } from './caps';
 import * as io from './io';
 import { choicesAt, here, linksAt, onModule } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
-import { setWorkspace, THEMES, unsavedData, useDev } from './store';
+import { set, setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { boardLabel, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
 import { setTheme } from './theme';
 import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
@@ -124,6 +124,7 @@ function Header() {
         <Btn active={con} onClick={() => set({ console: !con })} title={t('SCPI console')}><SquareTerminal size={14} /></Btn>
         <LanguagePicker />
         <ThemePicker />
+		<FontPicker />
         <MoreMenu />
       </div>
     </header>
@@ -232,6 +233,21 @@ function ThemePicker() {
           <span className="flex-1">{item.label}</span>
           <span className="text-[11px] text-muted">{item.kind}</span>
           <Check size={14} className={item.id === choice ? 'text-accent' : 'invisible'} />
+        </MenuItem>
+      ))}
+    </Menu>
+  );
+}
+
+function FontPicker() {
+  const font = useDev((s) => s.dmmFont);
+  const items = [{ id: 'MONO', label: t('Mono, bold') }, { id: 'SANS', label: t('Sans, medium') }] as const;
+  return (
+    <Menu id="font-menu" trigger={<Type size={14} />} title={t('DMM readout font')} className="w-48 text-sm">
+      {items.map((item) => (
+        <MenuItem key={item.id} keepOpen onClick={() => set({ dmmFont: item.id })} pressed={item.id === font}>
+          <span className="flex-1">{item.label}</span>
+          <Check size={14} className={item.id === font ? 'text-accent' : 'invisible'} />
         </MenuItem>
       ))}
     </Menu>
@@ -387,7 +403,7 @@ function ConnectScreen() {
       <div className="w-full max-w-lg space-y-4">
         <div className="flex items-center gap-2 text-lg font-semibold">
           <Activity size={22} className="text-accent" /> OpenOSC Panel
-          <div className="-my-0.5 ml-auto flex"><LanguagePicker /><ThemePicker /></div>
+          <div className="-my-0.5 ml-auto flex"><LanguagePicker /><ThemePicker /><FontPicker /></div>
         </div>
         <div className="rounded-lg border border-border bg-panel p-5">
           <h1 className="text-xl font-semibold">{msgText(connectTexts.title)}</h1>
