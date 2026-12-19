@@ -10,14 +10,14 @@ import { connectTexts, msgText } from './caps';
 import * as io from './io';
 import { choicesAt, here, linksAt, onModule } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
-import { setWorkspace, THEMES, unsavedData, useDev } from './store';
+import { set, setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { boardLabel, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
 import { setTheme } from './theme';
 import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
 import { FilesDialog } from './views/Files';
 import { CalDialog } from './views/ScopeCal';
 import version from '../VERSION?raw';
-import { Dmm } from './views/Dmm';
+import { Dmm, READOUT_FONT } from './views/Dmm';
 import { DmmTest } from './views/DmmTest';
 import { Scope } from './views/Scope';
 import { ScopeDecoder } from './views/ScopeDecode';
@@ -221,8 +221,11 @@ function WorkspaceRow() {
   );
 }
 
+// Themes, then the DMM readout font: one header button for the look.
 function ThemePicker() {
   const choice = useDev((s) => s.themeChoice);
+  const font = useDev((s) => s.dmmFont);
+  const fonts = [{ id: 'MONO', label: t('Mono, bold') }, { id: 'SANS', label: t('Sans, medium') }] as const;
   const items = [{ id: 'system', label: t('System'), kind: t('auto') } as const, ...THEMES.map((theme) => ({ ...theme, label: t(theme.label), kind: t(theme.kind) }))];
   return (
     <Menu id="theme-menu" trigger={<Palette size={14} />} title={t('Theme')} className="w-56 text-sm">
@@ -232,6 +235,14 @@ function ThemePicker() {
           <span className="flex-1">{item.label}</span>
           <span className="text-[11px] text-muted">{item.kind}</span>
           <Check size={14} className={item.id === choice ? 'text-accent' : 'invisible'} />
+        </MenuItem>
+      ))}
+      <div role="separator" className="my-1 border-t border-border" />
+      <div className="px-2 py-1 text-[11px] text-muted">{t('DMM readout font')}</div>
+      {fonts.map((item) => (
+        <MenuItem key={item.id} keepOpen onClick={() => set({ dmmFont: item.id })} pressed={item.id === font}>
+          <span className={clsx('flex-1', READOUT_FONT[item.id])}>{item.label}</span>
+          <Check size={14} className={item.id === font ? 'text-accent' : 'invisible'} />
         </MenuItem>
       ))}
     </Menu>

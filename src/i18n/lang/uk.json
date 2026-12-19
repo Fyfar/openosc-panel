@@ -939,5 +939,8 @@
   "This generator has no arbitrary waveform": "Цей генератор не має сигналу довільної форми",
   "This generator has no such shape": "Цей генератор не має такої форми",
   "Tap: show where it was measured on the trace": "Натисніть: показати на осцилограмі, де виміряно",
-  "Tap: show the first complete pulse on the trace": "Натисніть: показати на осцилограмі перший повний імпульс"
+  "Tap: show the first complete pulse on the trace": "Натисніть: показати на осцилограмі перший повний імпульс",
+  "DMM readout font": "Шрифт показів DMM",
+  "Mono, bold": "Моно, жирний",
+  "Sans, medium": "Без засічок, середній"
 }

@@ -62,6 +62,8 @@ type TrendY = { key: string; lo: number; hi: number; byTrig?: true }; // `key`: 
 export type XyStyle = 'dots' | 'lines';
 export const FFT_SCALES = ['DBV', 'DBFS', 'LIN'] as const;
 export type FftScale = (typeof FFT_SCALES)[number];
+export const DMM_FONTS = ['MONO', 'SANS'] as const; // DMM readout: bold mono (default) or medium sans
+export type DmmFont = (typeof DMM_FONTS)[number];
 export type SaveOff = 'unavailable' | 'full' | 'other-tab' | 'failed'; // why the DMM recording isn't saved
 export type Cond = { above: boolean; v: number }; // a logging trigger condition, `v` in the base unit
 // The logging trigger (dmmlog.ts). `key`: the function and unit the conditions were entered in.
@@ -116,6 +118,7 @@ export type State = {
   trendWin: number;
   // DMM readout's dB level in AC V/mV (panel-computed, kept) and dB rel's reference in volts (session only).
   dmmDb: DbType;
+  dmmFont: DmmFont;
   dmmDbRef: number | null;
   trendY: TrendY | null;
   fft: boolean;
@@ -251,6 +254,7 @@ export const useDev = create<State>((set) => ({
   arb: { source: 'NONE', points: 0, loaded: null, pending: null, low: 0, high: 4095, count: 200, from: 'preset', preset: 'sine', trace: 'r0' },
   trendWin: 60,
   dmmDb: 'dBm50',
+  dmmFont: 'MONO',
   dmmDbRef: null,
   trendY: null,
   fft: false,

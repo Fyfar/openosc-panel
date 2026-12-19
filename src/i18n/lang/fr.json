@@ -939,5 +939,8 @@
   "This generator has no arbitrary waveform": "Ce générateur n’a pas de forme d’onde arbitraire",
   "This generator has no such shape": "Ce générateur n’a pas cette forme",
   "Tap: show where it was measured on the trace": "Toucher : montre sur la trace où la mesure a été prise",
-  "Tap: show the first complete pulse on the trace": "Toucher : montre sur la trace la première impulsion complète"
+  "Tap: show the first complete pulse on the trace": "Toucher : montre sur la trace la première impulsion complète",
+  "DMM readout font": "Police de l'affichage DMM",
+  "Mono, bold": "Mono, gras",
+  "Sans, medium": "Sans, moyen"
 }

@@ -6,17 +6,17 @@ import { FFT_WINDOWS } from './fft';
 import { DB_IDS } from './format';
 import { IMP_R } from './bodeMath';
 import { INTERPS } from './frame';
-import { CURSOR_MODES, FFT_SCALES, MEAS_MAX, MEAS_PICKS, SCOPE_FOLDS, TREND_WINDOWS, useDev, type State } from './store';
+import { CURSOR_MODES, DMM_FONTS, FFT_SCALES, MEAS_MAX, MEAS_PICKS, SCOPE_FOLDS, TREND_WINDOWS, useDev, type State } from './store';
 
 const KEY = 'openosc-panel.prefs';
 type Bode = Pick<State['bode'], 'start' | 'stop' | 'custom' | 'ppd' | 'count'>;
-type Prefs = Pick<State, 'bodeR' | 'mathR' | 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'persist' | 'scopeFolds' | 'scopeInterp' | 'scopeMeas' | 'servo' | 'trendWin' | 'trendY' | 'workspace' | 'dmmDb'> & { bode: Bode; testRefs: State['test']['refs'] };
+type Prefs = Pick<State, 'bodeR' | 'mathR' | 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'persist' | 'scopeFolds' | 'scopeInterp' | 'scopeMeas' | 'servo' | 'trendWin' | 'trendY' | 'workspace' | 'dmmDb' | 'dmmFont'> & { bode: Bode; testRefs: State['test']['refs'] };
 
 const pick = (s: State): Prefs => {
   const { start, stop, custom, ppd, count } = s.bode;
   return {
     bodeR: s.bodeR, mathR: s.mathR, cursors: s.cursors, fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, persist: s.persist, scopeFolds: s.scopeFolds, scopeInterp: s.scopeInterp,
-    scopeMeas: s.scopeMeas, servo: s.servo, trendWin: s.trendWin, trendY: s.trendY, workspace: s.workspace, dmmDb: s.dmmDb, bode: { start, stop, custom, ppd, count }, testRefs: s.test.refs,
+    scopeMeas: s.scopeMeas, servo: s.servo, trendWin: s.trendWin, trendY: s.trendY, workspace: s.workspace, dmmDb: s.dmmDb, dmmFont: s.dmmFont, bode: { start, stop, custom, ppd, count }, testRefs: s.test.refs,
   };
 };
 
@@ -83,6 +83,7 @@ const FIELDS: { [K in keyof Prefs]: (v: unknown) => Prefs[K] | undefined } = {
   trendWin: oneOf(TREND_WINDOWS),
   trendY,
   dmmDb: oneOf(DB_IDS),
+  dmmFont: oneOf(DMM_FONTS),
   workspace,
   bode,
   testRefs,
