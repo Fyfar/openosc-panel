@@ -7,10 +7,13 @@ import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setM
 import { startDmmLog } from '../src/dmmlog.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
-import { bodePlan } from '../src/device.ts';
-import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until } from './fake-device.mts';
+import { msgText } from '../src/caps/index.ts';
+// The firmware dialog's title while it shows, else null.
+const asked = () => (useDev.getState().fwWarn ? msgText(useDev.getState().caps.firmwareAsk?.title) ?? null : null);
+import { bodePlan, TIMEBASES } from '../src/device.ts';
+import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
-import { readArb, uploadArb } from '../src/io/gen.ts';
+import { curveTrace, readArb, uploadArb } from '../src/io/gen.ts';
 import { arbBlock, codesOf } from '../src/arb.ts';
 
 // --- framing: a binary block is cut by its length, not by the 0x0a bytes inside it --------
@@ -266,8 +269,8 @@ function fakeBode() {
 async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 15, fw = '0.21.14', kind: 'usb' | 'wifi' = 'usb', tone = false) {
   const { dev, st } = fakeBode();
   setup(st);
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, model: 'ZT703S', profile: 'DS1052', error: null, tone });
-  useDev.getState().patch('scope', { tb: storeTb });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw }, 'ZT703S', tone ? 'DATA=TONE' : ''), profile: 'DS1052', error: null });
+  useDev.getState().patch('scope', { tb: TIMEBASES[storeTb] });
   useDev.getState().patch('bode', { start: 1000, stop: 10_000, ppd: 2 }); // 1 k, 3.16 k, 10 k
   const ats: (number | null)[] = []; // every frequency the view was told is being measured
   const unsub = useDev.subscribe((s, prev) => void (s.bode.at !== prev.bode.at && ats.push(s.bode.at)));
@@ -429,7 +432,7 @@ for (const kind of ['usb', 'wifi'] as const) {
 // `back` decides what the panel's reconnect brings: the same meter, another one, or nothing.
 async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   const old = fakeBode();
-  useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw: '0.21.14' }, model: 'ZT703S', profile: 'DS1052', error: null });
+  useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw: '0.21.14' }, 'ZT703S'), profile: 'DS1052', error: null });
   useDev.getState().patch('bode', { start: 10, stop: 100, ppd: 2 });
   await link.open(old.dev.port);
   useDev.setState({ link: 'connected' });
@@ -444,7 +447,7 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   if (back === 'none') useDev.setState({ link: 'disconnected' });
   else {
     await link.open(next.dev.port);
-    useDev.setState({ link: 'connected', idn: { model: 'DS1052', serial: back === 'same' ? 'T' : 'U', fw: '0.21.14' } });
+    useDev.setState({ link: 'connected', ...asMeter({ model: 'DS1052', serial: back === 'same' ? 'T' : 'U', fw: '0.21.14' }) });
   }
   const t0 = performance.now();
   await sweep;
@@ -499,9 +502,9 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
 async function connectBoard(fw: string, answer: (c: string) => string | undefined) {
   const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : answer(c) ?? (c.includes('?') ? '0' : null)));
   fakeSerial(dev.port);
-  useDev.setState({ link: 'disconnected', mode: 'gen', model: 'ZT703S', error: null });
+  useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
   await connect();
-  const model = useDev.getState().model, sent = [...dev.written];
+  const model = useDev.getState().caps.board, sent = [...dev.written];
   await disconnect();
   return { model, sent };
 }
@@ -539,6 +542,42 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.deepEqual(await probe('0.23.6', 'MODEL=ZT706S,CHAN=2'), { model: 'ZT706S', cap: false, volt: true }, 'below the 0.23 level: no SYST:CAP?');
 }
 
+// --- the capability record is learned on each connect: a second device keeps nothing of the first ---
+{
+  const capsAfter = async (fw: string, cap: string, volt: string, err: string) => {
+    await connectBoard(fw, (c) => (c === 'SYST:CAP?' ? cap : c === 'SOUR:VOLT?' ? volt : c === 'SYST:ERR?' ? err : undefined));
+    return useDev.getState().caps;
+  };
+  const first = await capsAfter('0.23.31', 'MODEL=ZT706S,CHAN=2,DATA=WAVE;TONE', '3e+0', '0,"No error"');
+  assert.deepEqual([first.board, first.tone, first.gen.ack, first.scope.swap], ['ZT706S', true, true, true], 'first: a ZT706S on 0.23.31 with TONE');
+  const second = await capsAfter('0.21.9', '', 'NAN', '-241,"Hardware missing"');
+  assert.deepEqual([second.board, second.firmware, second.tone, second.gen.ack, second.scope.swap, second.scope.trigTypes, Object.keys(second.why).sort()],
+    ['ZT703S', 'OpenOSC 0.21.9', false, false, false, ['EDGE'], ['arb', 'cal', 'decoderSetup', 'qualTrig']], 'second: a ZT703S on 0.21.9, nothing left of the first');
+}
+
+// --- a part the device lacks: its instrument stays off and nothing about it is sent or checked ---
+{
+  const dev = fakePort((c) => (c === '*IDN?' ? 'OpenOSC,DS1052,TEST0001,0.23.31' : c.includes('?') ? '0' : null));
+  fakeSerial(dev.port);
+  useDev.setState({ link: 'disconnected', mode: 'scope', error: null });
+  await connect();
+  await sleep(300); // the connect's own generator read, made while the record still had one
+  const st = useDev.getState();
+  useDev.setState({ caps: { ...st.caps, gen: null, dmm: null, decoder: null } }); // as a device that reports no such parts
+  const from = dev.written.length;
+  await setMode('gen');
+  await setMode('dmm');
+  await curveTrace();
+  await readArb();
+  useDev.getState().patch('gen', { freq: 1234, out: true });
+  useDev.getState().patch('dmm', { func: 'VAC' });
+  await sleep(300);
+  const sent = unmark(dev.written.slice(from)), part = /^(SOUR|OUTP|CONF|FUNC|AUTO|RANG|READ|DMM:|SYST:DMM|SYST:MODE|DEC:)/i;
+  assert.equal(useDev.getState().mode, 'scope', 'no Generator or Multimeter tab to switch to');
+  assert.deepEqual(sent.filter((c) => part.test(c)), [], 'no generator, meter or decoder command, query or limit check');
+  await disconnect();
+}
+
 // --- Swap CH1/CH2: SCPI keeps the physical inputs, so a swapped link exchanges CHAN1 and CHAN2 on the way out, and a
 // bare channel name on the way back; nothing else about a line or a reply changes ----------------------------------
 {
@@ -570,7 +609,7 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
       : c === 'SYST:CAP?' ? `MODEL=${model}` : c.includes('?') ? '0' : null));
     fakeSerial(dev.port);
     link.swapped = true; // left over from a previous link: the handshake clears it
-    useDev.setState({ link: 'disconnected', mode: 'gen', model: 'ZT703S', error: null });
+    useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
     await connect();
     const out = { swapped: link.swapped, asked: dev.written.includes('SYST:SET? "display.swap_channels"') };
     await disconnect();
@@ -596,15 +635,15 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   // gen mode on the scope profile: connect reads the generator but starts no instrument loop.
   const connectTo = (fw: string) => {
     const dev = meter(fw);
-    useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: null, error: null });
+    useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: false, error: null });
     return { dev, done: connect() };
   };
   const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await sleep(5); };
   const within = (p: Promise<unknown>, what: string) => Promise.race([p, sleep(3000).then(() => assert.fail(`${what}: connect never returned`))]);
 
   const old = connectTo('0.20.9');
-  await until(() => useDev.getState().fwWarn !== null);
-  assert.equal(useDev.getState().fwWarn, '0.20.9', 'dialog names the firmware');
+  await until(() => useDev.getState().fwWarn);
+  assert.equal(asked(), 'OpenOSC 0.20.9 is older than this panel supports', 'dialog names the firmware');
   await sleep(50);
   assert.deepEqual(unmark(old.dev.written), ID_BATCH, 'nothing sent past identification while the dialog waits');
   answerFw(true);
@@ -614,18 +653,18 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   await disconnect();
 
   const declined = connectTo('');
-  await until(() => useDev.getState().fwWarn !== null);
-  assert.equal(useDev.getState().fwWarn, '', 'unreadable version asks too');
+  await until(() => useDev.getState().fwWarn);
+  assert.equal(asked(), 'Could not read the firmware version', 'unreadable version asks too');
   answerFw(false);
   await declined.done;
   assert.equal(useDev.getState().link, 'disconnected', 'Disconnect closes');
   assert.deepEqual(unmark(declined.dev.written), ID_BATCH, 'Disconnect sends nothing more');
 
   const pulled = connectTo('0.21.3');
-  await until(() => useDev.getState().fwWarn !== null);
+  await until(() => useDev.getState().fwWarn);
   pulled.dev.drop();
   await within(pulled.done, 'cable pulled at the dialog');
-  assert.equal(useDev.getState().fwWarn, null, 'a lost cable closes the dialog');
+  assert.equal(asked(), null, 'a lost cable closes the dialog');
   assert.equal(useDev.getState().link, 'disconnected');
   answerFw(true); // a late click on a dialog that is gone
   await sleep(50);
@@ -633,7 +672,7 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
 
   const fine = connectTo('0.21.19');
   await fine.done;
-  assert.equal(useDev.getState().fwWarn, null, 'supported firmware: no dialog');
+  assert.equal(asked(), null, 'supported firmware: no dialog');
   assert.equal(useDev.getState().link, 'connected');
 
   // Typed in the console: logged with the reason, nothing written, still connected.
@@ -703,7 +742,7 @@ const CONNECT_0_21_19 = [
   const session = async (mode: 'gen' | 'bode', next?: ReturnType<typeof device>, after = 600, others: SerialPort[] = []) => {
     const first = device('DS1052');
     const ports = fakeSerial(first.port, ...others);
-    useDev.setState({ link: 'disconnected', mode, fwWarn: null, error: null });
+    useDev.setState({ link: 'disconnected', mode, fwWarn: false, error: null });
     await connect();
     assert.equal(useDev.getState().link, 'connected');
     links.length = 0;
@@ -733,7 +772,7 @@ const CONNECT_0_21_19 = [
 
   // The same meter back on unsupported firmware (reflashed, rebooted): the firmware dialog asks first.
   await session('gen', device('DS1052', 'TEST0001', '0.20.9'));
-  await waitFor(() => useDev.getState().fwWarn === '0.20.9', 'old firmware after a reboot asks first');
+  await waitFor(() => asked() === 'OpenOSC 0.20.9 is older than this panel supports', 'old firmware after a reboot asks first');
   answerFw(false);
   await waitFor(() => useDev.getState().link === 'disconnected', 'Disconnect at the dialog');
 
@@ -899,7 +938,7 @@ const CONNECT_0_21_19 = [
 for (const fw of ['0.21.19', '0.22.15']) {
   const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
   fakeSerial(dev.port);
-  useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: null, error: null });
+  useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: false, error: null });
   await connect();
   await until(() => dev.written.includes('SOUR:FUNC?') && dev.written.at(-1) !== 'SOUR:FUNC?', 'generator read after connect');
   await sleep(100);
@@ -935,7 +974,7 @@ for (const fw of ['0.21.19', '0.22.15']) {
     return replies[c]?.() ?? (sets[head]?.(arg), c.includes('?') ? '0' : null);
   });
   fakeSerial(dev.port);
-  useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: null, error: null });
+  useDev.setState({ link: 'disconnected', mode: 'gen', fwWarn: false, error: null });
   await connect();
   await until(() => dev.written.includes('SOUR:ARB:SRAT?'), 'generator read with the AWG rate');
   await sleep(100);
@@ -1003,7 +1042,7 @@ function parMeter(c: string, m: Par): Answer {
     fakeSerial(); // navigator.serial over `ports`, filled below
     Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => [...ports], requestPort: async () => ports[0] } });
     ports.push(parDevice(ports, m).port);
-    useDev.setState({ link: 'disconnected', mode, fwWarn: null, error: null, logging: false });
+    useDev.setState({ link: 'disconnected', mode, fwWarn: false, error: null, logging: false });
     await connect();
     links.length = 0;
     m.sent.length = 0;
@@ -1109,9 +1148,9 @@ function parMeter(c: string, m: Par): Answer {
       if (c.startsWith('SYST:MODE ')) { m.profile = c.endsWith('DMM') ? 'XDM1041' : 'DS1052'; return null; }
       return parMeter(c, m);
     }).port);
-    useDev.setState({ link: 'disconnected', mode: 'scope', fwWarn: null, error: null, logging: false });
+    useDev.setState({ link: 'disconnected', mode: 'scope', fwWarn: false, error: null, logging: false });
     await connect();
-    assert.equal(useDev.getState().model, 'ZT702S');
+    assert.equal(useDev.getState().caps.board, 'ZT702S');
     links.length = 0;
     const t = performance.now();
     await setMode('dmm');
@@ -1142,7 +1181,7 @@ function parMeter(c: string, m: Par): Answer {
   let mute = false;
   const dev = fakePort((c) => (mute ? null : c === '*IDN?' ? 'OpenOSC,DS1052,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
   fakeSerial(dev.port);
-  useDev.setState({ link: 'disconnected', mode: 'scope', workspace: {}, fwWarn: null, error: null });
+  useDev.setState({ link: 'disconnected', mode: 'scope', workspace: {}, fwWarn: false, error: null });
   await connect();
   await sleep(200); // the scope loop is running
   mute = true;

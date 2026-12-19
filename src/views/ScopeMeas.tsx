@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { ONE_INPUT, oneInput } from '../device';
+import { measKindOff, measSources, shownMeasPicks, toggleMeasPick, useDevice } from './screens';
 import { approxFreq, type MeasKey, type MeasStat } from '../meas';
 import { mathUnit } from '../frame';
 import { stdDev } from '../stats';
@@ -165,10 +165,9 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
   useFrameTick();
   const picks = useDev((st) => st.scopeMeas);
   const { on, m } = useSources();
-  const one = oneInput(useDev((st) => st.model)); // ZT702S: no CH2 and MATH columns
-  const srcs: Src[] = one ? [0] : [0, 1, 2];
-  // ZT702S: CH2/MATH picks saved with a two-channel meter can't be unticked here: they don't count, and the next tick drops them.
-  const shown = one ? picks.filter((p) => p.startsWith('0:')) : picks;
+  const dev = useDevice();
+  const srcs: Src[] = measSources(dev); // one input: no CH2 and MATH columns
+  const shown = shownMeasPicks(dev, picks); // CH2/MATH picks of a two-input meter stay saved, unseen and uncounted
   const fcnt = useDev((st) => st.scopeStatus.fcnt);
   const full = shown.length >= MEAS_MAX;
   useEffect(() => {
@@ -177,8 +176,7 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   const toggle = (p: MeasPick) => {
-    const next = shown.includes(p) ? shown.filter((x) => x !== p) : [...shown, p];
-    useDev.getState().set({ scopeMeas: MEAS_PICKS.filter((x) => next.includes(x)) });
+    useDev.getState().set({ scopeMeas: toggleMeasPick(dev, picks, p) });
   };
   return (
     <div className="absolute inset-0 z-20 flex items-start justify-center overflow-auto bg-black/60 p-3" onClick={onClose}>
@@ -198,8 +196,8 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
           <tbody>
             {KINDS.map((k) => (
               <tr key={k}>
-                {one && !MEAS_PICKS.includes(`0:${k}` as MeasPick) // phase/delay: CH2 against CH1
-                  ? <td className="pr-2 text-muted opacity-40" title={t(ONE_INPUT)}>{t(SPECS[k].l)}</td>
+                {measKindOff(dev, MEAS_PICKS.includes(`0:${k}` as MeasPick)) // phase/delay: CH2 against CH1
+                  ? <td className="pr-2 text-muted opacity-40" title={measKindOff(dev, false)}>{t(SPECS[k].l)}</td>
                   : <td className="pr-2 text-muted" title={hintText(SPECS[k].hint)}>{t(SPECS[k].l)}</td>}
                 {srcs.map((i) => {
                   const p = `${i}:${k}` as MeasPick, picked = picks.includes(p);

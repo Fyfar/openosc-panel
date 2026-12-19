@@ -1,6 +1,6 @@
 // Oscilloscope: status/settings reads, windowed frame fetch, the live loop, persistence, run control, export.
 // Settings codec in scopeSettings.ts, shared data and history in scopeData.ts, screen/zoom windows in scopeZoom.ts.
-import { fwHas, isRolling, LINK_LABEL, PERSIST_INFINITE, TIMEBASES } from '../device';
+import { isRolling, LINK_LABEL, PERSIST_INFINITE } from '../device';
 import { addMeas, measure, phaseDelay, type Meas } from '../meas';
 import { AutoChoice, autoInputs, type Frame, type RecordWindow } from '../frame';
 import { scopeCsvParts } from '../scopeCsv';
@@ -51,7 +51,7 @@ const measMs = () => (wireless() ? WIRELESS_MEAS_MS : MEAS_MS);
 // WAV:FRAM? waits for a fresh record and holds the link meanwhile; longer records use the
 // per-channel path, whose waits end after 1 s, so a settings change never queues behind a record.
 const FRAME_MAX_MS = 1000;
-const desktop = () => fwHas(get().idn?.fw, 'desktop');
+const desktop = () => get().caps.scope.frames;
 const dec = new TextDecoder();
 // Status (run state, sample rate, counters, Remote) every 500 ms. Settings as often while the device
 // keys work; under SYST:REM only the app changes them (MENU hold ends Remote, seen in the status), so
@@ -255,7 +255,7 @@ function geoKey() {
 
 // How long a fresh record can take: its own duration, or the screen at the timebase now set (a
 // change not yet applied leaves the old record's geometry, e.g. 10 ms/div → 1 s/div).
-const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * TIMEBASES[get().scope.tb]);
+const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * get().scope.tb);
 
 // Both channels of one acquisition in one block (firmware ≥ 0.21.9). `view` (0.22.7): WAV:VIEW? sends `pts`
 // min/max pairs in the same format but releases the record once staged, so the meter keeps capturing while
@@ -507,7 +507,7 @@ async function readHeld(st: Live, got: Frame[], complete: boolean, readUnder: st
 const samples = () => get().xy || mathShown(get());
 const howOf = (mode: PointMode) => (mode === 'STR' ? 'pts' : mode.toLowerCase());
 const traceMode = (): PointMode =>
-  samples() ? 'STR' : get().scope.reduction !== 'PEAK' && fwHas(get().idn?.fw, 'mean') ? 'MEAN' : 'PEAK';
+  samples() ? 'STR' : get().scope.reduction !== 'PEAK' && get().caps.scope.mean ? 'MEAN' : 'PEAK';
 // `keep`: this pass reads from the record afterwards (readsDue), so it never takes the preview (0.22 level).
 async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Frame[]> {
   const mode = traceMode(), pts = mode === 'STR' ? xyPts() : livePts();
@@ -526,7 +526,7 @@ async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Fra
 // Both channels of one acquisition: a preview (0.22, PEAK only: WAV:VIEW? has no mean; nothing is read after it)
 // or a held WAV:FRAM?.
 function fetchAcquisition(st: Live, g: Geo, chans: (0 | 1)[], keep: boolean, pts: number, mode: PointMode) {
-  if (!keep && mode === 'PEAK' && g.moved !== trigKey() && fwHas(get().idn?.fw, 'v022')) return fetchPreview(st, g, chans, pts);
+  if (!keep && mode === 'PEAK' && g.moved !== trigKey() && get().caps.scope.preview) return fetchPreview(st, g, chans, pts);
   st.how = `FRAM ${pts} ${howOf(mode)}/ch`;
   return fetchFrame(g, pts, mode, false, mode !== 'PEAK' && !keep ? drawQueued(st, chans) : undefined); // X-Y, MATH and MEAN queue like a preview
 }
@@ -607,9 +607,9 @@ function persistRecord(got: Frame[], fresh: boolean) {
     clearPersist();
     return;
   }
-  if (!fresh || !st.persist || st.xy || heldZoom(st) || isRolling(st.scope)) return;
+  if (!fresh || !st.persist || st.xy || heldZoom(st) || isRolling(st.scope, st.caps.scope.rollTb)) return;
   const settingMs = st.persist === PERSIST_INFINITE ? Infinity : st.persist;
-  addRecord(scopeData.persist, got, st.scope, st.scopeInterp, persistOf.runMs - persistOf.at, settingMs);
+  addRecord(scopeData.persist, got, st.scope, st.scopeInterp, persistOf.runMs - persistOf.at, settingMs, st.caps.scope.rollTb);
   persistOf.at = persistOf.runMs;
 }
 

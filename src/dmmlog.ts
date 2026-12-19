@@ -1,6 +1,6 @@
 // DMM logging rules, apart from SCPI: which function the panel shows, which readings join the
 // recording, and the start/stop trigger. io/dmm.ts parses each reading and hands it to logReading.
-import { dmmBase, dmmLabel, dmmScale, fwHas, type DmmFunc } from './device';
+import { dmmBase, dmmLabel, dmmScale, type DmmFunc } from './device';
 import { addStat } from './stats';
 import { Recording, REC_MAX } from './recording';
 import { NO_TRIG, set, useDev, type Cond, type State, type Trig } from './store';
@@ -26,7 +26,7 @@ function clearPreview() {
 // converted here (the meter's own TEMP is then type K), on it the meter's TEMP of that type.
 export const measuredAs = (func: DmmFunc, tc: TcType | null, native: boolean) =>
   tc && func === (native ? 'TEMP' : 'MVDC') ? { func: 'TEMP' as const, tc } : { func, tc: null };
-export const nativeTc = (s: Pick<State, 'idn'>) => fwHas(s.idn?.fw, 'v022');
+export const nativeTc = (s: Pick<State, 'caps'>) => !!s.caps.dmm?.nativeTc;
 
 // The function the panel shows: the store's, with the app's type (before the meter confirms it too).
 export const shownFunc = (s: State) => measuredAs(s.dmm.func, s.tc, nativeTc(s));
@@ -207,7 +207,7 @@ export function dmmCsvParts(): string[] {
 // A function click: the panel's function buttons, also the way out of an app thermocouple type.
 export function setDmmFunc(func: DmmFunc) {
   set({ tc: null });
-  const native = func === 'TEMP' && fwHas(get().idn?.fw, 'v022'); // °C again: back to the meter's type K
+  const native = func === 'TEMP' && nativeTc(get()); // °C again: back to the meter's type K
   get().patch('dmm', { func, range: 0, auto: true, rel: false, hold: false, ...(native ? { tcType: null } : {}) });
 }
 
@@ -216,7 +216,7 @@ export function setDmmFunc(func: DmmFunc) {
 export function setThermocouple(t: 'K' | TcType) {
   const { func, tc } = shownFunc(get());
   if (func === 'TEMP' && t === (tc ?? 'K')) return; // the picked type again: a function click would reset range, REL, HOLD
-  if (fwHas(get().idn?.fw, 'v022')) return setMeterType(t === 'K' ? null : t, func === 'TEMP');
+  if (nativeTc(get())) return setMeterType(t === 'K' ? null : t, func === 'TEMP');
   if (t === 'K') return setDmmFunc('TEMP');
   setDmmFunc('MVDC');
   set({ tc: t });

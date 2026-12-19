@@ -3,7 +3,8 @@ import { clsx } from 'clsx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import uPlot from 'uplot';
-import { dmmBase, dmmLabel, dmmLimits, MODELS, type dmmScale, type DmmFunc } from '../device';
+import { dmmBase, dmmLabel, dmmLimits, type dmmScale, type DmmFunc } from '../device';
+import { deviceOf, dmmCounts } from './screens';
 import { dmmRangeText, fmtStable } from '../format';
 import type { TcType } from '../thermocouple';
 import { fitLevels, fitTrendZoom, heldIdx, histogram, stepTrendZoom, spanAtLeast, windowExtent, type Span, type ZoomStep } from '../stats';
@@ -338,7 +339,7 @@ function EmptyNote({ sc, top }: { sc: Scale; top: boolean }) {
 export function unreadable(x: number, { func, tc }: { func: DmmFunc; tc: TcType | null }): string | null {
   const s = useDev.getState(), live = shownFunc(s);
   const top = live.func === func && live.tc === tc && s.ranges.length ? Math.max(...s.ranges) : null;
-  const [lo, hi] = dmmLimits(func, top, MODELS[s.model].counts, tc, s.fahrenheit, s.dmm.rel);
+  const [lo, hi] = dmmLimits(func, top, dmmCounts(deviceOf(s)), tc, s.fahrenheit, s.dmm.rel);
   if (x >= lo && x <= hi) return null;
   const unit = dmmBase(func, s.fahrenheit);
   const f = (v: number) => (unit.startsWith('°') ? `${Math.round(v)} ${unit}` : fmtStable(v, unit, 4).text);

@@ -3,7 +3,7 @@ import { mathFrame, trigShift, type Frame, type MathOp, type Refs, xyPair } from
 import { measure, phaseDelay, type Meas, type MeasStat } from '../meas';
 import { mathShown, type State, useDev } from '../store';
 import { get, set } from './core';
-import { isRolling, oneInput } from '../device';
+import { isRolling } from '../device';
 import { newPersistence } from '../persist';
 import { refsFromCsv } from '../scopeCsv';
 
@@ -31,7 +31,7 @@ const withRef = (ch: 0 | 1, f: Frame | null): Refs => (ch ? [scopeData.refs[0], 
 // Trigger-relative time: an untriggered frame is shifted to its pretrigger point (Roll: one endless record, as is).
 function trigRelative(f: Frame): Frame {
   const r = scopeData.record, s = get().scope;
-  return r && !isRolling(s) ? { ...f, xorig: f.xorig - trigShift(f, r.samples, s.trig.pos) } : f;
+  return r && !isRolling(s, get().caps.scope.rollTb) ? { ...f, xorig: f.xorig - trigShift(f, r.samples, s.trig.pos) } : f;
 }
 
 // A copy of the channel's trace on screen (a history frame when one is shown); false when it has none yet.
@@ -60,7 +60,7 @@ export function clearHistory() {
 export function keepRecord(got: Frame[], fresh: boolean) {
   const key = historyKey();
   if (key !== historyKeyNow) { historyKeyNow = key; clearHistory(); }
-  if (!fresh || get().xy || isRolling(get().scope)) return;
+  if (!fresh || get().xy || isRolling(get().scope, get().caps.scope.rollTb)) return;
   scopeData.history.push(got.map(trigRelative));
   if (scopeData.history.length > HISTORY_N) scopeData.history.shift();
   if (get().scopeHistory) showHistory(0); // a new record (Run, Single, the meter's own keys): back to it
@@ -92,7 +92,7 @@ export function showHistory(k: number) {
 }
 
 // Steppable (buttons, keys): stopped in Y-T, not Roll, with a record before the held one.
-export const historyOn = (st: State) => st.scopeStatus.stat === 'STOP' && !st.xy && !isRolling(st.scope) && scopeData.history.length > 1;
+export const historyOn = (st: State) => st.scopeStatus.stat === 'STOP' && !st.xy && !isRolling(st.scope, st.caps.scope.rollTb) && scopeData.history.length > 1;
 export const onHistory = (st: State) => st.scopeHistory > 0;
 export const stepHistory = (d: number) => showHistory(get().scopeHistory + d);
 export const shownMeas = () => scopeData.hist?.meas ?? scopeData.meas;
@@ -104,7 +104,7 @@ export const clearRef = (ch: 0 | 1) => { scopeData.refs = withRef(ch, null); };
 export function loadRefCsv(text: string): { error: string } | { skipped: boolean } {
   const r = refsFromCsv(text);
   if ('error' in r) return r;
-  const skipped = oneInput(get().model) && !!r.refs[1];
+  const skipped = get().caps.channels === 1 && !!r.refs[1];
   scopeData.refs = [r.refs[0] ?? scopeData.refs[0], skipped ? scopeData.refs[1] : r.refs[1] ?? scopeData.refs[1]];
   return { skipped };
 }

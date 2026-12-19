@@ -9,7 +9,7 @@ import { clearDmmData, dmmLoop } from '../src/io/dmm.ts';
 import { Recording, REC_MAX } from '../src/recording.ts';
 import { emptyStats } from '../src/stats.ts';
 import { NO_TRIG, useDev } from '../src/store.ts';
-import { dmmCsv, fakePort, freshDmm, IDN, lastValue, recValues, until } from './fake-device.mts';
+import { dmmCsv, fakePort, freshDmm, IDN, lastValue, recValues, until, asMeter } from './fake-device.mts';
 
 // A fake meter the test turns: function, ranges and reading. `seq` stands still while `held`. `buzzer`: the
 // Wireless Module's (scpi/common.cpp): played, refused -221 (no module, no buzzer, link off), or -113 before 0.23.19.
@@ -356,7 +356,7 @@ const nulls = () => recValues().filter(Number.isNaN).length;
   const { m, dev, VDC, feed } = fakeMeter();
   const buzzes = () => dev.written.filter((c) => c.startsWith('SYST:WIRE:BUZZ'));
   const csvTail = () => [...new Set(dmmCsv().trim().split('\n').slice(1).map((r) => r.split(',').slice(-2).join(',')))];
-  useDev.setState({ reading: null, idn: { model: 'ZT703S', serial: 'T', fw: '0.23.31' } });
+  useDev.setState({ reading: null, ...asMeter({ model: 'ZT703S', serial: 'T', fw: '0.23.31' }) });
   await link.open(dev.port);
   await freshDmm();
   runLoop('dmm', dmmLoop);
@@ -419,7 +419,7 @@ const nulls = () => recValues().filter(Number.isNaN).length;
   await sleep(100);
   assert.deepEqual([dmmState().errors, dmmState().error], [errors, null], '-221 is ignored: no error, no toast');
   stopDmmLog();
-  useDev.setState({ idn: { model: 'ZT703S', serial: 'T', fw: '0.23.18' } });
+  useDev.setState({ ...asMeter({ model: 'ZT703S', serial: 'T', fw: '0.23.18' }) });
   const sent = buzzes().length;
   await feed('0.2');
   startDmmLog();

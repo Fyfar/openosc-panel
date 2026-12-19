@@ -2,7 +2,8 @@ import { Download, Loader2, Play, Square } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import uPlot from 'uplot';
-import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeEta, bodeMaxHz, bodeRangeError, bodeSlow, bodeSweepPlan } from '../device';
+import { BODE_COUNTS, BODE_PPD, BODE_STARTS, bodeRangeError, bodeSlow, bodeSweepPlan } from '../device';
+import { bodeSineMax, bodeSineText, bodeTime, useDevice } from './screens';
 import { fmtHz, parseHz } from '../format';
 import { bodeResults, unwrapPhase, wrap180, type BodePt, type BodeResults } from '../bodeMath';
 import { spanAtLeast } from '../stats';
@@ -40,12 +41,10 @@ export function BodeView({ spec, results, limits, wiring, field, onExport }: {
 }) {
   const b = useDev((s) => s.bode);
   const patch = useDev((s) => s.patch);
-  const model = useDev((s) => s.model);
+  const dev = useDevice();
   const via = useDev((s) => s.via);
-  const tone = useDev((s) => s.tone);
   const amp = useDev((s) => s.gen.amp);
-  const fw = useDev((s) => s.idn?.fw);
-  const sineMax = bodeMaxHz(model, amp, fw); // same ceiling as io.bodeSweep
+  const sineMax = bodeSineMax(dev, amp); // same ceiling as io.bodeSweep
   const { start, stop, custom, ppd, count } = b;
   const plan = useMemo(() => bodeSweepPlan({ start, stop, custom, ppd, count }, sineMax), [start, stop, custom, ppd, count, sineMax]);
 
@@ -105,7 +104,7 @@ export function BodeView({ spec, results, limits, wiring, field, onExport }: {
                 : <Row label={t("Points / decade")}><Select label={t("Points per decade")} value={b.ppd} options={BODE_PPD.map((n) => ({ id: n, label: String(n) }))} onChange={(ppd) => set({ ppd })} /></Row>}
               {field}
             </fieldset>
-            <Row label={t('Est. time')}><span className="font-mono">~{etaText(bodeEta(plan, model, via, tone))}</span></Row>
+            <Row label={t('Est. time')}><span className="font-mono">~{etaText(bodeTime(dev, plan, via))}</span></Row>
             <RunButton running={b.running} stopping={b.stopping} blocked={rangeError !== null} />
             <Btn className="w-full" disabled={!spec.data[0].length || b.running} onClick={onExport}><Download size={13} /> {t('Export CSV')}</Btn>
           </div>
@@ -113,7 +112,7 @@ export function BodeView({ spec, results, limits, wiring, field, onExport }: {
 
         <Panel title={t('Accuracy and limits')}>
           <ul className="list-disc space-y-1 pl-4 text-[11px] text-muted">
-            {[model === 'ZT706S' ? t('Sine, up to {top} at {amp} V.', { top: fmtHz(sineMax, true), amp: amp.toFixed(1) }) : t('Sine, up to {top}.', { top: fmtHz(sineMax, true) }), ...limits.map((l) => t(l))].map((line) => <li key={line}>{line}</li>)}
+            {[bodeSineText(dev, amp), ...limits.map((l) => t(l))].map((line) => <li key={line}>{line}</li>)}
           </ul>
         </Panel>
 
@@ -230,14 +229,13 @@ function ResponseChart({ spec, progress, slow }: { spec: ChartSpec; progress: nu
 // A ≤ 10 Hz point takes seconds with nothing else on screen moving: the count shows the sweep is alive.
 // Keyed on the frequency, so each point counts from 0.
 function SlowPoint({ f }: { f: number }) {
-  const model = useDev((s) => s.model);
+  const dev = useDevice();
   const via = useDev((s) => s.via);
-  const tone = useDev((s) => s.tone);
   const now = useNow(), [t0] = useState(now);
   return (
     <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
       <Loader2 size={12} className="animate-spin" />
-      {t('Measuring {f} · slow signal: {s} s of ~{eta}', { f: fmtHz(f, true), s: Math.floor(now - t0), eta: etaText(bodeEta([f], model, via, tone)) })}
+      {t('Measuring {f} · slow signal: {s} s of ~{eta}', { f: fmtHz(f, true), s: Math.floor(now - t0), eta: etaText(bodeTime(dev, [f], via)) })}
     </p>
   );
 }

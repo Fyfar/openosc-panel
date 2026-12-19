@@ -1,6 +1,7 @@
 // Bode: host-side sweep. Generator sine → DUT; CH1 = DUT input, CH2 = DUT output.
 import { t } from '../i18n';
-import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, fwHas, genMaxHz, MEM_DEPTHS, reconnectMs, TRIG_READ_TYPES, VDIV_MV, type Model } from '../device';
+import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, MEM_DEPTHS, reconnectMs, TRIG_READ_TYPES } from '../device';
+import { need, qualTrig, type GenCaps } from '../caps';
 import { bodeTone } from '../bodeMath';
 import { extent, type Frame } from '../frame';
 import { sleep } from '../link';
@@ -20,10 +21,11 @@ import { fetchChannel, forgetWav, wavRun } from './scope';
 // so Auto never waits out its budget. ACQ:MDEP is points per enabled channel (the firmware picks the
 // smallest memory budget covering it), so it is set after both channels are on: half the smallest budget
 // per channel keeps a record about the 10 divisions.
+const vdivList = () => get().caps.scope.vdivMv;
 export const sweepScope = (qual: boolean) => [
   ...(qual ? ['TRIG:MODE EDGE'] : []),
   'CHAN1:DISP ON', 'CHAN2:DISP ON', 'CHAN1:COUP AC', 'CHAN2:COUP AC', 'CHAN1:OFFS 0', 'CHAN2:OFFS 0',
-  'ACQ:ROLL OFF', `ACQ:MDEP ${MEM_DEPTHS[0] / 2}`, 'TIM:OFFS 0',
+  'ACQ:ROLL OFF', `ACQ:MDEP ${get().caps.scope.depths[0] / 2}`, 'TIM:OFFS 0',
   'TRIG:EDGE:SOUR CHAN1', 'TRIG:EDGE:SLOP POS', 'TRIG:EDGE:NREJ OFF', 'TRIG:EDGE:LEV 0', 'TRIG:SWE AUTO', 'RUN',
 ];
 // The timebase only when it moves (1-2-5 steps: every few points). Each command is a device pass, ~24 ms
@@ -45,6 +47,8 @@ export function scopeRestore(s: Saved): string[] {
   // ACQ:MDEP? is the samples per enabled channel (258 048 of a 256K budget on one, 126 976 on two): back
   // to the budget, then per channel again for the channels the restore turns on.
   const chans = Math.max(1, +on(s.d1) + +on(s.d2));
+  // ponytail: the two-channel MEM_DEPTHS even on a ZT702S after calibration (caps.scope.depths would change what it
+  // sends); owner decides, then MEM_DEPTHS leaves device.ts.
   const depth = n(s.mdep) === null ? [] : [`ACQ:MDEP ${nearest(MEM_DEPTHS, num(s.mdep) * chans) / chans}`];
   return [
     `CHAN1:DISP ${onOff(on(s.d1))}`, `CHAN2:DISP ${onOff(on(s.d2))}`, ...coup('CHAN1:COUP', s.c1), ...coup('CHAN2:COUP', s.c2),
@@ -63,11 +67,11 @@ export function scopeRestore(s: Saved): string[] {
 }
 
 // AWG: the sweep left its table and rate alone (setup leaves AWG before any SOUR:FREQ), so selecting it is enough.
-export function genRestore(g: State['gen'], model: Model) {
+export function genRestore(g: State['gen'], gen: GenCaps) {
   if (g.shape === 'ARB') return [`OUTP ${onOff(g.out)}`, 'SOUR:FUNC ARBitrary'];
   // SOUR:FUNC is refused above the shape's limit, so bring the frequency under it first; the sweep's sine is still
   // in force, so it must fit that too (1 MHz square on a ZT703S: -222).
-  const max = genMaxHz(model, get().idn?.fw);
+  const max = gen.maxHz;
   return [`OUTP ${onOff(g.out)}`, `SOUR:FREQ ${Math.min(g.freq, max[g.shape], max.SIN)}`, `SOUR:FUNC ${SHAPE_CMD[g.shape]}`, `SOUR:FREQ ${g.freq}`];
 }
 
@@ -84,7 +88,7 @@ export function frameSpan(fr: Frame): Span {
 }
 export function rerange(spans: Span[], vdiv: number[], probe: number[]): number[] {
   return spans.map(({ peak, pp, lsb }, i) => {
-    const steps = VDIV_MV.map((m) => (m * probe[i]) / 1000);
+    const steps = vdivList().map((m) => (m * probe[i]) / 1000);
     const idx = steps.indexOf(nearest(steps, vdiv[i]));
     const seen = Math.max(pp, lsb);
     const lowest = () => steps.findIndex((s) => peak / s <= CLIP_DIV);
@@ -211,7 +215,7 @@ async function freshPair(recordMs: number) {
 // One point. A channel that clips or is tiny is re-ranged and the point retried, up to a walk of the
 // whole list (clipping goes up one step at a time). Null when no clean pair came, or it never settled.
 async function measurePoint(f: number, tb: number, vdiv: number[], probe: number[]) {
-  for (let attempt = 0; attempt < VDIV_MV.length; attempt++) {
+  for (let attempt = 0; attempt < vdivList().length; attempt++) {
     // 32 768 per channel: a record lasts 10 × the timebase and arrives every ≤ 2 of that (ZT703S, 0.21.14).
     const pair = await freshPair(20_000 * tb);
     if (!pair) return null;
@@ -243,7 +247,7 @@ async function freshTone(f: number, tb: number) {
 // One point by WAV:TONE?, re-ranged like measurePoint. Null: skipped (no record in time, or the meter can't fit it:
 // weak reference or CH2, no tone); 'uncalibrated': the caller measures it from records instead.
 async function tonePoint(f: number, tb: number, vdiv: number[], probe: number[]) {
-  for (let attempt = 0; attempt < VDIV_MV.length; attempt++) {
+  for (let attempt = 0; attempt < vdivList().length; attempt++) {
     const got = await freshTone(f, tb);
     if (!got) return null;
     const { tone, yinc } = got;
@@ -262,8 +266,8 @@ let toneOn = false;
 // Throws (ending the sweep) when the device refuses the point or the generator stopped by itself:
 // the firmware halts the output on a DAC underrun (-240) and the pin then carries something else.
 async function sweepPoint(f: number, vdiv: number[], probe: number[], prevF?: number) {
-  const tb = bodeTimebase(f);
-  await send(pointCmds(f, tb, prevF && bodeTimebase(prevF)), t('refused at {f} Hz', { f: Math.round(f) }));
+  const { timebases } = get().caps.scope, tb = bodeTimebase(f, timebases);
+  await send(pointCmds(f, tb, prevF && bodeTimebase(prevF, timebases)), t('refused at {f} Hz', { f: Math.round(f) }));
   await sleep(Math.max(80, 5000 / f)); // settle: ≥ 5 periods
   if (!ours()) throw new Error('disconnected');
   let p = toneOn ? await tonePoint(f, tb, vdiv, probe) : 'uncalibrated';
@@ -303,7 +307,7 @@ async function again(e: unknown, tries: number, serial?: string) {
 // the setup commands after them release it. With no newer record it waits ≤ 1 s (-230: ctl's *CLS).
 export async function readSaved(qual: boolean): Promise<Saved> {
   let head = ['WAV:SEQ?'];
-  if (fwHas(get().idn?.fw, 'v022')) {
+  if (get().caps.scope.grouped) {
     const r = await readScopeReplies(true, head); // grouped: run state is in ACQ:STAT?
     if (r?.settings) return { ...r.settings, swe: r.status.swe, stat: r.status.stat, mode: r.qual?.type ?? '' };
     head = []; // that read failed, but its WAV:SEQ? still holds the record; a second would wait ≤ 1 s for a newer one
@@ -326,8 +330,8 @@ function startError(max: number): string | null {
 const resultOf = () => (get().workspace.bode === 'impedance' ? 'zPoints' : 'points');
 
 export async function bodeSweep() {
-  const { model, gen: g0, bode: b } = get();
-  const max = bodeMaxHz(model, g0.amp, get().idn?.fw);
+  const { caps, gen: g0, bode: b } = get();
+  const gen = need(caps, 'gen'), max = bodeMaxHz(gen, g0.amp);
   const refused = startError(max);
   if (refused) return fail(refused);
   const freqs = bodeSweepPlan(b, max);
@@ -338,20 +342,20 @@ export async function bodeSweep() {
   let restore: string[] = [];
   let skipped = 0;
   const serial = get().idn?.serial;
-  toneOn = get().tone;
+  toneOn = caps.tone;
   try {
     await filesIdle(); // Files just closed: a listing may still page
-    const qual = fwHas(get().idn?.fw, 'qualTrig');
+    const qual = qualTrig(caps);
     const saved = await readSaved(qual);
     restore = scopeRestore(saved);
     // Both channels start at 1 V/div (× probe), not where the scope was left: on the same signal they then
     // range alike (different ranges disagree by up to 0.5 dB on a ZT703S), and from there a small signal
     // jumps straight to its range while a clipping one climbs a step per record.
     const probe = [num(saved.p1) || 1, num(saved.p2) || 1];
-    const vdiv = probe.map((p) => nearest(VDIV_MV.map((m) => (m * p) / 1000), p));
+    const vdiv = probe.map((p) => nearest(vdivList().map((m) => (m * p) / 1000), p));
     forgetWav();
     // From AWG a first SOUR:FREQ would set AWG's rate (-221 with no table): toSine leaves it first.
-    const sine = toSine(g0.shape, model, freqs[0]);
+    const sine = toSine(g0.shape, gen, freqs[0]);
     const setup = () => [...sine, 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`];
     await send(setup(), t('setup refused'));
     for (let k = 0; k < freqs.length && sweeping(); k++) {
@@ -364,18 +368,18 @@ export async function bodeSweep() {
   } catch (e) {
     if (ours()) fail(t('Bode sweep stopped: {err}', { err: errText(e) }));
   } finally {
-    await endSweep(g0, model, restore, serial);
+    await endSweep(g0, gen, restore, serial);
   }
   if (skipped && ours()) fail(t('Bode: {n} point(s) skipped: no clean CH1/CH2 frame pair, or the range never settled.', { n: skipped }));
 }
 
 // Puts the device back (on the sweep's connection, or after a drop the same meter's next one), then lets go
 // of the panel and the lease.
-async function endSweep(g0: State['gen'], model: Model, restore: string[], serial?: string) {
+async function endSweep(g0: State['gen'], gen: GenCaps, restore: string[], serial?: string) {
   get().patch('bode', { at: null });
   if (!ours()) await rejoin(serial);
   if (ours()) {
-    await ctl(genRestore(g0, model), wait());
+    await ctl(genRestore(g0, gen), wait());
     await putScopeBack(restore, wait());
     await readGen();
   }

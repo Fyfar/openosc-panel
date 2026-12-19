@@ -1,7 +1,8 @@
 import { clsx } from 'clsx';
 import { AudioWaveform, ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fwHas, REDUCTIONS, type Reduction, genHalvesScope, HALVED_NOTE, interleaveBlockers, isRolling, MODELS, ONE_INPUT, oneInput, probesFor, TIMEBASES, vdiv, VDIV_MV } from '../device';
+import { REDUCTIONS, type Reduction, HALVED_NOTE, interleaveBlockers, isRolling, vdiv } from '../device';
+import { ch2Off, genHalved, interleaveNote, interleaveOff, memDepths, probeChoices, samplesShown, scopeChannels, stepAt, useDevice, vdivSteps } from './screens';
 import { approxFreq } from '../meas';
 import { timeWindow, type Interp, type Refs } from '../frame';
 import { clamp, fmtStable, fmtTime, fmtVolt } from '../format';
@@ -39,7 +40,7 @@ export function Scope() {
   // Not the whole scopeStatus: it is a new object every status poll (500 ms), and this is the whole view.
   const stat = useDev((st) => st.scopeStatus.stat);
   const srate = useDev((st) => st.scopeStatus.srate);
-  const halved = genHalvesScope(useDev((st) => st.model), useDev((st) => st.gen));
+  const halved = genHalved(useDevice(), useDev((st) => st.gen));
   const patch = useDev((st) => st.patch);
   const { xy, cursors: shownCursors, fft: showFft } = useShown();
   const { toast, say, hold } = useToast();
@@ -137,15 +138,16 @@ function zoomText(st: State): string | null {
   const k = io.screenWindow(r.samples, r.interval, r.origin0, st.scope).len / z.len;
   return `${fmtTime((z.len * r.interval) / 10)}/div · zoom ×${k >= 10 ? Math.round(k) : +k.toPrecision(2)}`;
 }
-const tdivText = (st: State) => zoomText(st) ?? `${fmtTime(TIMEBASES[st.scope.tb])}/div`;
+const tdivText = (st: State) => zoomText(st) ?? `${fmtTime(st.scope.tb)}/div`;
 
 function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; halved: boolean }) {
   const tdiv = useDev(tdivText), zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);
+  const rollTb = useDevice().scope.rollTb;
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-3 py-1.5 font-mono text-[11px] text-muted">
       <span>
         <span className={clsx(zoomed && 'text-accent')}>{tdiv}</span> · {fmtSps(srate)}{halved && <span className="text-amber" title={t(HALVED_NOTE)}> {t('(GEN: max /2)')}</span>} · {t('{n}K pts', { n: (s.mdepth / 1024).toFixed(0) })}
-        {!back && !isRolling(s) && s.mdepth / srate > 1 && <CaptureAge />}
+        {!back && !isRolling(s, rollTb) && s.mdepth / srate > 1 && <CaptureAge />}
         {back > 0 && <span className="text-accent"> · {t('history −{n}', { n: back })}</span>}
       </span>
       <span>T {trigText(s.trig)}</span>
@@ -287,7 +289,7 @@ function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
 // trace on screen held, or this app's CSV export loaded back).
 function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void; say: (m: string) => void }) {
   const ch = useDev((st) => st.scope.ch);
-  const chans = oneInput(useDev((st) => st.model)) ? [0 as const] : [0, 1] as const;
+  const dev = useDevice(), chans = scopeChannels(dev);
   const file = useRef<HTMLInputElement>(null);
   const pick = (act: () => string | null | void) => {
     const msg = act();
@@ -297,7 +299,7 @@ function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void
   const load = async (f: File) => {
     const r = io.loadRefCsv(await f.text());
     onChange();
-    say('error' in r ? `${f.name}: ${r.error}` : r.skipped ? t('{name} loaded (CH2 skipped: {why})', { name: f.name, why: t(ONE_INPUT) }) : t('{name} loaded', { name: f.name }));
+    say('error' in r ? `${f.name}: ${r.error}` : r.skipped ? t('{name} loaded (CH2 skipped: {why})', { name: f.name, why: ch2Off(dev) ?? '' }) : t('{name} loaded', { name: f.name }));
   };
   const items: { Icon: LucideIcon; label: string; hint: string; off: boolean; act: () => void }[] = [
     ...chans.map((i) => ({
@@ -344,10 +346,10 @@ function InterleaveState({ requested, state }: { requested: State['scope']['inte
 }
 
 function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: Partial<Channel>) => void }) {
-  const color = CH_COLOR[i], probes = useDev((s) => probesFor(s.idn?.fw));
+  const dev = useDevice(), color = CH_COLOR[i], probes = probeChoices(dev), steps = vdivSteps(dev);
   return (
     <div className={clsx('space-y-3', !c.on && 'pointer-events-none opacity-40')}>
-      <Stepper label={t("Volts/div")} value={VDIV_MV.indexOf(c.vdivMv)} count={VDIV_MV.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: VDIV_MV[k] })} />
+      <Stepper label={t("Volts/div")} value={stepAt(steps, c.vdivMv)} count={steps.length} display={fmtVolt(vdiv(c))} color={color} onChange={(k) => onChange({ vdivMv: steps[k] })} />
       {/* Screen position; the meter takes ±4 div of analog offset around its own view shift (shiftDiv). */}
       <Slider label={c.shiftDiv ? t('Position (meter view {shift})', { shift: `${c.shiftDiv > 0 ? '+' : ''}${c.shiftDiv.toFixed(2)}` }) : t('Position')} value={c.offsetDiv}
         {...offsetRange(c)} step={OFFSET_STEP} reset={c.shiftDiv} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
@@ -388,11 +390,10 @@ function Sidebar({ s, set, say }: {
 
 function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State['scope']>) => void }) {
   const status = useDev((st) => st.scopeStatus);
-  const model = useDev((st) => st.model);
-  const halved = genHalvesScope(model, useDev((st) => st.gen));
-  const { depths: memory, interleave } = MODELS[model];
-  const depths = memory.map((d) => (s.ch[0].on && s.ch[1].on ? d / 2 : d));
-  const why = interleave ? undefined : t(ONE_INPUT); // INTL=NONE
+  const dev = useDevice();
+  const halved = genHalved(dev, useDev((st) => st.gen));
+  const depths = memDepths(dev, s.ch);
+  const why = interleaveOff(dev), interleave = !why;
   return (
     <div className="space-y-3">
       <Row label={t('Points / channel')}>
@@ -401,7 +402,7 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
       <Row label={t('Sample rate')}><span className="font-mono">{fmtSps(status.srate)}</span></Row>
       {halved && <p className="flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {t(HALVED_NOTE)}</p>}
       <Toggle label={t("Roll mode (slow timebases)")} on={s.roll} onChange={(roll) => set({ roll })} />
-      {fwHas(useDev((st) => st.idn?.fw), 'mean') && <Samples value={s.reduction} set={set} />}
+      {samplesShown(dev) && <Samples value={s.reduction} set={set} />}
       <Interpolation />
       <Row label={t("CH1 interleave")}>
         <Seg
@@ -409,10 +410,8 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
           options={[{ id: 'OFF', label: t('Off'), disabled: !interleave, title: why }, { id: 'ON', label: t('On'), disabled: !interleave || s.ch[1].on, title: why }, { id: 'AUTO', label: t('Auto'), disabled: !interleave, title: why }]}
         />
       </Row>
-      {interleave ? <>
-        <InterleaveState requested={s.interleave} state={status.interleave} />
-        <p className="text-[11px] text-muted">{model === 'ZT703S' ? t('On: CH1 at 200 MSa/s with CH2 off (experimental on the ZT703S). Auto: CH1 alone at 10 or 25 ns/div.') : t('On: CH1 at 200 MSa/s with CH2 off. Auto: CH1 alone at 10 or 25 ns/div.')}</p>
-      </> : <p className="text-[11px] text-muted">{t('{why}: no interleave.', { why: t(ONE_INPUT) })}</p>}
+      {interleave && <InterleaveState requested={s.interleave} state={status.interleave} />}
+      <p className="text-[11px] text-muted">{interleaveNote(dev)}</p>
     </div>
   );
 }
@@ -440,8 +439,8 @@ function Interpolation() {
 }
 
 // The cursor readouts (panel and PNG): ΔT and 1/ΔT, ΔV per channel on.
-function cursorCells(mode: CursorMode, c: Cur, s: State['scope'], zoom: State['zoom']) {
-  const dt = Math.abs((c.b - c.a) * timeWindow(s, io.scopeData.frames[0], zoom).span);
+function cursorCells(mode: CursorMode, c: Cur, s: State['scope'], zoom: State['zoom'], rollTb: number) {
+  const dt = Math.abs((c.b - c.a) * timeWindow(s, io.scopeData.frames[0], zoom, rollTb).span);
   const cells: { key: string; l: string; v: number; unit: string }[] = [];
   if (hasT(mode)) cells.push({ key: 'dt', l: 'ΔT', v: dt, unit: 's' }, { key: '1dt', l: '1/ΔT', v: dt ? 1 / dt : NaN, unit: 'Hz' });
   if (hasV(mode)) s.ch.forEach((ch, i) => ch.on && cells.push({ key: `dv${i}`, l: `ΔV CH${i + 1}`, v: Math.abs(c.yb - c.ya) * 8 * vdiv(ch), unit: 'V' }));
@@ -457,6 +456,7 @@ function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDr
   const [, setDragTick] = useState(0);
   useEffect(() => { onDrag.current = () => setDragTick((n) => n + 1); }, [onDrag]);
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per readout (fmtStable)
+  const rollTb = useDevice().scope.rollTb;
   const fmt = (key: string, v: number, unit: string, digits: number) => {
     const r = fmtStable(v, unit, digits, exps.current.get(key));
     exps.current.set(key, r.exp);
@@ -473,7 +473,7 @@ function Measurements({ cur, onDrag, onPick }: { cur: React.RefObject<Cur>; onDr
         {fft && <SpectrumReadout />}
         {cursors !== 'OFF' && (
           <Columns className="border-t border-border pt-1.5 text-accent" head={<span className="font-bold" title={t("drag the lines on the plot")}>{t('CUR')}</span>}>
-            {cursorCells(cursors, cur.current, s, zoom).map((m) => <M key={m.key} l={m.l} v={fmt(m.key, m.v, m.unit, 4)} />)}
+            {cursorCells(cursors, cur.current, s, zoom, rollTb).map((m) => <M key={m.key} l={m.l} v={fmt(m.key, m.v, m.unit, 4)} />)}
           </Columns>
         )}
       </div>
@@ -517,7 +517,7 @@ function useWheelZoom(ref: React.RefObject<HTMLCanvasElement | null>) {
 // only when something drawn changed: a new frame array, the settings, the cursors, the canvas size.
 // Zoomed: hidden and kept (its grid is of the normal screen). Roll (entered by a sweep change, which doesn't clear
 // it): nothing added, so nothing shown.
-const persistShown = (st: State) => st.persist !== 0 && !io.heldZoom(st) && !isRolling(st.scope);
+const persistShown = (st: State) => st.persist !== 0 && !io.heldZoom(st) && !isRolling(st.scope, st.caps.scope.rollTb);
 
 function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.RefObject<Cur>, xyAt: React.RefObject<XyPointer>, xyLine: React.RefObject<HTMLParagraphElement | null>) {
   useChangedDraw(() => {
@@ -528,7 +528,7 @@ function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.
     return {
       key: [io.scopeData.frames, hist, io.scopeData.refs, io.scopeData.math, math, st.math, st.mathR, st.scope, zoom, st.cursors, st.xy, st.xyStyle, st.xyAxes, xyAt.current, st.scopeInterp, st.theme, persist, io.scopeData.persist.version, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio],
       draw: () => {
-        draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: hist ? hist.math : io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? { style: st.xyStyle, axes: st.xyAxes, math: math ? st.math : null, r: st.mathR, pointer: xyAt.current } : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0, persist, hist?.frames ?? null);
+        draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, math ? { frame: hist ? hist.math : io.scopeData.math, ...st.math } : null, k, st.cursors, st.xy ? { style: st.xyStyle, axes: st.xyAxes, math: math ? st.math : null, r: st.mathR, pointer: xyAt.current } : null, zoom, st.scopeInterp, io.scopeData.record?.samples ?? 0, persist, hist?.frames ?? null, st.caps.scope.rollTb);
         if (xyLine.current) xyLine.current.textContent = xyReadout();
       },
     };
@@ -597,7 +597,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, 
   if (st.scopeHistory) add([t('history −{back} / {n}: an earlier frame the panel fetched, readouts from its points', { back: st.scopeHistory, n: io.scopeData.history.length })], ' ', colors().accent);
   const persist = !xy && persistShown(st) ? persistPngText() : null;
   if (persist) add([persist], ' ', colors().muted);
-  const cells = cursorCells(cursors, cur, s, io.heldZoom(st));
+  const cells = cursorCells(cursors, cur, s, io.heldZoom(st), st.caps.scope.rollTb);
   if (cells.length) add(['CUR', ...cells.map((m) => `${m.l} ${fmtStable(m.v, m.unit, 4).text}`)], '   ', colors().accent);
   if (withFft) {
     const fft = fftPngText();

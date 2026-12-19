@@ -1,6 +1,6 @@
 {
   "name": "openosc-panel",
-  "version": "0.52.0",
+  "version": "0.52.1",
   "description": "Browser control panel for ZOYI ZT703S / ZT706S on OpenOSC firmware over Web Serial: oscilloscope, signal generator, Bode plotter and multimeter.",
   "private": true,
   "license": "MIT",
@@ -49,7 +49,10 @@
     "check:srzip": "node --import ./scripts/ts-resolve.mjs scripts/check-srzip.mts",
     "build:bundle": "vite build --mode bundle && node scripts/bundle.mjs",
     "check:i18n": "node --import ./scripts/ts-resolve.mjs scripts/check-i18n.mts",
-    "check:transports": "node --import ./scripts/ts-resolve.mjs scripts/check-transports.mts"
+    "check:transports": "node --import ./scripts/ts-resolve.mjs scripts/check-transports.mts",
+    "check:screens": "node --import ./scripts/ts-resolve.mjs scripts/check-screens.mts",
+    "check:trace": "node --import ./scripts/ts-resolve.mjs scripts/check-trace.mts",
+    "check:caps": "node --import ./scripts/ts-resolve.mjs scripts/check-caps.mts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

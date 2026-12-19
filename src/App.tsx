@@ -5,11 +5,13 @@ import {
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FW, fwHas, genSummary, workspaceBlocker, LINK_LABEL, MODELS, NO_BODE, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
+import { genSummary, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
+import { connectTexts, msgText } from './caps';
 import * as io from './io';
 import { choicesAt, here, linksAt, onModule } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
 import { setWorkspace, THEMES, unsavedData, useDev } from './store';
+import { boardLabel, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
 import { setTheme } from './theme';
 import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
 import { FilesDialog } from './views/Files';
@@ -53,7 +55,7 @@ const WORKSPACE_UI: Record<Workspace, { body: () => React.ReactNode; icon?: Reac
 
 // A workspace this meter can't open (AWG on a ZT702S) is never shown, even when it was saved.
 const useShownWorkspace = () => useDev((s) =>
-  shownWorkspace<Workspace>(WORKSPACES[s.mode].filter((w) => !workspaceBlocker(w.id, s.model, s.idn?.fw)), s.workspace[s.mode]));
+  shownWorkspace<Workspace>(WORKSPACES[s.mode].filter((w) => !workspaceOff(deviceOf(s), w.id)), s.workspace[s.mode]));
 
 export function App() {
   const link = useDev((s) => s.link);
@@ -129,17 +131,18 @@ function Header() {
 }
 
 function ModeTabs() {
-  const { mode, model, lease } = useDev(useShallow((s) => ({ mode: s.mode, model: s.model, lease: s.lease })));
+  const { mode, lease } = useDev(useShallow((s) => ({ mode: s.mode, lease: s.lease })));
+  const dev = useDevice();
   return (
     <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t('Instrument')}>
       {TABS.map((tab) => {
-        const none = tab.id === 'bode' && !MODELS[model].bode;
+        const none = modeTabOff(dev, tab.id);
         return (
           <button
             key={tab.id}
             onClick={() => void io.setMode(tab.id)}
-            disabled={lease !== null || none}
-            title={none ? NO_BODE : undefined}
+            disabled={lease !== null || !!none}
+            title={none ?? undefined}
             aria-current={mode === tab.id}
             aria-label={t(tab.label)}
             className={clsx(
@@ -157,29 +160,31 @@ function ModeTabs() {
 }
 
 function LinkStatus() {
-  const { link, idn, model, profile } = useDev(useShallow((s) => ({
-    link: s.link, idn: s.idn, model: s.model, profile: s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile,
+  const dev = useDevice();
+  const { link, idn, profile } = useDev(useShallow((s) => ({
+    link: s.link, idn: s.idn, profile: s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile,
   })));
   const up = link === 'connected';
   return (
     <span className="flex items-center gap-1.5 text-xs">
       <span className={clsx('h-2 w-2 rounded-full', up ? 'bg-success' : 'animate-pulse bg-amber')} />
       <span className={up ? 'text-success' : 'text-amber'}>{up ? t('Connected') : t('Re-enumerating…')}</span>
-      <span className="text-muted max-md:hidden" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>{model} · OpenOSC {idn?.fw ?? '?'} · {profile}</span>
+      <span className="text-muted max-md:hidden" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>{boardLabel(dev)} · {firmwareLabel(dev)} · {profile}</span>
     </span>
   );
 }
 
 function MoreMenu() {
-  const fw = useDev((s) => s.idn?.fw), lease = useDev((s) => s.lease), mode = useDev((s) => s.mode);
+  const dev = useDevice(), lease = useDev((s) => s.lease), mode = useDev((s) => s.mode);
+  const files = filesOff(dev), cal = calOff(dev);
   return (
     <Menu id="more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-60 text-sm">
       <MenuItem onClick={() => void io.deviceInfo()}><Info size={14} /> {t('Device info & diagnostics')}</MenuItem>
-      {fwHas(fw, 'desktop')
+      {!files
         ? <MenuItem disabled={lease !== null} onClick={() => void io.openFiles()}><FolderOpen size={14} /> {t('Files (screenshots, logs…)')}</MenuItem>
-        : <MenuItem disabled><FolderOpen size={14} /> {t('Files: needs firmware {fw}', { fw: FW.desktop })}</MenuItem>}
-      {mode === 'scope' && (!fwHas(fw, 'cal')
-        ? <MenuItem disabled><Ruler size={14} /> {t('Scope calibration: needs firmware {fw}', { fw: FW.cal })}</MenuItem>
+        : <MenuItem disabled><FolderOpen size={14} /> {files}</MenuItem>}
+      {mode === 'scope' && (cal
+        ? <MenuItem disabled><Ruler size={14} /> {cal}</MenuItem>
         : <MenuItem disabled={lease !== null} onClick={() => void io.openCal()}><Ruler size={14} /> {t('Scope calibration')}</MenuItem>)}
       <MenuItem danger onClick={() => void io.disconnect()}><LogOut size={14} /> {t('Disconnect')}</MenuItem>
     </Menu>
@@ -191,7 +196,7 @@ function WorkspaceRow() {
   const mode = useDev((s) => s.mode);
   const shown = useShownWorkspace();
   const locked = useDev((s) => s.lease !== null || s.link !== 'connected');
-  const model = useDev((s) => s.model), fw = useDev((s) => s.idn?.fw);
+  const dev = useDevice();
   const list: readonly { id: Workspace; label: string }[] = WORKSPACES[mode];
   if (list.length < 2) return null;
   return (
@@ -200,8 +205,8 @@ function WorkspaceRow() {
         <button
           key={w.id}
           onClick={() => setWorkspace(mode, w.id)}
-          disabled={locked || !!workspaceBlocker(w.id, model, fw)}
-          title={workspaceBlocker(w.id, model, fw) ?? undefined}
+          disabled={locked || !!workspaceOff(dev, w.id)}
+          title={workspaceOff(dev, w.id) ?? undefined}
           aria-current={shown === w.id}
           className={clsx(
             '-mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
@@ -296,7 +301,7 @@ const SIGNAL_TONE = { Good: 'text-success', Fair: 'text-muted', Weak: 'text-ambe
 function StatusBar() {
   const stats = useDev((s) => s.stats);
   const idn = useDev((s) => s.idn);
-  const model = useDev((s) => s.model);
+  const dev = useDevice();
   const via = useDev((s) => s.via);
   const dbm = useDev((s) => s.signal.dbm);
   return (
@@ -304,7 +309,7 @@ function StatusBar() {
       <span>{stats || LINK_LABEL[via]}</span>
       <span className="flex items-center gap-3">
         {via !== 'usb' && dbm !== null && <span className={SIGNAL_TONE[signalQuality(dbm)]} title={t('{link} signal at the Wireless Module', { link: LINK_LABEL[via] })}>{LINK_LABEL[via]} {signalText(dbm)}</span>}
-        <span className="max-sm:hidden">{idn ? `${model} ${idn.serial.slice(-8)}` : ''} · {t('panel v{version}', { version: version.trim() })}</span>
+        <span className="max-sm:hidden">{idn ? `${boardLabel(dev)} ${idn.serial.slice(-8)}` : ''} · {t('panel v{version}', { version: version.trim() })}</span>
         <a href="https://github.com/Fyfar/openosc-panel#support" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-fg">
           <Heart size={11} /> {t('Support')}
         </a>
@@ -385,7 +390,7 @@ function ConnectScreen() {
           <div className="-my-0.5 ml-auto flex"><LanguagePicker /><ThemePicker /></div>
         </div>
         <div className="rounded-lg border border-border bg-panel p-5">
-          <h1 className="text-xl font-semibold">{t('Connect your ZT702S, ZT703S or ZT706S')}</h1>
+          <h1 className="text-xl font-semibold">{msgText(connectTexts.title)}</h1>
           <p className="mt-1 text-sm text-muted">{t('Multimeter, oscilloscope, generator and Bode analysis in the browser. No drivers.')}</p>
           {choices.length > 1 && kind && (
             <Seg
@@ -432,7 +437,7 @@ function Checklist({ kind, away }: { kind: LinkKind; away: boolean }) {
       : [rich(t('Wireless Module with <b>Bluetooth LE</b> on: {path}'), { path: <span className="text-muted">{t('Settings → Wireless Module')}</span> }), t('Pair with the PIN the meter shows')];
   return (
     <ul className="mt-4 space-y-2 text-sm">
-      {[t('OpenOSC firmware {fw} or newer', { fw: FW.min }), ...items].map((item, i) => (
+      {[msgText(connectTexts.firmware)!, ...items].map((item, i) => (
         <li key={i} className="flex gap-2"><span className="text-success">✓</span> <span>{item}</span></li>
       ))}
     </ul>
@@ -508,12 +513,12 @@ function ScreenshotDialog() {
   }, []);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]); // the BMP leaves with the dialog
   const close = () => useDev.getState().set({ shot: false });
-  const model = useDev((s) => s.model);
+  const dev = useDevice();
   const save = () => {
     const im = img.current!, c = document.createElement('canvas');
     c.width = im.naturalWidth; c.height = im.naturalHeight;
     c.getContext('2d')!.drawImage(im, 0, 0);
-    c.toBlob((b) => b && io.download(`${model.toLowerCase()}-${Date.now()}.png`, b), 'image/png');
+    c.toBlob((b) => b && io.download(`${boardLabel(dev).toLowerCase()}-${Date.now()}.png`, b), 'image/png');
   };
   return (
     <Modal onClose={close} labelledBy="shot-title" className="border-border p-4">
@@ -533,18 +538,18 @@ function ScreenshotDialog() {
   );
 }
 
-// Firmware below FW.min or unreadable: an explicit choice, no Escape or outside-click close.
+// Firmware the adapter asks about (caps.firmwareAsk): an explicit choice, no Escape or outside-click close.
 function FwDialog() {
-  const fw = useDev((s) => s.fwWarn);
-  if (fw === null) return null;
+  const ask = useDev((s) => (s.fwWarn ? s.caps.firmwareAsk : null));
+  if (!ask) return null;
   return (
     <Modal alert labelledBy="fw-title" className="w-md border-amber/40 p-5">
       <h2 id="fw-title" className="flex items-center gap-2 text-sm font-semibold text-amber">
         <ShieldAlert size={18} className="shrink-0" />
-        {fw ? t('OpenOSC {fw} is older than this panel supports', { fw }) : t('Could not read the firmware version')}
+        {msgText(ask.title)}
       </h2>
       <p className="mt-3 text-sm">
-        {t('This panel needs OpenOSC {fw} or newer. Some features may not work at all, or the whole panel may misbehave. Features that need a newer firmware stay off.', { fw: FW.min })}
+        {msgText(ask.body)}
       </p>
       <p className="mt-2 text-sm text-muted">{t("Update the meter's firmware for reliable use.")}</p>
       <div className="mt-4 flex justify-end gap-2">
