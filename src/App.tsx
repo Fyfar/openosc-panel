@@ -151,7 +151,7 @@ function ModeTabs() {
             )}
           >
             {tab.icon}
-            <span className="max-sm:hidden">{t(tab.label)}</span>
+            <span className="max-xl:hidden">{t(tab.label)}</span>
           </button>
         );
       })}
@@ -169,7 +169,10 @@ function LinkStatus() {
     <span className="flex items-center gap-1.5 text-xs">
       <span className={clsx('h-2 w-2 rounded-full', up ? 'bg-success' : 'animate-pulse bg-amber')} />
       <span className={up ? 'text-success' : 'text-amber'}>{up ? t('Connected') : t('Re-enumerating…')}</span>
-      <span className="text-muted max-md:hidden" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>{boardLabel(dev)} · {firmwareLabel(dev)} · {profile}</span>
+      <span className="text-muted" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>
+        {boardLabel(dev)} · {firmwareLabel(dev)}
+        <span className="max-xl:hidden"> · {profile}</span>
+      </span>
     </span>
   );
 }
