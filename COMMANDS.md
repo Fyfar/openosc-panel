@@ -4,7 +4,8 @@ What a device's firmware must answer to work with [OpenOSC Panel](https://fyfar.
 Only [Core](#core) is required. Each other block is optional, switched on by its `SYST:CAP?` field: implement the
 blocks you want, nothing else is sent to your device.
 
-**Draft.** Fields, commands and formats may still change.
+**Draft.** Fields, commands and formats may still change. Questions and proposals:
+[Discussions #107](https://github.com/Fyfar/openosc-panel/discussions/107). Changes are listed [at the end](#changes).
 
 | Block | `SYST:CAP?` field |
 |---|---|
@@ -12,6 +13,7 @@ blocks you want, nothing else is sent to your device.
 | [Oscilloscope](#oscilloscope) | `CHAN` |
 | [Multimeter](#multimeter) | `DMMF` |
 | [Signal generator](#signal-generator) | `GENF` |
+| [Remote mode](#remote-mode) | `REM` |
 | [Protocol decoders](#protocol-decoders) | not in this version |
 
 ## Conventions
@@ -27,6 +29,8 @@ blocks you want, nothing else is sent to your device.
   changes nothing. Either way, an error goes in the queue that `SYST:ERR?` reads.
 - **Blocks:** `#<d><length><bytes>` then one LF: `<d>` is the number of digits of `<length>` (1 to 9), and
   `<length>` counts `<bytes>` only.
+- **Values outside the lists:** a setting changed on the device's own keys may answer a value this file doesn't
+  list (another slope or shape). The panel shows it as the device sends it and never sends it back.
 - **Timing:** a query replies within 1 s, except where a block below gives a longer time.
 
 ## Core
@@ -70,9 +74,10 @@ On when `CHAN` is present. `CHAN`, `TIMEBASE` and `VDIV` are then required.
 | `COUP` | list of `DC`, `AC`, `GND` | coupling choices; without it, DC only and `CHAN<n>:COUP` is never sent |
 | `DEPTH` | list of samples per record | memory depth |
 | `ROLL` | s/div | Roll at that time base and slower |
+| `SLOPE` | list of `POS`, `NEG`, `RFAL` | slope choices; without it, `POS` and `NEG` |
 | `TRIG` | list of `NREJ`, `FORCE`, `PULS`, `RUNT`, `SLOP` | trigger extras |
 | `DATA` | list of `WIN`, `MEAS`, `SHOT` | capture extras |
-| `SCOPE` | list of `AUTO`, `HPOS`, `FCNT` | other extras |
+| `SCOPE` | list of `AUTO`, `HPOS`, `HOFF`, `FCNT` | other extras |
 
 ### Settings
 
@@ -85,7 +90,7 @@ Each setting has a command and the same header with `?` that answers the value.
 | `CHAN<n>:OFFS <V>` | added to the signal on screen, at the probe tip; positive moves the trace up |
 | `TIM:SCAL <s>` | s/div, a `TIMEBASE` value |
 | `TRIG:EDGE:SOUR CHAN<n>` | trigger source |
-| `TRIG:EDGE:SLOP POS` / `NEG` | trigger slope |
+| `TRIG:EDGE:SLOP POS` / `NEG` | trigger slope; `RFAL` (both edges) when `SLOPE` lists it |
 | `TRIG:EDGE:LEV <V>` | trigger level, at the probe tip |
 | `TRIG:SWE AUTO` / `NORM` | sweep; the query may also answer `SING` |
 | `CHAN<n>:PROB <ratio>` | with `PROBE` |
@@ -117,13 +122,15 @@ CHAN<n>,<preamble>LF          one line per input that is on, CHAN1 first
 | `type` | `0`: one unsigned byte per point. `1`: two unsigned bytes per point, the minimum then the maximum of the samples it covers |
 | `points` | points of this input, up to 65536 |
 | `xinc` | seconds between points |
-| `xorigin` | seconds from the trigger to the first point: negative before it, `0` when not triggered |
+| `xorigin` | seconds from the trigger to the first point: negative before it, `0` when not triggered (Auto without a trigger, Roll) |
 | `yinc`, `yorigin`, `yref` | a byte `b` is `(b − yref − yorigin) × yinc` volts at the probe tip |
 
 - `<sequence>` is an integer that increases by 1 with each new capture and is the same for every input in one
-  reply. It doesn't change while the device is stopped, or during one Roll capture.
-- While running, each `WAV:FRAM?` answers a capture not sent before. It may wait up to the capture's duration plus
-  1 s for it; with none by then, it answers `NAN`.
+  reply. It doesn't change while the device is stopped.
+- A capture may be sent while it is still being taken (Roll, slow time bases). Each part keeps the capture's
+  sequence and has more points than the one before; a new sequence starts a new capture.
+- While running, each `WAV:FRAM?` answers a capture not sent before, or more points of the one being taken. It may
+  wait up to the capture's duration plus 1 s for it; with none by then, it answers `NAN`.
 - While stopped, it answers the last capture again.
 - With no input on, it answers `NAN`.
 
@@ -172,6 +179,7 @@ one not measured:
 | | `PULS`, `RUNT`, `SLOP` | `TRIG:MODE EDGE` / `PULS` / `RUNT` / `SLOP` and `TRIG:WHEN`, `TRIG:TIME:LOW`, `TRIG:TIME:UPP`, `TRIG:LEV:LOW`, `TRIG:LEV:HIGH`, each with its query |
 | `SCOPE` | `AUTO` | `AUToscale`, then `*OPC?` answers `1` when done, within 60 s |
 | | `HPOS` | `TRIG:POS <percent>`, `TRIG:POS?`: where the trigger sits in the record, 0 to 100 |
+| | `HOFF` | `TIM:OFFS <s>`, `TIM:OFFS?`: the time at the screen centre from the trigger; positive moves the trigger left |
 | | `FCNT` | `CHAN<n>:FCNT?`: the input's frequency in Hz |
 
 ## Multimeter
@@ -225,8 +233,12 @@ More fields after these are ignored.
 | `HOLD` | `SYST:DMM:HOLD ON` / `OFF`, `SYST:DMM:HOLD?` |
 | `REL` | `SYST:DMM:REL ON` / `OFF`, `SYST:DMM:REL?` |
 
+After `CONF:`, `AUTO` or `RANGe`, the next reply may take up to 10 s while the meter switches.
+
 If the device answers the multimeter and the oscilloscope only one at a time, report `MODE=1`. The panel then
-sends `SYST:MODE DMM` or `SYST:MODE SCOP` before using either, and `SYST:MODE?` answers `DMM` or `SCOP`.
+sends `SYST:MODE DMM` or `SYST:MODE SCOP` when the user opens that instrument in the panel. `SYST:MODE?` answers
+`DMM`, `SCOP`, or another word when the device shows something else (`GEN`): the panel shows that and doesn't switch
+back by itself.
 
 ## Signal generator
 
@@ -237,6 +249,7 @@ On when `GENF` is present. Its commands must work whichever instrument is shown.
 | `GENF` | list of `<shape>:<min Hz>..<max Hz>`, shapes `SIN`, `SQU`, `TRI`, `RAMP` |
 | `DUTY` | `<min>..<max>:<step>` %, the square's duty cycle |
 | `GENLEV` | `<min>..<max>:<step>` V peak-to-peak; without it the level is fixed |
+| `GENOFF` | `<min>..<max>:<step>` V DC offset; without it no offset |
 
 | Command | |
 |---|---|
@@ -245,9 +258,30 @@ On when `GENF` is present. Its commands must work whichever instrument is shown.
 | `OUTP ON` / `OFF` | the output |
 | `SOUR:PULS:DCYC <%>` | with `DUTY` |
 | `SOUR:VOLT <V>` | with `GENLEV`: peak to peak |
+| `SOUR:VOLT:OFFS <V>` | with `GENOFF` |
 
 Each has its query. `GENF=SQU:1..1e6,DUTY=0..100:1` is a square from 1 Hz to 1 MHz with whole-percent duty.
+
+## Remote mode
+
+On when `REM=1`.
+
+| Command | |
+|---|---|
+| `SYST:REM ON` / `OFF` | locks or unlocks the device's keys |
+| `SYST:REM?` | `1` or `0` |
+
+While it is on, the device may stop drawing traces on its own screen. A key the device keeps for ending it may turn
+it off; the panel reads `SYST:REM?` with the settings and shows it, without turning it back on. Closing the port
+doesn't have to end it: the panel turns it off itself.
 
 ## Protocol decoders
 
 Not in this version.
+
+## Changes
+
+- **2026-12-20:** a capture may grow under one sequence; `xorigin` `0` also in Roll and Auto without a trigger;
+  values outside the lists allowed; 10 s after a multimeter `CONF:`, `AUTO`, `RANGe`; `SYST:MODE?` may answer
+  another word; new `SLOPE`, `HOFF`, `GENOFF`, `REM`.
+- **2026-12-19:** first draft.
