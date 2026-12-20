@@ -13,8 +13,12 @@ import { Menu, MenuItem } from '../ui';
 import { CsvInput, ItemText } from './exports';
 
 export type RefLine = { i: 0 | 1; pts: RefPt[]; source: string };
-// R1 dash-dot, R2 fine dots: the live phase is [6, 4] and the unreliable |Z| [3, 3], so neither is reused.
-const DASH = [[10, 3, 2, 3], [1, 3]];
+// R1 dash-dot, R2 round dots (0-length dashes, round caps, 2 px: 1 px square dots vanished on dark): the live phase
+// is [6, 4] and the unreliable |Z| [3, 3], so neither is reused.
+const DASH = [[10, 3, 2, 3], [0, 4]];
+const WIDTH = [1.25, 2];
+const CAP: CanvasLineCap[] = ['butt', 'round'];
+const ALPHA = ['73', 'a6']; // dots carry less ink than dashes
 export const DASH_NAME = [N_('dash-dot'), N_('dotted')];
 
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -29,11 +33,12 @@ export function drawRefs(u: uPlot, lines: RefLine[], vScale: string) {
   ctx.beginPath();
   ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height);
   ctx.clip();
-  ctx.lineWidth = 1.25 * px;
   for (const l of lines) {
+    ctx.lineWidth = WIDTH[l.i] * px;
+    ctx.lineCap = CAP[l.i];
     ctx.setLineDash(DASH[l.i].map((d) => d * px));
     for (const [scale, key, color] of [[vScale, 'v', c.ch[0]], ['ph', 'ph', c.ch[1]]] as const) {
-      ctx.strokeStyle = `${color}73`;
+      ctx.strokeStyle = `${color}${ALPHA[l.i]}`;
       ctx.beginPath();
       l.pts.forEach((p, j) => {
         const x = u.valToPos(p.f, 'x', true), y = u.valToPos(p[key], scale, true);
@@ -69,7 +74,7 @@ export function widenScales(scales: uPlot.Scales, vScale: string, lines: RefObje
 export function RefChips({ lines }: { lines: RefLine[] }) {
   return lines.map((l) => (
     <span key={l.i} className="flex items-center gap-1 font-mono text-xs text-muted">
-      <svg width="18" height="6" aria-hidden="true"><line x1="0" y1="3" x2="18" y2="3" stroke="currentColor" strokeWidth="1.5" strokeDasharray={DASH[l.i].join(' ')} /></svg>
+      <svg width="18" height="6" aria-hidden="true"><line x1="0" y1="3" x2="18" y2="3" stroke="currentColor" strokeWidth={WIDTH[l.i] + 0.25} strokeLinecap={CAP[l.i]} strokeDasharray={DASH[l.i].join(' ')} /></svg>
       R{l.i + 1} · {l.source}
     </span>
   ));
