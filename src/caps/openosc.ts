@@ -1,6 +1,6 @@
 // The OpenOSC adapter: its SYST:CAP? fields (0.23 level) or the SOUR:VOLT? probe name the board; the board table and
 // the firmware level fill in what OpenOSC doesn't report.
-import { MEM_DEPTHS, TIMEBASES, TRIG_TYPES, VDIV_MV, type Shape } from '../device';
+import { MEM_DEPTHS, TIMEBASES, TRIG_TYPES, VDIV_MV, type Profile, type Shape } from '../device';
 import { DEC_PROTOCOLS } from '../decoder';
 import { N_ } from '../i18n';
 import { parseCaps, text, words } from './fields';
@@ -198,7 +198,7 @@ export function openoscCaps(model: Model, fw: string | undefined, capReply = '')
     scope: scopeOf(model, m, fw, has),
     gen: genOf(model, m, fw),
     dmm: { counts: m.counts, prefix: has('v022'), nativeTc: has('v022'), valueText: has('v022'), loop: has('loop'), warn: has('v023') },
-    session: { oneSession: model === 'ZT702S', par: has('v022') },
+    session: { oneSession: model === 'ZT702S', par: has('v022'), prof: words(parseCaps(capReply), 'DATA', ['PROF'] as const).length > 0 },
     decoder: { setup: has('v022'), protocols: DEC_PROTOCOLS.map((p) => p.id).filter((id) => has(DEC_FW[id])), irRc: has('rcDec') },
     files: has('desktop'),
     signal: has('v023'),
@@ -221,6 +221,16 @@ async function probeBoard(link: Link): Promise<Model> {
     await link.identify(3).catch(() => null);
   }
   return 'ZT703S';
+}
+
+// The profile the unprefixed commands follow. *IDN? names it unless usb.legacy_identity is OFF (then the board,
+// bve#551); SYST:PROF? (PROF in SYST:CAP? DATA) always does. idn: a reply already in hand saves the query.
+export async function openoscProfile(link: Link, c: Caps, idn?: string): Promise<Profile | null> {
+  const name = c.session.prof
+    ? await link.q('SYST:PROF?').catch(() => '')
+    : (idn ?? (await link.q('*IDN?').catch(() => ''))).split(',')[1];
+  const p = name?.trim();
+  return p === 'DS1052' || p === 'XDM1041' ? p : null;
 }
 
 export async function learnOpenosc(link: Link, fw: string | undefined): Promise<Caps> {
