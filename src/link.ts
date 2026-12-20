@@ -297,7 +297,7 @@ export class Link {
   }
 
   // A reply that arrives after its query timed out would answer the next query, and every later
-  // one, shifted by one. So: ask *IDN? and skip whatever comes first until the OpenOSC answer.
+  // one, shifted by one. So: ask *IDN? and skip whatever comes first until an answer that is one (isIdn).
   // Then a mark of this try's own (*ESE, unused by the panel, 0.20+), sent once an *IDN? answer is in (not
   // with it: the parser's 4-line queue may still hold the failed batch): over a stalled link an earlier try's
   // answer lands late, and taken for this one's it would leave one reply over for good.
@@ -321,7 +321,7 @@ export class Link {
     for (let marked = false; ;) {
       const r = await this.next(Math.max(1, end - performance.now()));
       if (idn && r.text === mark) return idn;
-      idn = r.text?.startsWith('OpenOSC') ? r.text : null;
+      idn = isIdn(r.text) ? r.text! : null;
       if (!idn || marked) continue;
       marked = true;
       end = performance.now() + 1000;
@@ -352,6 +352,10 @@ export class Link {
     try { await this.transport?.close(); } catch (e) { console.warn('[openosc] link close failed', e); }
   }
 }
+
+// An *IDN? answer: `<maker>,<model>,<serial>,<version>`, the maker a name. No other reply the panel asks for has
+// four fields with a word first (a late one must not pass for it).
+const isIdn = (text: string | undefined) => !!text && /^[^,]*[A-Za-z][^,]*(,[^,]*){3}$/.test(text);
 
 export const matches = (p: SerialPort) => {
   const i = p.getInfo();

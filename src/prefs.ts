@@ -10,12 +10,12 @@ import { CURSOR_MODES, DMM_FONTS, FFT_SCALES, MEAS_MAX, MEAS_PICKS, SCOPE_FOLDS,
 
 const KEY = 'openosc-panel.prefs';
 type Bode = Pick<State['bode'], 'start' | 'stop' | 'custom' | 'ppd' | 'count'>;
-type Prefs = Pick<State, 'bodeR' | 'mathR' | 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'persist' | 'scopeFolds' | 'scopeInterp' | 'scopeMeas' | 'servo' | 'trendWin' | 'trendY' | 'workspace' | 'dmmDb' | 'dmmFont'> & { bode: Bode; testRefs: State['test']['refs'] };
+type Prefs = Pick<State, 'allPorts' | 'wsUrl' | 'fastScope' | 'bodeR' | 'mathR' | 'cursors' | 'fftWin' | 'fftScale' | 'fftSpan' | 'persist' | 'scopeFolds' | 'scopeInterp' | 'scopeMeas' | 'servo' | 'trendWin' | 'trendY' | 'workspace' | 'dmmDb' | 'dmmFont'> & { bode: Bode; testRefs: State['test']['refs'] };
 
 const pick = (s: State): Prefs => {
   const { start, stop, custom, ppd, count } = s.bode;
   return {
-    bodeR: s.bodeR, mathR: s.mathR, cursors: s.cursors, fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, persist: s.persist, scopeFolds: s.scopeFolds, scopeInterp: s.scopeInterp,
+    allPorts: s.allPorts, wsUrl: s.wsUrl, fastScope: s.fastScope, bodeR: s.bodeR, mathR: s.mathR, cursors: s.cursors, fftWin: s.fftWin, fftScale: s.fftScale, fftSpan: s.fftSpan, persist: s.persist, scopeFolds: s.scopeFolds, scopeInterp: s.scopeInterp,
     scopeMeas: s.scopeMeas, servo: s.servo, trendWin: s.trendWin, trendY: s.trendY, workspace: s.workspace, dmmDb: s.dmmDb, dmmFont: s.dmmFont, bode: { start, stop, custom, ppd, count }, testRefs: s.test.refs,
   };
 };
@@ -66,9 +66,15 @@ function servo(v: unknown): Prefs['servo'] | undefined {
   return typeof o.angle === 'boolean' && typeof o.span === 'string' && o.span in SERVO_SPANS ? { angle: o.angle, span: o.span as ServoSpan } : undefined;
 }
 
+// A WebSocket address as the connect card takes it.
+export const isWsUrl = (v: unknown): v is string => typeof v === 'string' && v.length <= 200 && /^wss?:\/\/[^\s/]+(\/\S*)?$/.test(v);
+
 const ohms = (v: unknown) => (num(v) && v >= IMP_R.min && v <= IMP_R.max ? v : undefined);
 
 const FIELDS: { [K in keyof Prefs]: (v: unknown) => Prefs[K] | undefined } = {
+  allPorts: oneOf([true, false]),
+  wsUrl: (v) => (isWsUrl(v) ? v : undefined),
+  fastScope: oneOf([true, false]),
   bodeR: ohms,
   mathR: ohms,
   cursors: oneOf(CURSOR_MODES),

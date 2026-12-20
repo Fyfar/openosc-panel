@@ -154,15 +154,15 @@ function fakeBle() {
 // --- which links a page offers (spec: Links offered by where the page runs) ----------------------------
 {
   const at = (p: Partial<Place>) => linksAt({ secure: false, http: false, dev: false, serial: false, bluetooth: false, ...p });
-  assert.deepEqual(at({ secure: true, serial: true, bluetooth: true }), ['usb', 'ble'], 'GitHub Pages in Chrome');
+  assert.deepEqual(at({ secure: true, serial: true, bluetooth: true }), ['usb', 'ble', 'ws'], 'GitHub Pages in Chrome');
   assert.deepEqual(at({ http: true }), ['wifi'], 'the module page in Safari');
   assert.deepEqual(at({ http: true, serial: true, bluetooth: true }), ['wifi'], 'the module page in Chrome: insecure, no USB/BLE');
-  assert.deepEqual(at({ secure: true, serial: true }), ['usb'], 'downloaded file in Firefox');
-  assert.deepEqual(at({ secure: true }), [], 'GitHub Pages in Safari');
-  assert.deepEqual(at({ secure: true, http: true, dev: true, serial: true, bluetooth: true }), ['usb', 'ble', 'wifi'], 'npm run dev');
+  assert.deepEqual(at({ secure: true, serial: true }), ['usb', 'ws'], 'downloaded file in Firefox');
+  assert.deepEqual(at({ secure: true }), ['ws'], 'GitHub Pages in Safari');
+  assert.deepEqual(at({ secure: true, http: true, dev: true, serial: true, bluetooth: true }), ['usb', 'ble', 'wifi', 'ws'], 'npm run dev');
   const choices = (p: Partial<Place>) => choicesAt({ secure: false, http: false, dev: false, serial: false, bluetooth: false, ...p });
-  assert.deepEqual(choices({ secure: true, serial: true, bluetooth: true }), ['usb', 'ble', 'wifi'], 'GitHub Pages in Chrome: Wi-Fi opens the module page');
-  assert.deepEqual(choices({ secure: true }), ['wifi'], 'GitHub Pages in Safari: Wi-Fi only');
+  assert.deepEqual(choices({ secure: true, serial: true, bluetooth: true }), ['usb', 'ble', 'wifi', 'ws'], 'GitHub Pages in Chrome: Wi-Fi opens the module page, a typed address last');
+  assert.deepEqual(choices({ secure: true }), ['wifi', 'ws'], 'GitHub Pages in Safari: no USB or Bluetooth');
   assert.deepEqual(choices({ http: true }), ['wifi'], 'the module page: Wi-Fi once');
 }
 

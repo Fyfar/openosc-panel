@@ -1,8 +1,9 @@
 // Which part of a record goes on screen: the normal 10-div window, a stopped record's zoom, and the stopped pass's
 // wake-up on a zoom change.
-import { type State, useDev } from '../store';
+import { type State, useDev, onDecoder } from '../store';
 import { clamp } from '../format';
 import { get, set } from './core';
+import { isRolling } from '../device';
 import { pretrigIdx } from '../frame';
 import { scopeData, type Rec } from './scopeData';
 
@@ -56,7 +57,7 @@ function step125(v: number, dir: 1 | -1) {
 // moves by screens; Fit is the whole record, unsnapped. Clamped to [MIN_ZOOM, the record or the normal screen,
 // whichever is longer] and to the record's ends. null: back on the normal screen (a record shorter than it).
 export function nextZoom(rec: Rec, s: Pick<Scope, 'tb'> & { trig: Pick<Scope['trig'], 'pos'> }, cur: View | null, act: ZoomAct): View | null {
-  const normal = screenWindow(rec.samples, rec.interval, rec.origin0, s), N = rec.samples;
+  const normal = rec.view ?? screenWindow(rec.samples, rec.interval, rec.origin0, s), N = rec.samples;
   const from = cur ?? { start: normal.start, len: normal.len }, max = Math.max(N, normal.len);
   let { start, len } = from;
   if ('step' in act) {
@@ -83,7 +84,7 @@ export const resetZoom = () => set({ zoom: null });
 // (remote() leaves the slice alone when nothing changed), X-Y, the Decoder, another instrument. Run, Single and a
 // new record (publish) too.
 useDev.subscribe((s, prev) => {
-  if (s.zoom && (s.scope !== prev.scope || s.xy || s.mode !== 'scope' || s.workspace.scope === 'decoder')) resetZoom();
+  if (s.zoom && (s.scope !== prev.scope || s.xy || s.mode !== 'scope' || onDecoder(s))) resetZoom();
   if (s.zoom !== prev.zoom) wake();
 });
 // A stopped pass sleeps until a zoom change wakes it: a pan doesn't wait the full sleep for its detail.
@@ -93,3 +94,15 @@ export const nap = (ms: number) => new Promise<void>((done) => {
   wake = () => { clearTimeout(t); done(); };
 });
 
+// Where the screen is in a record read whole, in samples from its first. Time 0 is the trigger; the screen's centre
+// is TIM:OFFS past it, and the trigger sits TRIG:POS percent across (the middle where neither can be set). Roll: the
+// newest sample at the right edge. No trigger otherwise: a capture that comes in parts fills the screen from its first
+// point, as the device's own screen does; a whole one is shown around its pretrigger point.
+export function wholeWindow(samples: number, full: { samples: number; parts: boolean }, interval: number, xorig: number) {
+  const { scope: s, caps } = get(), len = (10 * s.tb) / interval;
+  if (isRolling(s, caps.scope)) return { start: samples - len, len };
+  const triggered = xorig < -interval / 2;
+  if (!triggered && full.parts) return { start: 0, len };
+  const trig = triggered ? -xorig / interval : pretrigIdx(full.samples, s.trig.pos);
+  return { start: trig + (caps.scope.hoff ? s.hoff / interval : 0) - (s.trig.pos / 100) * len, len };
+}

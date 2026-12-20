@@ -3,7 +3,7 @@ import type { State } from '../store';
 import { REDUCTIONS, TRIG_READ_TYPES, isBand, type TrigWhen, vdiv } from '../device';
 import { finite, get, link, nearest, now, num, on, onOff } from './core';
 import { swapChan } from '../link';
-import { qualTrig as hasQual } from '../caps';
+import { qualTrig as hasQual, type Caps, type Slope } from '../caps';
 
 type Scope = State['scope'];
 type Status = State['scopeStatus'];
@@ -30,7 +30,18 @@ export function scopeDiff(a: Scope, b: Scope): string[] {
   // it (-221, 'Cannot change interleave now') while one is held (0.23.10 scope.cpp / FrameStore::drop).
   if (a.interleave !== b.interleave) c.push('WAV:SNAP', `ACQ:INT ${b.interleave}`);
   if (a.reduction !== b.reduction) c.push(`DISP:CONT REDUCTION,${REDUCTIONS.indexOf(b.reduction)}`);
-  return c;
+  return c.filter(has);
+}
+
+// A setting the device doesn't have is never sent, whatever the store holds from a device before it.
+const NEEDS: [RegExp, (c: Caps['scope']) => boolean][] = [
+  [/:COUP /, (c) => c.coups.length > 1], [/:PROB /, (c) => c.probes.length > 1], [/^TIM:OFFS /, (c) => c.hoff],
+  [/^TRIG:EDGE:NREJ /, (c) => c.nrej], [/^TRIG:POS /, (c) => c.hpos], [/^ACQ:MDEP /, (c) => c.depths.length > 0],
+  [/^ACQ:ROLL /, (c) => Number.isFinite(c.rollTb)], [/^(ACQ:INT|WAV:SNAP|DISP:CONT) ?/, (c) => c.held],
+];
+function has(cmd: string) {
+  const c = get().caps.scope;
+  return NEEDS.every(([re, ok]) => !re.test(cmd) || ok(c));
 }
 
 type Trig = Scope['trig'];
@@ -131,6 +142,7 @@ const viewQ = (settings: boolean) => {
   return [...(link.swapped ? VIEW_Q.toReversed() : VIEW_Q), ...(mean ? ['DISP:CONT? REDUCTION'] : [])];
 };
 export async function readScopeReplies(settings: boolean, head: string[] = []): Promise<ScopeReplies | null> {
+  if (!get().caps.scope.held) return readListed(settings);
   if (groupedReads()) return readGrouped(settings, head);
   const qual = settings && qualTrig();
   const view = viewQ(settings);
@@ -138,6 +150,36 @@ export async function readScopeReplies(settings: boolean, head: string[] = []): 
   // *CLS: the counter queues -230 when there's no signal; don't let the queue fill.
   const vals = (await link.texts([...head, ...Object.values(STATUS_Q), ...more, '*CLS'])).slice(head.length);
   return splitReplies(vals, settings, qual, view.length ? vals.slice(-view.length) : []);
+}
+
+// A device that follows COMMANDS.md is asked only what its capabilities name; every other field reads NAN, which
+// settingsOf and the status take as "not there".
+type Asked<K extends string> = Partial<Record<K, boolean>>;
+function statusAsked(): Asked<keyof StatusReply> {
+  const { caps } = get(), two = caps.channels === 2;
+  return { stat: true, swe: true, fc1: caps.scope.fcnt, fc2: caps.scope.fcnt && two, rem: !!caps.remote };
+}
+function settingsAsked(): Asked<keyof Settings> {
+  const { caps } = get(), c = caps.scope, two = caps.channels === 2, probe = c.probes.length > 1, coup = c.coups.length > 1;
+  return {
+    tb: true, src: true, slope: true, lev: true, hoff: c.hoff, nrej: c.nrej, pos: c.hpos, mdep: c.depths.length > 0, roll: Number.isFinite(c.rollTb),
+    d1: true, s1: true, o1: true, p1: probe, c1: coup, d2: two, s2: two, o2: two, p2: two && probe, c2: two && coup,
+  };
+}
+const asked = <K extends string>(q: Record<K, string>, on: Asked<K>) => (Object.keys(q) as K[]).filter((k) => on[k]);
+const filled = <K extends string>(q: Record<K, string>, keys: K[], vals: string[]) =>
+  ({ ...Object.fromEntries(Object.keys(q).map((k) => [k, 'NAN'])), ...Object.fromEntries(keys.map((k, i) => [k, vals[i] ?? 'NAN'])) }) as Record<K, string>;
+
+async function readListed(settings: boolean): Promise<ScopeReplies> {
+  const st = asked(STATUS_Q, statusAsked()), se = settings ? asked(SETTINGS_Q, settingsAsked()) : [];
+  const qual = settings && qualTrig(), qu = qual ? (Object.keys(QUAL_Q) as (keyof QualReply)[]) : [];
+  const vals = await link.texts([...st.map((k) => STATUS_Q[k]), ...se.map((k) => SETTINGS_Q[k]), ...qu.map((k) => QUAL_Q[k]), '*CLS']);
+  return {
+    status: filled(STATUS_Q, st, vals),
+    settings: settings ? filled(SETTINGS_Q, se, vals.slice(st.length)) : null,
+    qual: qual ? filled(QUAL_Q, qu, vals.slice(st.length + se.length)) : null,
+    view: [],
+  };
 }
 
 const STATUS_N = Object.keys(STATUS_Q).length, SETTINGS_N = Object.keys(SETTINGS_Q).length, QUAL_N = Object.keys(QUAL_Q).length;
@@ -192,6 +234,10 @@ function fields(reply: string, n: number): string[] | null {
   return f.length >= n ? f.slice(0, n) : null;
 }
 
+const COUPS = ['DC', 'AC', 'GND'] as const;
+// RFAL (both edges) also where the device doesn't list it: its own keys may set it (COMMANDS.md, values outside the lists).
+const slopeOf = (r: string): Slope => (r.toUpperCase().startsWith('NEG') ? 'NEG' : r.toUpperCase().startsWith('RFAL') ? 'RFAL' : 'POS');
+
 const TRIG_WHENS: TrigWhen[] = ['ANY', 'LESS', 'GRE', 'INS', 'OUTS'];
 const oneOf = <T extends string>(r: string, all: readonly T[], cur: T) => all.find((x) => x === r.toUpperCase()) ?? cur;
 
@@ -212,7 +258,7 @@ export function settingsOf(r: Settings, q: QualReply | null, view: string[]): Pa
     const pm = parseFloat(view[i] ?? ''), shiftDiv = Number.isFinite(pm) ? +(((500 - pm) * 8) / 1000).toFixed(2) : c.shiftDiv;
     return {
       on: on(r[`d${n}` as 'd1']),
-      coup: r[`c${n}` as 'c1'] === 'AC' ? 'AC' as const : 'DC' as const,
+      coup: COUPS.find((x) => x === r[`c${n}` as 'c1'].toUpperCase()) ?? 'DC',
       probe: Number.isFinite(probe) ? probe : c.probe,
       vdivMv: Number.isFinite(vd) && Number.isFinite(probe) ? nearest(get().caps.scope.vdivMv, (vd / probe) * 1000) : c.vdivMv,
       offsetDiv: Number.isFinite(offs) && vd > 0 ? +(offs / vd + shiftDiv).toFixed(2) : c.offsetDiv,
@@ -228,10 +274,10 @@ export function settingsOf(r: Settings, q: QualReply | null, view: string[]): Pa
       ...cur.trig,
       ...(q ? qualOf(q, cur.trig) : {}),
       src: r.src.endsWith('2') ? 2 : 1,
-      slope: r.slope.startsWith('NEG') ? 'NEG' : 'POS',
+      slope: slopeOf(r.slope),
       level: Number.isFinite(num(r.lev)) ? num(r.lev) : cur.trig.level,
       nrej: r.nrej === 'NAN' ? cur.trig.nrej : on(r.nrej),
-      pos: Number.isFinite(num(r.pos)) ? num(r.pos) : cur.trig.pos,
+      pos: Number.isFinite(num(r.pos)) ? num(r.pos) : get().caps.scope.hpos ? cur.trig.pos : 50, // not settable: the middle
     },
     ...(Number.isFinite(num(r.mdep)) ? { mdepth: num(r.mdep) } : {}),
     roll: on(r.roll),

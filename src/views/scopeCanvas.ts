@@ -1,6 +1,6 @@
 // The Y-T trace canvas: grid, traces, level and trigger markers, cursors (X-Y: ScopeXy's drawXy).
 // Pure drawing from the frames and settings it is given; Scope's useDrawLoop decides when.
-import { decidesHigh, isBand, vdiv } from '../device';
+import { decidesHigh, isBand, vdiv, type RollAt } from '../device';
 import { eachColumn, eachJoinedPoint, joins, rolls, shownAs, timeWindow, trigShift, type Frame, type Interp, type RecordWindow, type Refs } from '../frame';
 import { colourize, PERSIST_COLS, PERSIST_ROWS, type Persistence } from '../persist';
 import type { Channel, CursorMode, State } from '../store';
@@ -28,7 +28,7 @@ type MarkView = { ch: 0 | 1 | 2; key: MeasKey; meas: Meas; marks: Marks | null }
 // xy: null draws Y-T, else X-Y (no markers, no cursors, no references, MATH only as an axis).
 // persist: the persistence image to draw under the references, null when off. hist: a history frame drawn in place
 // of the live one, trigger-relative like a reference (math then is its MATH); the live frame still sets the axis.
-export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xy: XyView | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null, hist: Frame[] | null, rollTb: number, mark: MarkView | null) {
+export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xy: XyView | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null, hist: Frame[] | null, rollAt: RollAt, mark: MarkView | null) {
   const { g, W, H, dpr } = fitCanvas(c);
   drawGrid(g, W, H, dpr);
   if (xy) {
@@ -37,7 +37,7 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], r
   }
 
   if (persist) drawPersistence(g, W, H, s, persist);
-  const time = drawTraces(g, W, H, s, frames, refs, math, zoom, interp, samples, dpr, hist, rollTb);
+  const time = drawTraces(g, W, H, s, frames, refs, math, zoom, interp, samples, dpr, hist, rollAt);
   drawMarkers(g, W, H, s, trigX(s, frames[0], zoom), dpr);
   if (mark && frames.length) drawMeasMarks(g, W, H, s, math, mark, time, dpr);
   if (math) marker(g, 0, clampY(yAt(H, math.scale, math.offsetDiv)(0), H), colors().math, 'M', 'right', dpr);
@@ -80,10 +80,10 @@ function drawPersistence(g: CanvasRenderingContext2D, W: number, H: number, s: S
 // References keep trigger-relative time: on an untriggered trace they are placed by its pretrigger point (`samples`:
 // the record's length, 0 unknown: unshifted).
 // io.fetchChannel returns the 10-div screen window (or the whole record when it's shorter), or the zoom's.
-function drawTraces(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, zoom: Zoom, interp: Interp, samples: number, dpr: number, hist: Frame[] | null, rollTb: number) {
-  const f0 = frames[0], { t0, span } = timeWindow(s, f0, zoom, rollTb);
-  const refT0 = t0 - (f0 && samples && !rolls(s, f0, rollTb) ? trigShift(f0, samples, s.trig.pos) : 0);
-  if (f0 && !rolls(s, f0, rollTb)) heldGaps(g, W, H, f0, zoom, dpr);
+function drawTraces(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, zoom: Zoom, interp: Interp, samples: number, dpr: number, hist: Frame[] | null, rollAt: RollAt) {
+  const f0 = frames[0], { t0, span } = timeWindow(s, f0, zoom, rollAt);
+  const refT0 = t0 - (f0 && samples && !rolls(s, f0, rollAt) ? trigShift(f0, samples, s.trig.pos) : 0);
+  if (f0 && !rolls(s, f0, rollAt)) heldGaps(g, W, H, f0, zoom, dpr);
   for (const r of refs) if (r) drawTrace(g, W, H, shownAs(r, s.reduction), yOf(H, s.ch[r.ch]), colors().ch[r.ch], 'ref', refT0, span, interp, dpr);
   const [shown, style, at] = hist ? [hist, 'old' as const, refT0] : [frames, 'live' as const, t0];
   for (const f of shown) drawTrace(g, W, H, shownAs(f, s.reduction), yOf(H, s.ch[f.ch]), colors().ch[f.ch], style, at, span, interp, dpr);

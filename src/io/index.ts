@@ -2,14 +2,15 @@
 // SCPI sync subscription, and system commands. Instruments live in ./dmm ./scope ./gen ./bode,
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
-import { LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
+import { isWireless, LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
 import { learnCaps } from '../caps';
 import { modeOff } from '../caps/derive';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
-import { matches, sleep, VID, type Transport } from '../link';
+import { sleep, type Transport } from '../link';
 import { blePipe, pickBle, wifiUrl, wsPipe } from '../transports';
-import { useDev, type State } from '../store';
+import { alike, choosePort, identifyTries, knownPort, rememberPort } from './ports';
+import { useDev, type State, onDecoder } from '../store';
 import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
 import { flushDec, leaveDecoder } from './decoder';
 import { dmmLoop, flushDmm } from './dmm';
@@ -69,7 +70,7 @@ async function flush<K extends Key>(k: K) {
 // off (setMode and disconnect do it for the other ways out). `leaveOwed`: an instrument switch away from it
 // whose setMode a quicker click superseded; the surviving one sends it. A protocol click still waiting for
 // its flush must not follow the OFF.
-const decoderShown = () => get().mode === 'scope' && get().workspace.scope === 'decoder';
+const decoderShown = () => get().mode === 'scope' && onDecoder(get());
 let leaveOwed = false;
 function leave(quick = false) {
   leaveOwed = false;
@@ -83,7 +84,7 @@ async function payLeave() {
   else if (leaveOwed) await leave();
 }
 useDev.subscribe((s, prev) => {
-  if (s.link === 'connected' && s.mode === 'scope' && prev.mode === 'scope' && prev.workspace.scope === 'decoder' && s.workspace.scope !== 'decoder') void leave();
+  if (s.link === 'connected' && s.mode === 'scope' && prev.mode === 'scope' && onDecoder(prev) && !onDecoder(s)) void leave();
 });
 
 // Nothing reads the meter once the link leaves 'connected' (profile switch, disconnect, lost cable):
@@ -113,7 +114,7 @@ const PROFILE_WAIT_MS = 10_000; // a profile switch: the meter back on USB, or *
 async function openPort(port: SerialPort, probe = true) {
   link.onClose = null;
   await link.open(port);
-  await handshake(probe);
+  await handshake(probe, identifyTries(port));
 }
 
 async function openWireless(open: () => Promise<Transport>, probe = true) {
@@ -122,15 +123,36 @@ async function openWireless(open: () => Promise<Transport>, probe = true) {
   await handshake(probe);
 }
 
-async function handshake(probe: boolean) {
-  const idn = await link.identify();
-  if (!idn) { await link.close(); throw new Error(t('No OpenOSC reply to *IDN?')); }
+async function handshake(probe: boolean, tries?: number) {
+  const idn = await link.identify(tries);
+  if (!idn) { await link.close(); throw new Error(t('No reply to *IDN?')); }
   link.onClose = onLinkClosed;
   // par: read again before a switch that needs it (SYST:PAR?), never at connect.
   link.swapped = false;
-  set({ ...identity(idn), via: link.kind, par: false, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null });
+  set({ ...identity(idn), via: link.kind, par: false, shown: null, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null });
+  remoteByPanel = false; // a new session: whatever turned it on is not this one
   if (probe) await probeBoard();
   await readSwap();
+  await readInstrument();
+}
+
+// A device without profiles (caps.session.instruments). both: the session serves the scope and the multimeter at
+// once, as under SYST:PAR. modes: SYST:MODE? names the one it serves now; `screen` is the one last known or asked for.
+type Screen = 'scope' | 'dmm' | 'other';
+let screen: Screen | null = null;
+const screenOf = (reply: string): Screen | null => {
+  const r = reply.trim().toUpperCase();
+  return r.startsWith('SCOP') ? 'scope' : r === 'DMM' ? 'dmm' : /^[A-Z]\w*$/.test(r) ? 'other' : null; // NAN, an error text: unknown
+};
+const profileOf = (s: Screen | null): Profile => (s === 'dmm' ? 'XDM1041' : 'DS1052');
+const byModes = () => get().caps.session.instruments === 'modes';
+async function readInstrument() {
+  const how = get().caps.session.instruments;
+  if (how === 'both') set({ par: true });
+  if (how !== 'modes') return;
+  const reply = await link.q('SYST:MODE?').catch(() => '');
+  screen = screenOf(reply);
+  set({ profile: profileOf(screen), shown: screen === 'other' ? reply.trim() : null });
 }
 
 // Swap CH1/CH2 is a display setting of the meter; SCPI keeps the physical inputs, so the link maps them (Link.swapped).
@@ -140,8 +162,8 @@ async function readSwap() {
 }
 
 function identity(idn: string) {
-  const [, model, serial, fw] = idn.split(',');
-  return { idn: { model, serial, fw }, profile: (model === 'XDM1041' ? 'XDM1041' : 'DS1052') as Profile };
+  const [maker, model, serial, fw] = idn.split(',').map((x) => x.trim());
+  return { idn: { maker, model, serial, fw }, profile: (model === 'XDM1041' ? 'XDM1041' : 'DS1052') as Profile };
 }
 
 async function probeBoard() {
@@ -176,7 +198,7 @@ function onLinkClosed() {
 // A remembered port that opens but stays silent takes ~15 s to give up on. By then the click's
 // user activation (~5 s) is gone and requestPort() would throw, so ask for a second click.
 async function pickPort() {
-  const granted = skipGranted ? undefined : (await navigator.serial!.getPorts()).find(matches);
+  const all = get().allPorts, granted = skipGranted ? undefined : await knownPort(all);
   if (granted) {
     try { await openPort(granted); return; } catch (e) {
       if (navigator.userActivation && !navigator.userActivation.isActive) {
@@ -185,7 +207,9 @@ async function pickPort() {
       }
     }
   }
-  await openPort(await navigator.serial!.requestPort({ filters: [{ usbVendorId: VID }] }));
+  const port = await choosePort(all);
+  await openPort(port);
+  if (all) rememberPort(port);
 }
 
 export async function connect(kind: LinkKind = 'usb') {
@@ -206,15 +230,16 @@ export async function connect(kind: LinkKind = 'usb') {
     const m = errText(e);
     if (/No port selected|cancelled the requestDevice/i.test(m)) return; // the user closed the browser's chooser
     if (kind !== 'usb' || skipGranted) return fail(t('Connect failed: {error}.', { error: m }));
+    if (get().allPorts) return fail(t('Connect failed: {error}. On Linux add yourself to the dialout group.', { error: m }));
     fail(t('Connect failed: {error}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.', { error: m }));
   }
 }
 
 // Bluetooth asks for the device once (needs the click); the returned opener reconnects to it without asking.
-async function opener(kind: 'wifi' | 'ble'): Promise<() => Promise<Transport>> {
-  if (kind === 'wifi') {
-    const url = wifiUrl();
-    return () => wsPipe(url);
+async function opener(kind: Exclude<LinkKind, 'usb'>): Promise<() => Promise<Transport>> {
+  if (kind === 'wifi' || kind === 'ws') {
+    const url = kind === 'ws' ? get().wsUrl : wifiUrl();
+    return () => wsPipe(url, kind);
   }
   const device = await pickBle();
   return () => blePipe(device);
@@ -223,16 +248,25 @@ async function opener(kind: 'wifi' | 'ble'): Promise<() => Promise<Transport>> {
 // The port answered *IDN?: connect() and a reconnect go on alike. The view follows the profile unless it
 // works in both (Generator).
 async function afterOpen() {
-  const remoteOn = on(await link.q('SYST:REM?').catch(() => '0'));
-  const { profile, mode } = get();
-  const fits = PROFILE_OF[mode] === null || PROFILE_OF[mode] === profile;
-  const next = fits ? mode : profile === 'XDM1041' ? 'dmm' : 'scope';
-  set({ remote: remoteOn, link: 'connected', mode: modeOff(get().caps, next) ? 'scope' : next });
+  const remoteOn = !!get().caps.remote && on(await link.q('SYST:REM?').catch(() => '0'));
+  set({ remote: remoteOn, mode: viewAtOpen() });
+  await scopeRemote(); // before `connected`: no view can be chosen meanwhile
+  set({ link: 'connected' });
   // After the loop's first batch, where the scope holds a frame: its 9 queries took 4 ms there, ~380 ms
   // before it (ZT703S, 0.21.19). The view shows the defaults meanwhile.
   startLoop();
   if (get().caps.gen) void readGen();
   void watchProfile();
+}
+
+// The view kept from before when the session serves it, else the one it does serve; never one the device lacks.
+// A device showing something else (its generator's screen) opens on the Generator: the panel doesn't switch it back.
+function viewAtOpen(): Mode {
+  const { profile, mode, caps, par } = get();
+  if (byModes() && screen === 'other' && caps.gen) return 'gen';
+  const fits = par || PROFILE_OF[mode] === null || PROFILE_OF[mode] === profile;
+  const next = fits ? mode : profile === 'XDM1041' ? 'dmm' : 'scope';
+  return modeOff(caps, next) ? (['scope', 'dmm', 'gen'] as const).find((m) => !modeOff(caps, m)) ?? 'scope' : next;
 }
 
 // Closed by the device while connected (a mode switch on its keys, a reboot): wait for the same device
@@ -274,7 +308,7 @@ async function reconnect() {
 async function reopen(old: SerialPort | null, ms: number, probe: boolean, gone: () => boolean, fits = () => true) {
   const skip = new Set<SerialPort>();
   for (const end = now() + ms; now() < end && !gone();) {
-    const ports = (await navigator.serial!.getPorts()).filter((x) => matches(x) && !skip.has(x));
+    const ports = (await navigator.serial!.getPorts()).filter((x) => alike(x, old) && !skip.has(x));
     const p = ports.find((x) => x !== old) ?? ports.find((x) => x === old);
     if (!p) { await sleep(30); continue; }
     if (p !== old) skip.add(p);
@@ -392,15 +426,14 @@ const PROFILE_POLL_MS = 1500, SIGNAL_POLL_MS = 5000;
 let watching = -1;
 // Also reads the module's signal level (0.23 level) every SIGNAL_POLL_MS: the one wireless-only poll there is.
 async function watchProfile() {
-  if (reenumerates() || watching === link.opens) return;
+  if (reenumerates() || watching === link.opens || get().caps.session.instruments === 'both') return;
   const mine = (watching = link.opens);
   let signalDue = 0;
   while (link.opens === mine && !link.closed) {
     await sleep(PROFILE_POLL_MS);
     if (switching || get().link !== 'connected' || get().lease) continue;
-    const idn = await link.q('*IDN?').catch(() => null);
-    if (idn) await followProfile(idn);
-    if (link.kind === 'usb' || now() < signalDue || !get().caps.signal || get().link !== 'connected' || link.opens !== mine) continue;
+    await followDevice();
+    if (!isWireless(link.kind) || now() < signalDue || !get().caps.signal || get().link !== 'connected' || link.opens !== mine) continue;
     signalDue = now() + SIGNAL_POLL_MS;
     await readSignal();
   }
@@ -415,6 +448,27 @@ async function readSignal() {
   if (get().link === 'connected') set({ signal: nextSignal(get().signal, rssiOf(reply, link.kind), ms) });
 }
 
+async function followDevice() {
+  if (byModes()) return followScreen();
+  const idn = await link.q('*IDN?').catch(() => null);
+  if (idn) await followProfile(idn);
+}
+
+// Another instrument chosen on the device's keys (or from the console). A reply from before a switch the panel itself
+// made meanwhile is dropped. The Generator view works whatever is shown: it stays.
+async function followScreen() {
+  const before = screen, reply = await link.q('SYST:MODE?').catch(() => ''), shown = screenOf(reply);
+  if (!shown || screen !== before || switching || get().link !== 'connected' || get().lease) return;
+  set({ shown: shown === 'other' ? reply.trim() : null });
+  if (shown === screen) return;
+  screen = shown;
+  if (shown !== 'dmm') stopDmmLog(); // no more readings
+  set({ profile: profileOf(shown) });
+  const view = shown === 'other' ? 'gen' : shown;
+  if (get().mode !== 'gen' && !modeOff(get().caps, view)) await showMode(view, false);
+  else startLoop();
+}
+
 async function followProfile(idn: string) {
   const next = identity(idn);
   if (reenumerates() || switching || get().link !== 'connected' || next.profile === get().profile) return;
@@ -426,7 +480,10 @@ async function followProfile(idn: string) {
   await afterOpen();
 }
 
-export async function setMode(m: Mode) {
+export const setMode = (m: Mode) => showMode(m, true);
+
+// `tell`: the device is to follow; false: it has changed already.
+async function showMode(m: Mode, tell: boolean) {
   if (get().link === 'switching' || get().link === 'reconnecting' || get().lease || modeOff(get().caps, m)) return;
   oweLeave(m);
   set({ mode: m });
@@ -435,10 +492,11 @@ export async function setMode(m: Mode) {
   if (get().link !== 'connected' || !current(id)) return;
   await payLeave(); // before SYST:MODE: the decoder lives in the scope profile
   const want = PROFILE_OF[m];
-  if (want) await toProfile(want);
+  if (want && tell) await toProfile(want);
   // A parallel switch never leaves `connected`, which ends a DMM log on a profile switch: end it here.
   if (get().par && m !== 'dmm' && m !== 'gen') stopDmmLog();
   if (current(id) && get().link === 'connected') {
+    await scopeRemote();
     if (m === 'gen') await readGen();
     startLoop();
   }
@@ -447,9 +505,20 @@ export async function setMode(m: Mode) {
 // SYST:PAR (0.22.10, SCPI only, never set by the panel): the session serves both profiles and SYST:MODE
 // changes only the screen, no re-enumeration. Read just before a switch that would need the other profile.
 async function toProfile(want: Profile) {
+  if (get().caps.session.instruments === 'both') return;
+  if (byModes()) return toScreen(want === 'XDM1041' ? 'dmm' : 'scope');
   if (get().caps.session.par && want !== get().profile) set({ par: on(await link.q('SYST:PAR?').catch(() => '0')) });
   if (get().par) await ctl([`SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`]);
   else if (want !== get().profile) await switchProfile(want);
+}
+
+// `screen` first: the command is queued in the same step, so a SYST:MODE? asked after it sees the new instrument. A
+// refused switch (toasted by ctl) leaves them different, and followScreen brings the view back.
+async function toScreen(want: 'scope' | 'dmm') {
+  if (screen === want) return;
+  screen = want;
+  set({ profile: profileOf(want), shown: null });
+  await ctl([`SYST:MODE ${want === 'dmm' ? 'DMM' : 'SCOP'}`], 6000);
 }
 
 // One loop at a time, chosen by mode + profile; the generator view runs one only for a DMM log or an
@@ -459,6 +528,7 @@ function startLoop() {
   if (lease) return; // Files (until closeFiles) or a Bode sweep holds the link
   if ((mode === 'dmm' || (mode === 'gen' && (logging || armed))) && serves('XDM1041') && get().caps.dmm) runLoop('dmm', dmmLoop);
   else if (mode === 'scope' && serves('DS1052')) runLoop('scope', scopeLoop);
+  else if (get().caps.generic) set({ stats: LINK_LABEL[link.kind] }); // no profiles to name
   else set({ stats: t('{link} · {profile} profile · idle', { link: LINK_LABEL[link.kind], profile }) });
 }
 
@@ -505,15 +575,59 @@ export async function closeCal() {
   if (current(id) && get().link === 'connected' && !get().lease) startLoop();
 }
 
+// The header's button. Where the panel turns Remote on by itself for the scope (caps.remote 'scope'), it also
+// chooses whether it does.
 export async function setRemote(v: boolean) {
-  if (await ctl([`SYST:REM ${onOff(v)}`])) return;
-  const r = await link.q('SYST:REM?').catch(() => null);
-  if (r !== null) set({ remote: on(r) });
+  if (!(await sendRemote(v)) || !remoteInScope()) return;
+  set({ fastScope: v });
+  remoteByPanel = v;
+  endedOnDevice = false;
 }
+
+let sending = 0;
+async function sendRemote(v: boolean) {
+  sending++;
+  try {
+    if (await ctl([`SYST:REM ${onOff(v)}`])) return false;
+    const r = await link.q('SYST:REM?').catch(() => null);
+    if (r !== null) set({ remote: on(r) });
+    return true;
+  } finally {
+    sending--;
+  }
+}
+
+// A device may send more frames a second under SYST:REM (it stops drawing the traces itself). Remote locks its
+// keys, so it is on only while the panel shows the scope; a lock the user asked for in another view stays.
+// `remoteByPanel`: the panel turned it on for that. `endedOnDevice`: a key of the device ended it (seen in the scope's
+// status read): not turned on again until the user asks.
+let remoteByPanel = false, endedOnDevice = false;
+const remoteInScope = () => get().caps.remote === 'scope' && get().mode === 'scope';
+useDev.subscribe((s, prev) => {
+  if (prev.remote && !s.remote && remoteByPanel && !sending) { remoteByPanel = false; endedOnDevice = true; }
+  if (s.link === 'disconnected' && prev.link !== 'disconnected') endedOnDevice = false;
+});
+// One at a time: a view chosen while SYST:REM ON was still on its way saw `remoteByPanel` unset, sent nothing, and
+// the keys stayed locked in that view.
+let remoteJob: Promise<void> = Promise.resolve();
+const scopeRemote = () => (remoteJob = remoteJob.then(async () => {
+  if (get().caps.remote !== 'scope') return;
+  const want = remoteInScope() && get().fastScope && !endedOnDevice;
+  if (want === remoteByPanel || (want && get().remote)) return;
+  if (await sendRemote(want)) remoteByPanel = want;
+}).catch(() => {}));
+
+// Under Remote such a device's screen may show a message over traces that stand still: Remote is off for the
+// picture. The device draws its capture before it runs the next command, so nothing waits in between.
+const readScreen = () => link.tx(async (run) => {
+  const hidden = get().caps.remote === 'scope' && get().remote;
+  if (hidden) await run(['SYST:REM OFF']);
+  try { return (await run(['DISP:DATA?'], 10000))[0]; } finally { if (hidden) await run(['SYST:REM ON']).catch(() => {}); }
+});
 
 export async function screenshot(): Promise<Blob | null> {
   try {
-    const [r] = await link.run(['DISP:DATA?'], 10000);
+    const r = await readScreen();
     if (!r.bin) { fail(t('Screenshot: {text}', { text: r.text ?? '' })); return null; }
     return new Blob([r.bin as BlobPart], { type: 'image/bmp' });
   } catch (e) {

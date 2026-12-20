@@ -2,7 +2,7 @@ import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { ampLimit, angleWidth, genLabel, HALVED_NOTE, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, widthAngle, type ServoSpan, type Shape } from '../device';
-import { fixedLevelLabel, fixedLevelNote, genHalved, genSpec, levelPanel, shapeOff, useDevice, type Device } from './screens';
+import { fixedLevelLabel, fixedLevelNote, genHalved, genSpec, levelPanel, minHzOf, servoOk, shapeOff, useDevice, type Device } from './screens';
 import { clamp, fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { t } from '../i18n';
 import { useDev, type State } from '../store';
@@ -60,7 +60,7 @@ export function Generator() {
   const dev = useDevice();
   const patch = useDev((s) => s.patch);
   const set: SetGen = (p) => patch('gen', p);
-  const spec = genSpec(dev), level = levelPanel(dev);
+  const spec = genSpec(dev);
   const arb = g.shape === 'ARB';
   const [note, setNote] = useState<string | null>(null);
 
@@ -68,7 +68,7 @@ export function Generator() {
     const next = SHAPES.find((s) => s.id === id)!;
     const r = applyShape(g.freq, { label: next.label, max: spec.maxHz[id] });
     setNote(r.note);
-    set({ shape: id, freq: r.freq });
+    set({ shape: id, freq: Math.max(r.freq, minHzOf(dev, id)), other: null });
   };
 
   return (
@@ -84,7 +84,7 @@ export function Generator() {
                 title={shapeOff(dev, s.id)}
                 className={clsx(
                   'flex flex-col items-center gap-1.5 rounded-md border px-2 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                  s.id === g.shape ? 'border-accent bg-accent/15 text-fg' : 'border-border bg-canvas text-muted hover:text-fg',
+                  s.id === g.shape && !g.other ? 'border-accent bg-accent/15 text-fg' : 'border-border bg-canvas text-muted hover:text-fg',
                 )}
               >
                 <svg viewBox="0 0 64 28" className="h-7 w-16">
@@ -95,6 +95,7 @@ export function Generator() {
               </button>
             ))}
           </div>
+          {g.other && <p className="mt-2 flex items-center gap-1.5 text-xs text-muted"><Info size={13} /> {t('The device plays {shape}, set on its own keys. Pick a shape here to change it.', { shape: g.other })}</p>}
         </Panel>
 
         <Panel
@@ -106,7 +107,7 @@ export function Generator() {
               <Info size={15} /> {t('The meter plays its arbitrary waveform: set its rate on the Arbitrary workspace.')}
             </p>
           ) : (
-            <FrequencyControls g={g} label={genLabel(g.shape)} max={spec.maxHz[g.shape]} minHz={spec.minHz} note={note} setNote={setNote} set={set} />
+            <FrequencyControls g={g} label={g.other ?? genLabel(g.shape)} max={spec.maxHz[g.shape]} minHz={minHzOf(dev, g.shape)} note={note} setNote={setNote} set={set} />
           )}
         </Panel>
 
@@ -116,16 +117,26 @@ export function Generator() {
       <aside className={`space-y-4 ${SIDE}`}>
         <OutputPanel g={g} dev={dev} over={g.shape !== 'ARB' && g.freq > spec.maxHz[g.shape]} set={set} />
 
-        {g.shape === 'SQU' && <SquarePanel g={g} dev={dev} set={set} />}
-        {level === 'dac' ? <LevelPanel g={g} set={set} /> : level === 'amp' ? <AmplitudePanel g={g} set={set} /> : <LogicLevelPanel dev={dev} />}
-        <ServoPanel g={g} set={set} />
+        {g.shape === 'SQU' && spec.duty && <SquarePanel g={g} dev={dev} set={set} />}
+        <LevelOf g={g} dev={dev} set={set} />
+        {servoOk(dev) && <ServoPanel g={g} set={set} />}
 
-        <Panel title={t('Power-on')}>
-          <Toggle label={t('Restore output at power-on')} on={g.startup} onChange={(startup) => set({ startup })} />
-        </Panel>
+        {spec.startup && (
+          <Panel title={t('Power-on')}>
+            <Toggle label={t('Restore output at power-on')} on={g.startup} onChange={(startup) => set({ startup })} />
+          </Panel>
+        )}
       </aside>
     </div>
   );
+}
+
+// The level controls of this device's output.
+function LevelOf({ g, dev, set }: { g: Gen; dev: Device; set: SetGen }) {
+  const level = levelPanel(dev);
+  if (level === 'dac') return <LevelPanel g={g} set={set} />;
+  if (level === 'amp') return <AmplitudePanel g={g} set={set} />;
+  return level === 'vpp' ? <VppPanel g={g} dev={dev} set={set} /> : <LogicLevelPanel dev={dev} />;
 }
 
 // The frequency entry of a built-in shape (under AWG the meter's rate is set on the Arbitrary workspace).
@@ -191,7 +202,8 @@ function Preview({ g, dev }: { g: Gen & { shape: Shape }; dev: Device }) {
   const level = levelPanel(dev);
   const [lo, hi, label] = level === 'dac'
     ? [g.low / 4095, g.high / 4095, t('DAC code {low} → {high}', { low: g.low, high: g.high })]
-    : level === 'amp' ? [0, g.amp / 5, t('Amplitude {amp} V (nominal)', { amp: g.amp.toFixed(1) })] : [0, 0.6, fixedLevelLabel(dev)!];
+    : level === 'amp' ? [0, g.amp / 5, t('Amplitude {amp} V (nominal)', { amp: g.amp.toFixed(1) })]
+    : level === 'vpp' ? vppPreview(g, dev) : [0, 0.6, fixedLevelLabel(dev)!];
   const y = (v: number) => 170 - v * 160;
   return (
     <Panel title={t('Preview')} right={<span className="font-mono text-[11px] text-muted">{label}</span>}>
@@ -207,12 +219,20 @@ function Preview({ g, dev }: { g: Gen & { shape: Shape }; dev: Device }) {
   );
 }
 
+// A peak-to-peak level with its offset, on the span the output can reach: the level's top around the offset's ends.
+function vppPreview(g: Gen, dev: Device): [number, number, string] {
+  const { vpp, offset } = genSpec(dev), top = vpp!.max / 2 + (offset?.max ?? 0), bottom = -vpp!.max / 2 + (offset?.min ?? 0);
+  const at = (v: number) => clamp((v - bottom) / (top - bottom), 0, 1);
+  const label = offset ? t('{vpp} V peak-to-peak, offset {offset} V', { vpp: g.amp, offset: g.offset }) : t('{vpp} V peak-to-peak', { vpp: g.amp });
+  return [at(g.offset - g.amp / 2), at(g.offset + g.amp / 2), label];
+}
+
 function SquarePanel({ g, dev, set }: { g: Gen; dev: Device; set: SetGen }) {
-  const { duty } = genSpec(dev), levels = levelPanel(dev) === 'dac';
+  const duty = genSpec(dev).duty!, levels = levelPanel(dev) === 'dac';
   return (
     <Panel title={t('Square')}>
       <div className="space-y-3">
-        <Slider label={t('Duty cycle')} value={g.duty} min={duty.min} max={duty.max} step={duty.step} show={`${g.duty.toFixed(1)} %`} onChange={(d) => set({ duty: d })} reset={null} />
+        <Slider label={t('Duty cycle')} value={g.duty} min={duty.min} max={duty.max} step={duty.step} show={`${g.duty.toFixed(duty.step < 1 ? 1 : 0)} %`} onChange={(d) => set({ duty: d })} reset={null} />
         {levels && (
           <Row label={t('Drive')}>
             <Seg size="xs" value={g.drive} options={[{ id: 'FACT', label: t('Factory') }, { id: 'PWM', label: 'PWM' }]} onChange={(drive) => set({ drive })} />
@@ -315,6 +335,23 @@ function AmplitudePanel({ g, set }: { g: Gen; set: SetGen }) {
     </Panel>
   );
 }
+
+// The 'vpp' level: volts peak to peak, and a DC offset where the device has one. The output's range holds both: the
+// device refuses a pair beyond it, and the readback shows what it kept.
+function VppPanel({ g, dev, set }: { g: Gen; dev: Device; set: SetGen }) {
+  const { vpp, offset } = genSpec(dev);
+  if (!vpp) return null;
+  return (
+    <Panel title={t('Level')}>
+      <div className="space-y-3">
+        <Slider label={t('Peak-to-peak')} value={g.amp} min={vpp.min} max={vpp.max} step={sliderStep(vpp)} reset={null} show={`${g.amp} V`} onChange={(amp) => set({ amp })} />
+        {offset && <Slider label={t('DC offset')} value={g.offset} min={offset.min} max={offset.max} step={sliderStep(offset)} show={`${g.offset} V`} onChange={(v) => set({ offset: v })} />}
+      </div>
+    </Panel>
+  );
+}
+// A slider moves in steps a hand can set: the device's own step, but no finer than a hundredth of the span's decade.
+const sliderStep = (s: { min: number; max: number; step: number }) => Math.max(s.step, 0.01);
 
 // ZT702S: a square wave at a fixed logic level, nothing to set (SOUR:VOLT is refused with -241).
 function LogicLevelPanel({ dev }: { dev: Device }) {

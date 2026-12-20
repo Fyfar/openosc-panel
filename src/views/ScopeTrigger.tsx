@@ -1,6 +1,7 @@
 // The scope trigger panel: Edge and the qualified types (Pulse width, Runt, Rise/fall time, FW.qualTrig).
 import { decidesHigh, isBand, TRIG_TIME, TRIG_TYPES, type TrigType, type TrigWhen } from '../device';
-import { trigTypes, useDevice } from './screens';
+import { recordSamples, scopeHas, slopes, trigTypes, useDevice } from './screens';
+import type { Slope } from '../caps';
 import { fmtTime, fmtVolt, parseSI } from '../format';
 import { extent } from '../frame';
 import * as io from '../io';
@@ -36,8 +37,16 @@ function polarity(type: TrigType) {
   return { label: t('Slope'), pos: t('↑ Rising'), neg: t('↓ Falling') };
 }
 
+// The slopes the device lists. Both edges only for the Edge trigger (the other types read the slope as a polarity).
+// One set on the device's own keys that it doesn't list is shown, and can't be picked.
+function slopeOptions(list: Slope[], tg: ScopeTrig, pol: ReturnType<typeof polarity>) {
+  const label = { POS: pol.pos, NEG: pol.neg, RFAL: t('↕ Both') };
+  const own = list.filter((id) => id !== 'RFAL' || tg.type === 'EDGE');
+  return [...own.map((id) => ({ id, label: label[id] })), ...(own.includes(tg.slope) ? [] : [{ id: tg.slope, label: label[tg.slope], disabled: true }])];
+}
+
 export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m: string) => void }) {
-  const types = trigTypes(useDevice());
+  const dev = useDevice(), types = trigTypes(dev), has = scopeHas(dev);
   const tg = s.trig, band = isBand(tg.type), pol = polarity(tg.type), video = tg.type === 'VID';
   const setT = (p: Partial<ScopeTrig>) => set({ trig: { ...tg, ...p } });
   // TIM:OFFS and TRIG:POS set the same firmware value (the trigger position), so both go to centre.
@@ -53,7 +62,7 @@ export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m:
       </Row>
       {!video && (
         <Row label={pol.label}>
-          <Seg size="xs" value={tg.slope} options={[{ id: 'POS', label: pol.pos }, { id: 'NEG', label: pol.neg }]} onChange={(slope) => setT({ slope })} />
+          <Seg size="xs" value={tg.slope} options={slopeOptions(slopes(dev), tg, pol)} onChange={(slope) => setT({ slope })} />
         </Row>
       )}
       <Row label={t('Sweep')}>
@@ -61,11 +70,11 @@ export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m:
       </Row>
       {!video && (band ? <BandLevels s={s} setT={setT} /> : <LevelSlider s={s} v={tg.level} label={t('Level')} onChange={(level) => setT({ level })} />)}
       {tg.type !== 'EDGE' && !video && <TimeCondition tg={tg} setT={setT} say={say} />}
-      <Slider label={t('Position')} value={tg.pos} min={0} max={100} step={0.5} show={`${tg.pos.toFixed(1)} %`} onChange={(pos) => setT({ pos })} />
-      <Toggle label={t('Noise reject')} on={tg.nrej} onChange={(nrej) => setT({ nrej })} />
+      {has.hpos && <Slider label={t('Position')} value={tg.pos} min={0} max={100} step={0.5} show={`${tg.pos.toFixed(1)} %`} onChange={(pos) => setT({ pos })} />}
+      {has.nrej && <Toggle label={t('Noise reject')} on={tg.nrej} onChange={(nrej) => setT({ nrej })} />}
       <div className="flex gap-2">
         {!band && !video && <Trigger50 s={s} set={set} say={say} />}
-        <Btn className="flex-1" title={t('Trigger mark to the middle of the screen (pretrigger 50 %)')} onClick={center}>{t('Center trigger')}</Btn>
+        {(has.hpos || has.hoff) && <Btn className="flex-1" title={t('Trigger mark to the middle of the screen (pretrigger 50 %)')} onClick={center}>{t('Center trigger')}</Btn>}
       </div>
     </div>
   );
@@ -110,7 +119,7 @@ function TimeCondition({ tg, setT, say }: { tg: ScopeTrig; setT: (p: Partial<Sco
   // (docs/SCOPE_TRIGGERS.md): at the current rate, under one sample or over the record never qualifies.
   const commit = (key: 'tLow' | 'tUpp') => (text: string) => {
     const v = parseSI(text, 's');
-    const { srate } = useDev.getState().scopeStatus, record = useDev.getState().scope.mdepth / srate;
+    const { srate } = useDev.getState().scopeStatus, record = recordSamples(useDev.getState()) / srate;
     const known = Number.isFinite(srate) && srate > 0;
     if (v === null || v < TRIG_TIME.min || v > TRIG_TIME.max) say(t('"{text}" is not a time from 1 ns to 1 s: try 50us, 1.2 ms or 2e-6.', { text: text.trim() }));
     else if (known && v < 1 / srate) say(t('{time} is under one sample ({sample}) at this rate: pick a shorter Time/div first.', { time: fmtTime(v), sample: fmtTime(1 / srate) }));

@@ -21,6 +21,9 @@ const why = (d: Device, f: Feature, plain: string) => msgText(d.why[f] ?? { text
 // App header, footer, PNG name
 export const boardLabel = (d: Device) => d.board;
 export const firmwareLabel = (d: Device) => d.firmware;
+export const isGeneric = (d: Device) => d.generic;
+export const remoteKind = (d: Device) => d.remote;
+export const hasScreenshot = (d: Device) => d.screenshot;
 export function workspaceOff(d: Device, id: Workspace) {
   if (id === 'arb') return d.gen?.arb ? null : why(d, 'arb', N_('This generator has no arbitrary waveform'));
   return id === 'decoder' && !d.decoder ? t('This device has no decoder') : null;
@@ -52,7 +55,17 @@ export const stepAt = (steps: number[], v: number) => (steps.includes(v) ? steps
 export const memDepths = (d: Device, ch: Ch) => d.scope.depths.map((x) => (ch[0].on && ch[1].on ? x / 2 : x));
 export const genHalved = (d: Device, g: Gen) => !!d.gen && genHalvesScope(d.gen, g);
 export const samplesShown = (d: Device) => d.scope.mean;
-export const overviewShown = (d: Device) => d.scope.frames;
+export const overviewShown = (d: Device) => d.scope.frames && d.scope.held;
+// Settings a device may not have: their controls are left out (a device that follows COMMANDS.md names each one).
+export const couplings = (d: Device) => d.scope.coups;
+export const slopes = (d: Device) => d.scope.slopes;
+export const scopeHas = (d: Device) => ({
+  nrej: d.scope.nrej, force: d.scope.force, autoset: d.scope.autoset, hoff: d.scope.hoff, hpos: d.scope.hpos,
+  roll: Number.isFinite(d.scope.rollTb), depth: d.scope.depths.length > 0, interleave: d.scope.held,
+});
+// The record's length: the memory depth set, or what the last frame held where the device has no such setting.
+export const recordSamples = (st: Pick<State, 'caps' | 'scope' | 'scopeStatus'>) => (st.caps.scope.held ? st.scope.mdepth : st.scopeStatus.samples ?? NaN);
+export const ptsText = (n: number) => (Number.isFinite(n) ? t('{n}K pts', { n: (n / 1024).toFixed(0) }) : '');
 export const interleaveOff = (d: Device) => (d.scope.interleave ? undefined : ch2Off(d) ?? t('This device has no interleave'));
 export const interleaveNote = (d: Device) => msgText(d.scope.interleaveNote)!;
 // Every trigger type, those the device lacks off with the reason (Edge is always on).
@@ -79,6 +92,10 @@ const gen = (d: Device) => need(d, 'gen');
 export const genSpec = gen;
 export const shapeOff = (d: Device, shape: Shape) => (gen(d).maxHz[shape] ? undefined : why(d, 'shapes', N_('This generator has no such shape')));
 export const levelPanel = (d: Device) => gen(d).level;
+// A shape's lowest frequency: its own where the device gives one per shape.
+export const minHzOf = (d: Device, shape: Shape | 'ARB') => (shape === 'ARB' ? undefined : gen(d).minHzOf?.[shape]) ?? gen(d).minHz;
+// The servo tester sets a pulse width by the duty cycle: a step over half a percent is too coarse for it (100 µs at 50 Hz).
+export const servoOk = (d: Device) => !!gen(d).duty && gen(d).duty!.step <= 0.5 && gen(d).maxHz.SQU > 0;
 export const fixedLevelLabel = (d: Device) => msgText(gen(d).fixedLabel ?? undefined);
 export const fixedLevelNote = (d: Device) => msgText(gen(d).fixedNote ?? undefined);
 export const arbLimits = (d: Device) => d.gen?.arb ?? null;
@@ -97,4 +114,10 @@ export const bodeTime = (d: Device, plan: number[], via: LinkKind) => bodeEta(pl
 export const dmmFormat = (d: Device, func: DmmFunc | undefined) => dmmFormatter(!!d.dmm?.valueText, func);
 export const dmmNativeTc = (d: Device) => !!d.dmm?.nativeTc;
 export const hasLoop = (d: Device) => !!d.dmm?.loop;
+// The function buttons, each group with the functions the meter has; a group with none is left out.
+export const dmmGroups = (d: Device, groups: DmmFunc[][]) => groups.map((g) => g.filter((f) => !d.dmm || d.dmm.funcs.includes(f))).filter((g) => g.length);
+export const dmmHas = (d: Device) => ({ hold: !!d.dmm?.hold, rel: !!d.dmm?.rel, holdModes: !!d.dmm?.setup });
+// The ranges to show and choose from: only a list the meter gave (without one the store holds a stand-in for the scale).
+const NO_RANGES: number[] = [];
+export const dmmRanges = (st: State) => (st.caps.dmm?.ranges ? st.ranges : NO_RANGES);
 export const dmmCounts = (d: Device) => need(d, 'dmm').counts;

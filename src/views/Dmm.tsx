@@ -2,7 +2,7 @@ import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { dmmBase, dmmLabel, dmmScale, funcInfo, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
-import { deviceOf, dmmFormat, hasLoop, dmmNativeTc } from './screens';
+import { deviceOf, dmmFormat, dmmGroups, dmmHas, dmmRanges, hasLoop, dmmNativeTc, useDevice } from './screens';
 import { DB_TYPES, dbLevel, fmtCharge, fmtDuration, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
 import { stdDev } from '../stats';
@@ -71,7 +71,7 @@ const UNIT_FONT: Record<DmmFont, string> = { MONO: 'font-mono font-semibold', SA
 
 function Readout({ sc }: { sc: Scale }) {
   const dmm = useDev((s) => s.dmm);
-  const ranges = useDev((s) => s.ranges);
+  const ranges = useDev(dmmRanges);
   const reading = useDev(liveReading);
   const n = useDev((s) => s.dstats.n);
   const tc = useDev((s) => shownFunc(s).tc);
@@ -158,7 +158,7 @@ function LoopMetas({ loop, digits }: { loop: LoopReadout; digits: { text: string
 
 function ReadoutBadges({ live, tag }: { live: boolean; tag: LoopTag | null }) {
   const dmm = useDev((s) => s.dmm);
-  const ranged = useDev((s) => s.ranges.length > 0);
+  const ranged = useDev((s) => dmmRanges(s).length > 0);
   return (
     <div className="flex gap-1.5 text-xs font-semibold">
       {tag && <Badge tone={tagTone(tag)}>{tag}</Badge>}
@@ -196,15 +196,17 @@ const HOLD_LABEL = { MAN: N_('Manual'), DEL: N_('Delay'), STAB: N_('Stable'), AU
 function HoldPanel() {
   const dmm = useDev((s) => s.dmm);
   const patch = useDev((s) => s.patch);
+  const has = dmmHas(useDevice());
+  if (!has.hold && !has.rel) return null;
   return (
     <Panel title={t('Hold & Relative')}>
       <div className="space-y-3">
-        <Seg size="xs" className="w-full" value={dmm.holdMode} options={HOLD_MODES.map((h) => ({ id: h, label: t(HOLD_LABEL[h]) }))} onChange={(holdMode) => patch('dmm', { holdMode })} />
+        {has.holdModes && <Seg size="xs" className="w-full" value={dmm.holdMode} options={HOLD_MODES.map((h) => ({ id: h, label: t(HOLD_LABEL[h]) }))} onChange={(holdMode) => patch('dmm', { holdMode })} />}
         <div className="grid grid-cols-2 gap-2">
-          <Btn tone="amber" active={dmm.hold} onClick={() => patch('dmm', { hold: !dmm.hold })}>{t('HOLD')}</Btn>
-          <Btn tone="neutral" active={dmm.rel} onClick={() => patch('dmm', { rel: !dmm.rel })}>REL Δ</Btn>
+          {has.hold && <Btn tone="amber" active={dmm.hold} onClick={() => patch('dmm', { hold: !dmm.hold })}>{t('HOLD')}</Btn>}
+          {has.rel && <Btn tone="neutral" active={dmm.rel} onClick={() => patch('dmm', { rel: !dmm.rel })}>REL Δ</Btn>}
         </div>
-        {dmm.holdMode !== 'MAN' && <p className="text-[11px] text-muted">{dmm.holdMode === 'STAB' ? t('Device arms and captures by itself (when the reading settles).') : dmm.holdMode === 'DEL' ? t('Device arms and captures by itself (after a delay).') : t('Device arms and captures by itself (on each new stable value).')}</p>}
+        {has.holdModes && dmm.holdMode !== 'MAN' && <p className="text-[11px] text-muted">{dmm.holdMode === 'STAB' ? t('Device arms and captures by itself (when the reading settles).') : dmm.holdMode === 'DEL' ? t('Device arms and captures by itself (after a delay).') : t('Device arms and captures by itself (on each new stable value).')}</p>}
       </div>
     </Panel>
   );
@@ -221,7 +223,8 @@ function ThermocouplePanel() {
   const tcCj = useDev((s) => s.tcCj);
   const patch = useDev((s) => s.patch);
   const setView = useDev((s) => s.set);
-  if (!shown) return null;
+  const types = dmmHas(useDevice()).holdModes; // the meter's own settings: types and junction
+  if (!shown || !types) return null;
   return (
     <Panel title={t('Thermocouple')}>
       <div className="space-y-2">
@@ -369,7 +372,7 @@ function FunctionPanel() {
   const func = useDev((s) => shownFunc(s).func); // °C lights up for an app thermocouple type too
   const junctionNeeded = useDev((s) => s.junctionNeeded);
   const acv = useDev(acVolts);
-  const groups = useDev((s) => (hasLoop(deviceOf(s)) ? LOOP_GROUPS : GROUPS));
+  const dev = useDevice(), groups = dmmGroups(dev, hasLoop(dev) ? LOOP_GROUPS : GROUPS);
   const zeroBased = useDev((s) => !!s.loopSet?.zeroBased);
   return (
     <Panel title={t('Function')}>
@@ -408,7 +411,7 @@ function FunctionPanel() {
 
 function RangePanel() {
   const dmm = useDev((s) => s.dmm);
-  const ranges = useDev((s) => s.ranges);
+  const ranges = useDev(dmmRanges);
   const patch = useDev((s) => s.patch);
   const base = funcInfo(dmm.func).base;
   if (!ranges.length) return null; // RANG:LIST? is empty for continuity, diode and Type K: nothing to choose

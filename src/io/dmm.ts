@@ -58,7 +58,7 @@ const TYPE_Q = 'SYST:DMM:TEMP:TYPE?'; // 0.22 level only
 export async function flushDmm(a: Dmm, b: Dmm) {
   const dmm = get().caps.dmm;
   if (!dmm) return;
-  const c = dmmDiff(a, b, dmm.nativeTc);
+  const c = dmmDiff(a, b, dmm.nativeTc).filter(offered(dmm));
   if (!c.length) return;
   // CONF changes the function, SYST:DMM:TEMP:TYPE (0.22 level) what TEMP converts: either way the reading
   // in flight is of the old one.
@@ -78,6 +78,11 @@ export async function flushDmm(a: Dmm, b: Dmm) {
   await readDmmCfg().catch(() => {}); // the loop's FUNC? poll catches up
 }
 
+// What the meter takes beyond its functions (COMMANDS.md DMMX); OpenOSC has all of it.
+type DmmCaps = NonNullable<State['caps']['dmm']>;
+const offered = (d: DmmCaps) => (cmd: string) =>
+  /^CONF:/.test(cmd) || (/^(AUTO|RANGe) /.test(cmd) ? d.ranges : /^SYST:DMM:HOLD /.test(cmd) ? d.hold : /^SYST:DMM:REL /.test(cmd) ? d.rel : d.setup);
+
 function funcFromDevice(s: string, ranges: number[]): DmmFunc | null {
   const f = s.replace(/"/g, '').trim().toUpperCase();
   const small = ranges.length > 0 && Math.max(...ranges) < 1; // mV / mA report as VOLT / CURR
@@ -89,7 +94,35 @@ function funcFromDevice(s: string, ranges: number[]): DmmFunc | null {
   return map[f] ?? null;
 }
 
+// A meter with only what COMMANDS.md lists: the function is the reading's (poll), ranges, Hold and Rel where it has
+// them. Hold and Rel also come with every reading.
+async function readListedCfg() {
+  const d = dmmCaps();
+  const r = await link.texts([...(d.ranges ? ['SYST:DMM:RANG:LIST?', 'AUTO?'] : []), '*CLS']);
+  set({ ...(d.ranges ? { ranges: r[0].split(',').slice(1).map(Number).filter(Number.isFinite) } : {}), fahrenheit: false }); // no list: rangeFromReading
+  if (d.ranges && !confBusy && !unsent()) remote('dmm', { auto: on(r[1]) }, true);
+}
+
+// The function a reading names, where nothing else says it. Not while our CONF settles or an edit waits to be sent.
+function funcFromReading(code: string) {
+  const f = BY_ID[+code];
+  if (!f || f === get().dmm.func || confBusy || unsent()) return;
+  clearReading();
+  remote('dmm', { func: f }, true);
+}
+
+// A meter that names no ranges: the reading's own decade stands in for one, so the prefix and decimals follow the
+// value as an autoranging meter's do. A zero or an overload keeps the last.
+function rangeFromReading(v: number) {
+  if (!Number.isFinite(v) || !v) return;
+  const top = 10 ** (Math.floor(Math.log10(Math.abs(v)) + 1e-9) + 1);
+  if (get().ranges[0] === top && get().ranges.length === 1) return;
+  set({ ranges: [top] });
+  remote('dmm', { range: 0, auto: true }, true);
+}
+
 async function readDmmCfg() {
+  if (!dmmCaps().setup) return readListedCfg();
   // FUNC2 FREQ: SYST:DMM:RES? reports the secondary (AC Hz) only after it; the flag is off at boot.
   // *CLS: CJUN? queues -230 when no junction is stored; don't leave it for the console to report.
   const v022 = dmmCaps().nativeTc;
@@ -159,7 +192,11 @@ export async function dmmLoop(id: number) {
 // firmware answers it at the meter's next reading (2 s at most, then NAN/-230), and RES? right after it
 // carries that reading (every sequence number, ~330 ms apart, ZT703S 0.21.19). Not while visible: an
 // edit would wait behind it, up to 2 s on a slow function. Under HOLD it answers NAN/-221 at once.
-const waitsForReading = () => typeof document !== 'undefined' && document.hidden && !get().dmm.hold;
+const waitsForReading = () => dmmCaps().setup && typeof document !== 'undefined' && document.hidden && !get().dmm.hold;
+
+// The range a reading names, where the meter lists its ranges (without a list: rangeFromReading).
+const rangeOf = (f: string[]) =>
+  (dmmCaps().ranges ? { ...(f[6] !== '-1' ? { auto: f[6] === '1' } : {}), ...(+f[5] > 0 ? { range: +f[5] - 1 } : {}) } : {});
 
 // True when the meter itself paced this pass (READ? answered a reading).
 async function poll(p: Poll): Promise<boolean> {
@@ -173,7 +210,7 @@ async function poll(p: Poll): Promise<boolean> {
     if (type && typeMoved(replies.at(-1))) { lastSeq = +f[9]; await readDmmCfg(); }
     else if (+f[9] !== lastSeq) await take(p, f);
     // Range index is 1-based, 0 = unknown (scpi/meter.cpp): keep the last known one then.
-    remote('dmm', { ...(f[6] !== '-1' ? { auto: f[6] === '1' } : {}), ...(+f[5] > 0 ? { range: +f[5] - 1 } : {}), hold: f[7] === '1', rel: f[8] === '1' });
+    remote('dmm', { ...rangeOf(f), hold: f[7] === '1', rel: f[8] === '1' });
   }
   if (now() > p.cfgDue) {
     p.cfgDue = now() + 1500;
@@ -195,6 +232,8 @@ async function take(p: Poll, f: string[]) {
   // meter's keys. Read the new ranges before the reading is used.
   if (p.func !== undefined && p.func !== f[0]) await readDmmCfg();
   p.func = f[0];
+  if (!dmmCaps().setup) funcFromReading(f[0]);
+  if (!dmmCaps().ranges) rangeFromReading(+f[1]);
   // The first reading after CONF is a settling placeholder (read 0 in 3 of 3 tests).
   if (discardNext) discardNext = false;
   else pushReading(f);
@@ -203,6 +242,7 @@ async function take(p: Poll, f: string[]) {
 // What the device can change by itself: the function on its keys, the temperature unit in its menu,
 // Remote ending (MENU hold) or starting from its menu.
 async function readDeviceSide() {
+  if (!dmmCaps().setup) return readRemote();
   const temp = shownFunc(get()).func === 'TEMP'; // also an app thermocouple type: °C / °F follows the meter
   const menu = menuShown();
   const [func, rem, ...rest] = await link.texts(toMeter(['FUNC?', 'SYST:REM?', ...MENU_Q[menu], ...(temp ? [UNIT_Q] : [])]));
@@ -211,6 +251,13 @@ async function readDeviceSide() {
   if (rem !== 'NAN' && on(rem) !== get().remote) set({ remote: on(rem) });
   if (func !== lastFunc || (temp && (unit === 'F') !== get().fahrenheit)) await readDmmCfg();
   else if (menu === 'loop' && !get().loopNames) await readLoopNames();
+}
+
+// Remote ending on a key of the device, where it has Remote.
+async function readRemote() {
+  if (!get().caps.remote) return;
+  const rem = await link.q('SYST:REM?');
+  if (rem !== 'NAN' && on(rem) !== get().remote) set({ remote: on(rem) });
 }
 
 // Meter menu settings that belong to the shown function, read with FUNC? so they follow the meter's keys at no
@@ -317,7 +364,7 @@ function clearReading() {
 export async function clearDmmData() {
   clearLog();
   set({ ...recChanged(), recorded: null, dstats: emptyStats() });
-  await ctl(['SYST:DMM:STAT:RES']);
+  if (get().caps.dmm?.setup) await ctl(['SYST:DMM:STAT:RES']); // the meter's own statistics
 }
 
 export function exportDmmLog() {

@@ -33,8 +33,11 @@ export const PROFILE_OF: Record<Mode, Profile | null> = {
 export const SWITCH_MS = 760; // measured scope⇄DMM SYST:MODE → *IDN? answered
 export const RECONNECT_MS = 5000; // how long a reconnect waits for the device; it returns in ~SWITCH_MS
 
-export type LinkKind = 'usb' | 'wifi' | 'ble';
-export const LINK_LABEL: Record<LinkKind, string> = { usb: 'USB', wifi: 'Wi-Fi', ble: 'Bluetooth' };
+// ws: SCPI over a WebSocket at an address the user types (a firmware's simulator on this computer).
+export type LinkKind = 'usb' | 'wifi' | 'ble' | 'ws';
+export const LINK_LABEL: Record<LinkKind, string> = { usb: 'USB', wifi: 'Wi-Fi', ble: 'Bluetooth', ws: 'WebSocket' };
+// Through the Wireless Module: slow, with stalls. A typed WebSocket address is as fast as USB.
+export const isWireless = (kind: LinkKind) => kind === 'wifi' || kind === 'ble';
 // SYST:WIRE:RSSI? (0.23 level): `wifi,ble,apClients`, dBm or NAN. The level of the link in use, null without one.
 export function rssiOf(reply: string, kind: LinkKind): number | null {
   const dbm = parseFloat(reply.split(',')[kind === 'ble' ? 1 : 0]); // not Number: '' would read 0 dBm
@@ -65,7 +68,7 @@ export function nextSignal(s: Signal, dbm: number | null, ms: number): Signal {
 
 // The warning while it shows, with the remedy that fits the link (TX power is a Wi-Fi setting); null otherwise.
 export function signalWarning(s: Signal, kind: LinkKind): string | null {
-  if (!s.warn || s.hidden || kind === 'usb') return null;
+  if (!s.warn || s.hidden || !isWireless(kind)) return null;
   const fix = kind === 'wifi'
     ? t('Move the meter closer to the router, or raise Wi-Fi TX power on the meter (Settings → Wireless Module).')
     : t('Move the meter closer to this computer.');
@@ -85,10 +88,11 @@ export const TIMEBASES = [
   1, 2, 5, 10, 20,
 ];
 
-// Roll runs with Auto sweep from the device's roll timebase (`caps.scope.rollTb`), Edge trigger only (a qualified
-// type takes finite records).
-export const isRolling = (s: { roll: boolean; sweep: string; tb: number; trig: { type: string } }, rollTb: number) =>
-  s.roll && s.sweep === 'AUTO' && s.tb >= rollTb && s.trig.type === 'EDGE';
+// Roll runs from the device's roll timebase (`caps.scope`): with Auto sweep and the Edge trigger only (a qualified
+// type takes finite records), or in every sweep where the device says so.
+export type RollAt = { rollTb: number; rollAnySweep: boolean };
+export const isRolling = (s: { roll: boolean; sweep: string; tb: number; trig: { type: string } }, rollAt: RollAt) =>
+  s.roll && s.tb >= rollAt.rollTb && (rollAt.rollAnySweep || (s.sweep === 'AUTO' && s.trig.type === 'EDGE'));
 
 // Scope persistence in ms, the meter's list (ui/scope/control_properties.cpp Persistences); its Infinite is 65535.
 export const PERSIST_INFINITE = 65535;
@@ -112,7 +116,7 @@ export const SHAPES: { id: Shape; label: string }[] = [
 export type GenFunc = Shape | 'ARB';
 export const genLabel = (f: GenFunc) => (f === 'ARB' ? 'AWG' : SHAPES.find((s) => s.id === f)!.label);
 // The header's generator badge: AWG has no frequency of its own to show (its rate is on the Arbitrary workspace).
-export const genSummary = (g: { shape: GenFunc; freq: number }) => (g.shape === 'ARB' ? 'AWG' : `${genLabel(g.shape)} ${fmtHz(g.freq, true)}`);
+export const genSummary = (g: { shape: GenFunc; freq: number; other?: string | null }) => (g.shape === 'ARB' ? 'AWG' : `${g.other ?? genLabel(g.shape)} ${fmtHz(g.freq, true)}`);
 
 // Scope trigger types (TRIG:MODE, firmware docs/SCOPE_TRIGGERS.md); all but Edge need FW.qualTrig.
 // VID (Video, 0.22.11) is a state the meter can report, never offered: its settings (standard, sync, line)
@@ -133,7 +137,7 @@ export const isBand = (x: TrigType) => x === 'RUNT' || x === 'SLOP';
 export const TRIG_TIME = { min: 1e-9, max: 1 }; // TRIG:TIME:LOW/UPP, seconds (TriggerSettings)
 // The band level a Runt or Rise/fall trigger decides on (firmware docs/SCOPE_TRIGGERS.md): a positive runt
 // its low, a negative one its high; a rise its high, a fall its low.
-export const decidesHigh = (x: { type: TrigType; slope: 'POS' | 'NEG' }) => (x.type === 'SLOP') === (x.slope === 'POS');
+export const decidesHigh = (x: { type: TrigType; slope: string }) => (x.type === 'SLOP') === (x.slope === 'POS');
 
 // RC servo tester: a 50 Hz square, pulse width in µs, duty = width ÷ 20 ms. The firmware keeps duty in 0.1 %
 // steps (permille), so widths move in 20 µs. Angle spans: standard 1.0–2.0 ms, wide 0.5–2.5 ms (SG90-type).
@@ -269,6 +273,7 @@ const DMM_FUNCS: { id: DmmFunc; label: string; short: string; base: string; dp?:
   { id: 'LOOP', label: N_('4-20 mA Loop'), short: '4-20', base: 'A' },
 ];
 export const funcInfo = (id: DmmFunc) => DMM_FUNCS.find((x) => x.id === id)!;
+export const DMM_FUNC_IDS = DMM_FUNCS.map((x) => x.id);
 
 export const HOLD_MODES = ['MAN', 'DEL', 'STAB', 'AUTO'] as const;
 export type HoldMode = (typeof HOLD_MODES)[number];

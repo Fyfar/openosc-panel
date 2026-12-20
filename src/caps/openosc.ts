@@ -1,6 +1,6 @@
 // The OpenOSC adapter: its SYST:CAP? fields (0.23 level) or the SOUR:VOLT? probe name the board; the board table and
 // the firmware level fill in what OpenOSC doesn't report.
-import { MEM_DEPTHS, TIMEBASES, TRIG_TYPES, VDIV_MV, type Shape } from '../device';
+import { DMM_FUNC_IDS, MEM_DEPTHS, TIMEBASES, TRIG_TYPES, VDIV_MV, type Shape } from '../device';
 import { DEC_PROTOCOLS } from '../decoder';
 import { N_ } from '../i18n';
 import { parseCaps, text, words } from './fields';
@@ -141,10 +141,15 @@ const interleaveNote = (model: Model, m: Board) =>
 const scopeOf = (model: Model, m: Board, fw: string | undefined, has: Has): Caps['scope'] => ({
   timebases: TIMEBASES,
   rollTb: 0.2, // wiki: Oscilloscope → Roll mode; firmware request.hpp rolling()
+  rollAnySweep: false,
   xyMaxTb: 100e-3, // firmware trace_move.hpp MaximumTimebaseNs: Roll starts above
   vdivMv: VDIV_MV,
   probes: probesFor(fw),
+  coups: ['DC', 'AC'],
+  slopes: ['POS', 'NEG'],
   depths: m.depths,
+  nrej: true, force: true, autoset: true, hpos: true, hoff: true, fcnt: true,
+  held: true, window: true, devMeas: has('desktop'),
   trigTypes: has('qualTrig') ? TRIG_TYPES.map((x) => x.id) : ['EDGE'],
   interleave: m.interleave,
   interleaveNote: interleaveNote(model, m),
@@ -162,8 +167,12 @@ function genOf(model: Model, m: Board, fw: string | undefined): Caps['gen'] {
   return {
     maxHz: genMaxHz(model, fw),
     minHz: m.minHz,
+    minHzOf: null,
     duty: m.duty,
     level: m.levels ? 'dac' : m.amplitude ? 'amp' : 'fixed',
+    vpp: null,
+    offset: null,
+    startup: true,
     fixedLabel: fixed ? msg(N_('Logic level, about 3 V')) : null,
     fixedNote: fixed ? msg(N_("The ZT702S generator puts out a square wave at a fixed logic level of about 3 V. Its level can't be set.")) : null,
     ack: module,
@@ -195,10 +204,14 @@ export function openoscCaps(model: Model, fw: string | undefined, capReply = '')
       body: msg(N_('This panel needs OpenOSC {fw} or newer. Some features may not work at all, or the whole panel may misbehave. Features that need a newer firmware stay off.'), { fw: FW.min }),
     },
     channels: m.channels,
+    hasScope: true,
     scope: scopeOf(model, m, fw, has),
     gen: genOf(model, m, fw),
-    dmm: { counts: m.counts, prefix: has('v022'), nativeTc: has('v022'), valueText: has('v022'), loop: has('loop'), warn: has('v023') },
-    session: { oneSession: model === 'ZT702S', par: has('v022') },
+    dmm: { funcs: DMM_FUNC_IDS.filter((f) => f !== 'LOOP' || has('loop')), ranges: true, hold: true, rel: true, setup: true, counts: m.counts, prefix: has('v022'), nativeTc: has('v022'), valueText: has('v022'), loop: has('loop'), warn: has('v023') },
+    session: { oneSession: model === 'ZT702S', par: has('v022'), instruments: 'profiles' },
+    remote: 'keys',
+    screenshot: true,
+    generic: false,
     decoder: { setup: has('v022'), protocols: DEC_PROTOCOLS.map((p) => p.id).filter((id) => has(DEC_FW[id])), irRc: has('rcDec') },
     files: has('desktop'),
     signal: has('v023'),

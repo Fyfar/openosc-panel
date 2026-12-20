@@ -1,17 +1,18 @@
 import { clsx } from 'clsx';
 import {
   Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
-  Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
+  Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X, Cable,
 } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { genSummary, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
+import { genSummary, isWireless, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import { connectTexts, msgText } from './caps';
 import * as io from './io';
 import { choicesAt, here, linksAt, onModule } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
-import { set, setWorkspace, THEMES, unsavedData, useDev } from './store';
-import { boardLabel, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
+import { set, setWorkspace, THEMES, unsavedData, useDev, type State } from './store';
+import { isWsUrl } from './prefs';
+import { boardLabel, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, hasScreenshot, isGeneric, remoteKind, useDevice, workspaceOff } from './views/screens';
 import { setTheme } from './theme';
 import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
 import { FilesDialog } from './views/Files';
@@ -126,7 +127,7 @@ function useHeaderFit(ref: RefObject<HTMLElement | null>) {
 
 function Header() {
   const { mode, remote, set, console: con } = useDev(useShallow((s) => ({ mode: s.mode, remote: s.remote, set: s.set, console: s.console })));
-  const gen = useDev((s) => s.gen);
+  const gen = useDev((s) => s.gen), dev = useDevice(), via = useDev((s) => s.via);
   const ref = useRef<HTMLElement>(null);
   useHeaderFit(ref);
   const keys = remote ? t('Keys locked') : t('Keys unlocked');
@@ -150,14 +151,16 @@ function Header() {
       )}
 
       <div data-fit-group className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <span className="flex items-center gap-1.5 rounded border border-amber/40 px-2 py-0.5 text-xs font-medium text-amber" title={t('USB ground is tied to probe ground. Never measure mains while tethered.')}>
+        {via !== 'ws' && <span className="flex items-center gap-1.5 rounded border border-amber/40 px-2 py-0.5 text-xs font-medium text-amber" title={t('USB ground is tied to probe ground. Never measure mains while tethered.')}>
           <ShieldAlert size={13} /> <span className="whitespace-nowrap group-data-[fit6]/hdr:hidden">{t('Not isolated')}</span>
-        </span>
+        </span>}
         <LinkStatus />
-        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={`${keys} · ${t('SYST:REM — lock the device keys')}`}>
-          {remote ? <Lock size={13} /> : <LockOpen size={13} />}<span className="group-data-[fit3]/hdr:hidden">{keys}</span>
-        </Btn>
-        <Btn onClick={() => set({ shot: true })} title={t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>
+        {remoteKind(dev) && (
+          <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={`${keys} · ${remoteKind(dev) === 'scope' ? t('SYST:REM: locks the device keys; in the scope view it is on by itself, for more frames a second') : t('SYST:REM — lock the device keys')}`}>
+            {remote ? <Lock size={13} /> : <LockOpen size={13} />}<span className="group-data-[fit3]/hdr:hidden">{keys}</span>
+          </Btn>
+        )}
+        {hasScreenshot(dev) && <Btn onClick={() => set({ shot: true })} title={t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>}
         <Btn active={con} onClick={() => set({ console: !con })} title={t('SCPI console')}><SquareTerminal size={14} /></Btn>
         <LanguagePicker />
         <ThemePicker />
@@ -199,17 +202,21 @@ function ModeTabs() {
 function LinkStatus() {
   const dev = useDevice();
   const { link, idn, profile } = useDev(useShallow((s) => ({
-    link: s.link, idn: s.idn, profile: s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile,
+    link: s.link, idn: s.idn, profile: sessionLabel(s),
   })));
   const up = link === 'connected';
   return (
     <span className="flex items-center gap-1.5 text-xs">
       <span className={clsx('h-2 w-2 rounded-full', up ? 'bg-success' : 'animate-pulse bg-amber')} />
       <span className={up ? 'text-success' : 'text-amber'}>{up ? t('Connected') : t('Re-enumerating…')}</span>
-      <span className="text-muted group-data-[fit1]/hdr:hidden" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>{boardLabel(dev)} · {firmwareLabel(dev)} · {profile}</span>
+      <span className="text-muted group-data-[fit1]/hdr:hidden" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>{[boardLabel(dev), firmwareLabel(dev), profile].filter(Boolean).join(' · ')}</span>
     </span>
   );
 }
+
+// The session's instrument: OpenOSC's profile; a device without profiles says only what else it shows (GEN).
+const sessionLabel = (s: State) =>
+  (isGeneric(deviceOf(s)) ? s.shown ?? '' : s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile);
 
 function MoreMenu() {
   const dev = useDevice(), lease = useDev((s) => s.lease), mode = useDev((s) => s.mode);
@@ -352,14 +359,14 @@ function StatusBar() {
   const dev = useDevice();
   const via = useDev((s) => s.via);
   const dbm = useDev((s) => s.signal.dbm);
-  const profile = useDev((s) => (s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile));
-  const details = `${idn ? `${boardLabel(dev)} ${idn.serial.slice(-8)} · ${firmwareLabel(dev)} · ${profile} · ` : ''}${t('panel v{version}', { version: version.trim() })}`;
+  const profile = useDev(sessionLabel);
+  const details = `${idn ? `${[`${boardLabel(dev)} ${idn.serial.slice(-8)}`, firmwareLabel(dev), profile].filter(Boolean).join(' · ')} · ` : ''}${t('panel v{version}', { version: version.trim() })}`;
   // One line: the stats and the device details (full text on hover) truncate; signal and Support stay whole.
   return (
     <footer className="flex items-center justify-between gap-3 whitespace-nowrap border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
       <span className="min-w-0 truncate">{stats || LINK_LABEL[via]}</span>
       <span className="flex items-center gap-3">
-        {via !== 'usb' && dbm !== null && <span className={clsx('shrink-0', SIGNAL_TONE[signalQuality(dbm)])} title={t('{link} signal at the Wireless Module', { link: LINK_LABEL[via] })}>{LINK_LABEL[via]} {signalText(dbm)}</span>}
+        {isWireless(via) && dbm !== null && <span className={clsx('shrink-0', SIGNAL_TONE[signalQuality(dbm)])} title={t('{link} signal at the Wireless Module', { link: LINK_LABEL[via] })}>{LINK_LABEL[via]} {signalText(dbm)}</span>}
         <span className="min-w-0 truncate max-sm:hidden" title={details}>{details}</span>
         <a href="https://github.com/Fyfar/openosc-panel#support" target="_blank" rel="noopener noreferrer" className="flex shrink-0 items-center gap-1 hover:text-fg">
           <Heart size={11} /> {t('Support')}
@@ -421,7 +428,7 @@ function UpdateToast() {
   );
 }
 
-const LINK_ICON = { usb: Usb, ble: Bluetooth, wifi: Wifi } satisfies Record<LinkKind, unknown>;
+const LINK_ICON = { usb: Usb, ble: Bluetooth, wifi: Wifi, ws: Cable } satisfies Record<LinkKind, unknown>;
 const MODULE_PANEL = 'http://openosc.local/panel/';
 const PAGES_PANEL = 'https://fyfar.github.io/openosc-panel/';
 
@@ -461,13 +468,15 @@ function ConnectScreen() {
               <span>{rich(t("The USB port is <b>not isolated</b>. Probe ground is tied to your computer's ground. Never measure mains while the cable is connected."))}</span>
             </div>
           )}
+          {kind === 'usb' && <AllPorts disabled={link === 'connecting'} />}
+          {kind === 'ws' && <WsAddress disabled={link === 'connecting'} />}
           {kind && Icon && (
             <Btn tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => (away ? location.assign(MODULE_PANEL) : void io.connect(kind))} disabled={link === 'connecting'}>
               {link === 'connecting' ? <><Loader2 size={15} className="animate-spin" /> {t('Connecting…')}</>
                 : <><Icon size={15} /> {away ? t('Open the Wi-Fi panel') : t('Connect over {link}', { link: LINK_LABEL[kind] })}</>}
             </Btn>
           )}
-          {!links.length && (
+          {!links.some((k) => k !== 'ws') && (
             <p className="mt-4 text-xs text-muted">
               {t('This browser has neither Web Serial nor Web Bluetooth: use Chrome, Edge or Opera on a desktop for USB and Bluetooth.')}
             </p>
@@ -479,7 +488,38 @@ function ConnectScreen() {
   );
 }
 
+// Firmware without USB IDs of its own (io/ports.ts): the browser's chooser then lists every serial port.
+function AllPorts({ disabled }: { disabled: boolean }) {
+  const all = useDev((s) => s.allPorts);
+  return (
+    <label className="mt-4 flex items-start gap-2 text-sm">
+      <input type="checkbox" className="mt-1 shrink-0 accent-accent" checked={all} disabled={disabled} onChange={(e) => useDev.setState({ allPorts: e.target.checked })} />
+      <span>
+        {t('Show all serial ports')}
+        <span className="block text-xs text-muted">{t('For devices on other firmware that follows the panel\'s device contract (COMMANDS.md)')}</span>
+      </span>
+    </label>
+  );
+}
+
+// SCPI over a WebSocket: a firmware's simulator on this computer. The address is kept only while it is one.
+function WsAddress({ disabled }: { disabled: boolean }) {
+  const saved = useDev((s) => s.wsUrl), [text, setText] = useState(saved), bad = !isWsUrl(text.trim());
+  const edit = (v: string) => { setText(v); if (isWsUrl(v.trim())) useDev.setState({ wsUrl: v.trim() }); };
+  return (
+    <label className="mt-4 block text-sm">
+      {t('Address')}
+      <input
+        type="text" spellCheck={false} value={text} disabled={disabled} onChange={(e) => edit(e.target.value)} aria-invalid={bad}
+        className={clsx('mt-1 block w-full rounded border bg-canvas px-2 py-1.5 font-mono text-xs', bad ? 'border-danger' : 'border-border')}
+      />
+      <span className="mt-1 block text-xs text-muted">{bad ? t('An address starts with ws:// or wss://') : t('A program on this computer that speaks SCPI over a WebSocket, such as a firmware\'s simulator. Browsers refuse ws:// to other computers from a secure page.')}</span>
+    </label>
+  );
+}
+
 function Checklist({ kind, away }: { kind: LinkKind; away: boolean }) {
+  if (kind === 'ws') return null; // its own field says what it needs
   const items = kind === 'usb'
     ? [rich(t('USB enabled: {path}'), { path: <span className="text-muted">{t('Settings → Files & USB')}</span> }), t('Performance profile 200/100 (USB is off in faster profiles)')]
     : kind === 'wifi'

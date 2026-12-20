@@ -3,7 +3,7 @@
 const KEYS = [
   'MODEL', 'FW', 'CHAN', 'REC', 'GEN', 'DMM', 'INTL', 'PAR', 'UPL', 'INST', 'DATA', 'CAL',
   'CODES', 'TIMEBASE', 'VDIV', 'PROBE', 'COUP', 'BWL', 'SLOPE', 'ROLL', 'REM', 'TRIGREC',
-  'TRIG', 'DEPTH', 'MODE', 'GENF', 'DUTY', 'GENLEV', 'DMMF', 'DMMX',
+  'TRIG', 'DEPTH', 'MODE', 'GENF', 'DUTY', 'GENLEV', 'GENOFF', 'DMMF', 'DMMX', 'SCOPE',
 ] as const;
 type Key = (typeof KEYS)[number];
 type Fields = Partial<Record<Key, string[]>>;
@@ -39,4 +39,18 @@ function steps125(min: number, max: number): number[] {
       if (v >= min / 1.000001 && v <= max * 1.000001) out.push(v);
     }
   return out;
+}
+
+// `min..max:step` (DUTY, GENLEV, GENOFF); null when absent or not three numbers in order.
+export function span(f: Fields, k: Key): { min: number; max: number; step: number } | null {
+  const m = /^(.+)\.\.(.+):(.+)$/.exec(text(f, k) ?? ''), [min, max, step] = (m ?? []).slice(1).map(Number);
+  return m && Number.isFinite(min) && max >= min && step > 0 ? { min, max, step } : null;
+}
+
+// `name:min..max` items (GENF) as [name, min, max]; an item that isn't one is dropped.
+export function ranges(f: Fields, k: Key): [string, number, number][] {
+  return (f[k] ?? []).flatMap((v) => {
+    const m = /^(\w+):(.+)\.\.(.+)$/.exec(v), [min, max] = (m ?? []).slice(2).map(Number);
+    return m && min > 0 && max >= min ? [[m[1], min, max] as [string, number, number]] : [];
+  });
 }

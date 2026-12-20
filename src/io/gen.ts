@@ -40,26 +40,41 @@ function shapeAndFreq(a: Gen, b: Gen, gen: GenCaps): string[] {
   if (b.shape === 'ARB') return a.shape === 'ARB' ? [] : [funcCmd('ARB')];
   if (a.shape === 'ARB') return leaveArb(gen, b.shape, b.freq);
   const freq = a.freq !== b.freq ? [`SOUR:FREQ ${b.freq}`] : [];
-  if (a.shape === b.shape) return freq;
+  // `other`: the device plays something set on its own keys, so a shape picked here is sent even if it is the one
+  // the store still held.
+  if (a.shape === b.shape && !(a.other && !b.other)) return freq;
   const func = funcCmd(b.shape);
   // SOUR:FUNC is refused (-221) while the frequency is above the new shape's limit: lower first.
   return b.freq < a.freq ? [...freq, func] : [func, ...freq];
 }
 
 export function genDiff(a: Gen, b: Gen, gen: GenCaps): string[] {
-  const levels = gen.level === 'dac', amplitude = gen.level === 'amp';
+  const levels = gen.level === 'dac', amplitude = gen.level === 'amp' || gen.level === 'vpp';
   // ZT706S: the amplitude cap depends on shape and frequency, so a lower amplitude goes first
-  // and a higher one last (the firmware refuses a combination over the cap with -221/-222).
-  const amp = amplitude && a.amp !== b.amp ? [`SOUR:VOLT ${b.amp.toFixed(1)}`] : [];
-  const rest = GEN_SETTERS.filter(([k, , only]) => a[k] !== b[k] && (!only || levels)).map(([, cmd]) => cmd(b));
-  return [...(b.amp < a.amp ? amp : []), ...shapeAndFreq(a, b, gen), ...(b.amp > a.amp ? amp : []), ...rest];
+  // and a higher one last (the firmware refuses a combination over the cap with -221/-222). A peak-to-peak level
+  // (`vpp`) and its offset share the output's range the same way: the offset goes between the two.
+  const amp = amplitude && a.amp !== b.amp ? [`SOUR:VOLT ${gen.level === 'vpp' ? stepped(b.amp, gen.vpp!.step) : b.amp.toFixed(1)}`] : [];
+  const offs = gen.offset && a.offset !== b.offset ? [`SOUR:VOLT:OFFS ${stepped(b.offset, gen.offset.step)}`] : [];
+  const rest = GEN_SETTERS.filter(([k, , only]) => a[k] !== b[k] && (!only || levels) && settable(gen, k)).map(([, cmd]) => cmd(b));
+  return [...(b.amp < a.amp ? amp : []), ...shapeAndFreq(a, b, gen), ...offs, ...(b.amp > a.amp ? amp : []), ...rest];
 }
+
+// A value on the device's step, without the binary dust of the division.
+const stepped = (v: number, step: number) => +(Math.round(v / step) * step).toFixed(Math.max(0, Math.ceil(-Math.log10(step))));
+// Settings a generator may not have: never sent then.
+const settable = (gen: GenCaps, k: keyof Gen) => (k === 'duty' ? !!gen.duty : k === 'startup' ? gen.startup : true);
 
 export async function flushGen(a: Gen, b: Gen) {
   const gen = get().caps.gen;
   if (!gen) return;
   const c = genDiff(a, b, gen);
-  if (c.length) { await ctl(c); await readGen(); }
+  if (!c.length) return;
+  // A described device may have an output that can't be switched (COMMANDS.md): its refusal is told as that, apart
+  // from the other settings.
+  const out = get().caps.generic ? c.filter((x) => x.startsWith('OUTP ')) : [], rest = c.filter((x) => !out.includes(x));
+  if (rest.length) await ctl(rest);
+  if (out.length && (await ctl(out, undefined, true))) fail(b.out ? t("This device can't turn its output on.") : t("This device can't turn its output off."));
+  await readGen();
 }
 
 const profOf = (s: string) => (['DED', 'LOW', 'HIGH', 'CUST'] as const).find((p) => s.toUpperCase().startsWith(p.slice(0, 3)));
@@ -74,12 +89,32 @@ function parseLevels([prof, low, high, drive]: string[], g: Gen): Partial<Gen> {
 export async function readGen() {
   const { gen } = get().caps;
   if (!gen) return;
+  if (get().caps.generic) return readListedGen(gen);
   const levels = gen.level === 'dac', amplitude = gen.level === 'amp';
   const extra = levels ? ['SOUR:LEV:PROF?', 'SOUR:LEV:LOW?', 'SOUR:LEV:HIGH?', 'SOUR:SQU:DRIV?'] : amplitude ? ['SOUR:VOLT?'] : [];
   const arb = gen.arb ? ['SOUR:ARB:SRAT?'] : [];
   const r = await link.texts(['SOUR:FUNC?', 'SOUR:FREQ?', 'SOUR:PULS:DCYC?', 'OUTP?', 'OUTP:STAR?', ...extra, ...arb]).catch(() => null);
   if (!r) return;
   remote('gen', parseGen(r, get().gen, gen, arb.length > 0), true);
+}
+
+// A generator described by its capabilities alone (COMMANDS.md): only what they name is asked.
+async function readListedGen(gen: GenCaps) {
+  const q = { func: 'SOUR:FUNC?', freq: 'SOUR:FREQ?', out: 'OUTP?', ...(gen.duty ? { duty: 'SOUR:PULS:DCYC?' } : {}), ...(gen.vpp ? { amp: 'SOUR:VOLT?' } : {}), ...(gen.offset ? { offset: 'SOUR:VOLT:OFFS?' } : {}) };
+  const r = await link.texts(Object.values(q)).catch(() => null);
+  if (!r) return;
+  remote('gen', listedGen(Object.fromEntries(Object.keys(q).map((k, i) => [k, r[i]])), get().gen, gen), true);
+}
+
+// A shape the device doesn't list (set on its own keys) is kept as its word in `other`: shown, never sent back.
+function listedGen(r: Record<string, string | undefined>, g: Gen, gen: GenCaps): Gen {
+  const word = (r.func ?? '').trim().toUpperCase();
+  const shape = SHAPES.find((s) => gen.maxHz[s.id] > 0 && word.startsWith(s.id))?.id;
+  const val = (k: string, cur: number) => finite(r[k] ?? '', cur);
+  return {
+    ...g, shape: shape ?? g.shape, other: shape || !/^[A-Z]/.test(word) || word === 'NAN' ? null : word,
+    freq: val('freq', g.freq), duty: val('duty', g.duty), amp: val('amp', g.amp), offset: val('offset', g.offset), out: on(r.out ?? ''), startup: false,
+  };
 }
 
 // Under AWG, SOUR:FREQ? is AWG's repetition (NAN with no table): `freq` keeps the built-in frequency.

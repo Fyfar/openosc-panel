@@ -31,13 +31,14 @@ export function linksAt(p: Place): LinkKind[] {
   if (p.secure && p.serial) links.push('usb');
   if (p.secure && p.bluetooth) links.push('ble');
   if (onModule(p) || p.dev) links.push('wifi'); // dev: through the Vite proxy (vite.config.ts), debugging only
+  if (p.secure) links.push('ws'); // ws:// to this computer is not mixed content; to another host the browser refuses
   return links;
 }
 
 // The connect card's choices: Wi-Fi on any other page opens the module's own (top-level http navigation is allowed).
 export const choicesAt = (p: Place): LinkKind[] => {
   const links = linksAt(p);
-  return links.includes('wifi') ? links : [...links, 'wifi'];
+  return [...links.filter((k) => k !== 'ws' && k !== 'wifi'), 'wifi', ...links.filter((k) => k === 'ws')];
 };
 
 // The module serves the page and the socket on one host; `npm run dev` proxies /scpi to a module.
@@ -65,14 +66,15 @@ const WS_FRAME = 1024; // the module's input buffer: a larger frame closes the s
 const WS_OPEN_MS = 8000;
 
 // The page must be the module's own (or the dev proxy): any other Origin gets 403, a second client 409.
-export async function wsPipe(url: string): Promise<Transport> {
+// `kind` ws: an address the user typed, where no module is involved.
+export async function wsPipe(url: string, kind: 'wifi' | 'ws' = 'wifi'): Promise<Transport> {
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   const box = inbox();
   ws.addEventListener('message', (e) => box.push(typeof e.data === 'string' ? enc.encode(e.data) : new Uint8Array(e.data)));
   ws.addEventListener('close', box.end);
   try {
-    await opened(ws);
+    await opened(ws, kind === 'ws');
   } catch (e) {
     ws.close();
     box.end();
@@ -80,16 +82,17 @@ export async function wsPipe(url: string): Promise<Transport> {
   }
   const writable = new WritableStream<Uint8Array>({
     write(chunk) {
-      if (ws.readyState !== WebSocket.OPEN) throw new Error(t('Wi-Fi link closed'));
+      if (ws.readyState !== WebSocket.OPEN) throw new Error(kind === 'ws' ? t('the WebSocket closed') : t('Wi-Fi link closed'));
       for (let i = 0; i < chunk.length; i += WS_FRAME) ws.send(chunk.slice(i, i + WS_FRAME));
     },
   });
-  return { kind: 'wifi', readable: box.readable, writable, close: () => { ws.close(); box.end(); } };
+  return { kind, readable: box.readable, writable, close: () => { ws.close(); box.end(); } };
 }
 
 // A refused handshake (403, 409) only shows as a close: the browser hides the status. A sleeping or
 // unreachable module answers nothing, so the open times out instead.
-function opened(ws: WebSocket) {
+const WS_ASK_MS = 60_000; // the browser may ask the user whether the page may reach this computer
+function opened(ws: WebSocket, typed: boolean) {
   return new Promise<void>((resolve, reject) => {
     const done = (error?: Error) => {
       clearTimeout(timer);
@@ -98,9 +101,9 @@ function opened(ws: WebSocket) {
       if (error) reject(error); else resolve();
     };
     const ok = () => done();
-    const refused = () => done(new Error(t('the Wireless Module refused Wi-Fi SCPI. Turn on Wi-Fi SCPI in Settings → Wireless Module and close any other wireless client')));
-    const silent = () => done(new Error(t('no answer from the Wireless Module. Wake it in Settings → Wireless Module → Power (it sleeps when idle) and check it is on this network')));
-    const timer = setTimeout(silent, WS_OPEN_MS);
+    const refused = () => done(new Error(typed ? t('no connection at that address. Start the program there, and allow this page to reach the local network if the browser asks') : t('the Wireless Module refused Wi-Fi SCPI. Turn on Wi-Fi SCPI in Settings → Wireless Module and close any other wireless client')));
+    const silent = () => done(new Error(typed ? t('no answer at that address. Close any other program connected to it') : t('no answer from the Wireless Module. Wake it in Settings → Wireless Module → Power (it sleeps when idle) and check it is on this network')));
+    const timer = setTimeout(silent, typed ? WS_ASK_MS : WS_OPEN_MS);
     ws.addEventListener('open', ok);
     ws.addEventListener('close', refused);
   });

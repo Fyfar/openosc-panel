@@ -10,8 +10,11 @@ import type { Interp, MathOp, XySrc } from './frame';
 import { N_, t } from './i18n';
 import type { TcType } from './thermocouple';
 import { CAL_NONE, type CalView } from './cal';
-import type { Caps } from './caps';
+import type { Caps, Coupling, Idn, Slope } from './caps';
 import { msgText, noDevice } from './caps';
+
+// A firmware's simulator on this computer (hantek2xx2-fw: `cargo sim`).
+const WS_URL = 'ws://127.0.0.1:5025/scpi';
 import { derivedOff } from './caps/derive';
 import type { TestFunc, TestRef, TestRow } from './dmmtest';
 import type { DbType } from './format';
@@ -36,12 +39,12 @@ type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching' | 're
 
 // offsetDiv: where the meter draws the channel. shiftDiv: the part of it that is the meter's own Display → Position,
 // which CHAN:OFFS neither reports nor sets (CHAN:OFFS = offsetDiv − shiftDiv).
-export type Channel = { on: boolean; coup: 'DC' | 'AC'; probe: number; vdivMv: number; offsetDiv: number; shiftDiv: number };
+export type Channel = { on: boolean; coup: Coupling; probe: number; vdivMv: number; offsetDiv: number; shiftDiv: number };
 type Sweep = 'AUTO' | 'NORM' | 'SING';
 // slope: also the qualified types' polarity (one firmware field). level: Edge and Pulse; lvLow/lvHigh:
 // the Runt and Rise/fall band (volts); tLow/tUpp: time limits (seconds).
 export type ScopeTrig = {
-  type: TrigType; src: 1 | 2; slope: 'POS' | 'NEG'; level: number; nrej: boolean; pos: number;
+  type: TrigType; src: 1 | 2; slope: Slope; level: number; nrej: boolean; pos: number;
   when: TrigWhen; tLow: number; tUpp: number; lvLow: number; lvHigh: number;
 };
 export const CURSOR_MODES = ['OFF', 'T', 'V', 'TV'] as const; // the device's Off / Time / Level / Time+Level
@@ -77,7 +80,11 @@ export type State = {
   link: LinkState;
   error: string | null;
   errors: number;
-  idn: { model: string; serial: string; fw: string } | null;
+  idn: Idn | null;
+  allPorts: boolean; // connect card: offer every serial port, not only OpenOSC's (io/ports.ts)
+  wsUrl: string; // connect card: the WebSocket address (firmware simulators)
+  fastScope: boolean; // SYST:REM while the panel shows the scope, where the device has it for that (io/index.ts scopeRemote)
+  shown: string | null; // SYST:MODE? when it is neither the scope nor the multimeter (GEN); null otherwise
   fwWarn: boolean; // caps.firmwareAsk is shown: connect waits for answerFw
   caps: Caps; // what the connected device can do (src/caps), learned on connect
   profile: Profile;
@@ -187,11 +194,15 @@ export type State = {
     qual: string; // counter quality, trigger channel only (MEAS:FCNT:QUAL?)
     interleave: { active: boolean; blockers: number } | null; // ACQ:INT:STAT?
     capture: { active: boolean; seq: number; since: number }; // ACQ:PROG?; since = host time this record started
+    samples?: number; // the record's length as its last frame gave it, on a device with no ACQ:MDEP (caps.scope.held false)
   };
 
   // The meter's decoder setup (FW.v022, device.ts DEC_FIELDS), synced like the other slices (io/decoder.ts).
   dec: DecSetup;
-  gen: { shape: GenFunc; freq: number; arbRate: number; duty: number; prof: 'DED' | 'LOW' | 'HIGH' | 'CUST'; low: number; high: number; drive: 'FACT' | 'PWM'; amp: number; out: boolean; startup: boolean };
+  gen: { shape: GenFunc; freq: number; arbRate: number; duty: number; prof: 'DED' | 'LOW' | 'HIGH' | 'CUST'; low: number; high: number; drive: 'FACT' | 'PWM'; amp: number; out: boolean; startup: boolean;
+    offset: number; // V DC (SOUR:VOLT:OFFS), where the device has it
+    other: string | null; // SOUR:FUNC? when it is no shape this panel offers (set on the device's keys): shown, never sent
+  };
   // points: the Sweep workspace's result, zPoints the Impedance one's (both H = CH2/CH1 points; a sweep fills the
   // workspace it started on). The settings are shared; `ran`: the plan each result was swept with (settings may change after).
   bode: {
@@ -242,6 +253,10 @@ export const useDev = create<State>((set) => ({
   caps: noDevice(),
   profile: 'DS1052',
   via: 'usb',
+  allPorts: false,
+  wsUrl: WS_URL,
+  fastScope: true,
+  shown: null,
   voltWarn: null,
   loopSet: null,
   loopNames: null,
@@ -324,7 +339,7 @@ export const useDev = create<State>((set) => ({
   scopeStatus: { stat: '—', srate: NaN, lastSweep: 'AUTO', fcnt: [NaN, NaN], qual: '', interleave: null, capture: { active: false, seq: NaN, since: 0 } },
 
   dec: { prot: 'OFF', ...DEC_DEFAULTS },
-  gen: { shape: 'SIN', freq: 1000, arbRate: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, out: false, startup: false },
+  gen: { shape: 'SIN', freq: 1000, arbRate: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, out: false, startup: false, offset: 0, other: null },
   bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [], zPoints: [], ran: {} },
   bodeR: IMP_R.initial,
   bodeSaved: NO_SAVED,
@@ -338,6 +353,9 @@ export const useDev = create<State>((set) => ({
 }));
 
 export const set = (p: Partial<State>) => useDev.setState(p);
+// The Scope's Decoder workspace is the one on screen. Saved from a device with a decoder, it is not on one without:
+// that one shows the Trace, and its loop must read the trace.
+export const onDecoder = (st: Pick<State, 'workspace' | 'caps'>) => st.workspace.scope === 'decoder' && !!st.caps.decoder;
 useDev.subscribe((s) => { if (s.scopeMark && !markKept(s, s.scopeMark)) set({ scopeMark: null }); });
 
 export function patchCh(i: 0 | 1, p: Partial<Channel>) {

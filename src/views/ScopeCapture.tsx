@@ -3,7 +3,7 @@
 import { clsx } from 'clsx';
 import { ChevronRight, Play, Square, StepForward } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef } from 'react';
-import { ch2Off, deviceOf, stepAt, timebaseSteps, useDevice, vdivSteps } from './screens';
+import { ch2Off, couplings, deviceOf, scopeHas, stepAt, timebaseSteps, useDevice, vdivSteps } from './screens';
 import { clamp, fmtTime } from '../format';
 import * as io from '../io';
 import { patchCh, useDev, type ScopeFold } from '../store';
@@ -87,19 +87,20 @@ export function ChannelSwitch({ i }: { i: 0 | 1 }) {
 }
 
 export function Coupling({ i }: { i: 0 | 1 }) {
-  const c = useDev((st) => st.scope.ch[i]);
-  return <Seg size="xs" value={c.coup} options={[{ id: 'DC', label: 'DC', disabled: !c.on }, { id: 'AC', label: 'AC', disabled: !c.on }]} onChange={(coup) => patchCh(i, { coup })} />;
+  const c = useDev((st) => st.scope.ch[i]), list = couplings(useDevice());
+  if (list.length < 2) return null; // DC only: nothing to choose
+  return <Seg size="xs" value={c.coup} options={list.map((id) => ({ id, label: id, disabled: !c.on }))} onChange={(coup) => patchCh(i, { coup })} />;
 }
 
 export function HorizontalFold() {
   const s = useDev((st) => st.scope);
   const xy = useDev((st) => st.xy), dev = useDevice();
-  const tb = s.tb, steps = timebaseSteps(dev, xy);
+  const tb = s.tb, steps = timebaseSteps(dev, xy), { hoff } = scopeHas(dev);
   return (
-    <Fold title={t('Horizontal')} summary={`${fmtTime(tb)}/div · ${fmtTime(s.hoff)}`} {...useFold('hor')}>
+    <Fold title={t('Horizontal')} summary={hoff ? `${fmtTime(tb)}/div · ${fmtTime(s.hoff)}` : `${fmtTime(tb)}/div`} {...useFold('hor')}>
       <div className="space-y-3">
         <Stepper label={t('Time/div')} value={stepAt(steps, tb)} count={steps.length} display={fmtTime(tb)} onChange={(k) => setScope({ tb: steps[k] })} />
-        <Slider label={t('Offset')} value={s.hoff / tb} min={-5} max={5} step={0.1} show={fmtTime(s.hoff)} onChange={(d) => setScope({ hoff: d * tb })} />
+        {hoff && <Slider label={t('Offset')} value={s.hoff / tb} min={-5} max={5} step={0.1} show={fmtTime(s.hoff)} onChange={(d) => setScope({ hoff: d * tb })} />}
       </div>
     </Fold>
   );

@@ -1,7 +1,7 @@
 // The scope's data outside React: the frames shown, readouts, references, the record history and its subscription.
 import { mathFrame, trigShift, type Frame, type MathOp, type Refs, xyPair } from '../frame';
 import { measureWithMarks, phaseDelay, type Marks, type Meas, type MeasStat } from '../meas';
-import { mathShown, type State, useDev } from '../store';
+import { mathShown, type State, useDev, onDecoder } from '../store';
 import { get, set } from './core';
 import { isRolling } from '../device';
 import { newPersistence } from '../persist';
@@ -18,7 +18,8 @@ import { refsFromCsv } from '../scopeCsv';
 // history: the last HISTORY_N records fetched, newest last (the held record itself), trigger-relative like refs;
 // hist: the one shown (store scopeHistory k ≥ 1) with its MATH and its browser readouts, null at k = 0.
 // marks: where the browser measured `meas` (per channel, as meas), replaced with it: the markers of the focused readout.
-export type Rec = { samples: number; interval: number; origin0: number }; // a record's geometry
+// A record's geometry. `view`: its part on screen where the panel placed it itself (a frame read whole).
+export type Rec = { samples: number; interval: number; origin0: number; view?: { start: number; len: number } };
 export const scopeData = {
   frames: [] as Frame[], math: null as Frame | null, meas: [null, null, null] as (Meas | null)[], marks: [null, null, null] as (Marks | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
   refs: [null, null] as Refs, record: null as (Rec & { seq: number }) | null, overview: null as { seq: number; key: string; frames: Frame[] } | null,
@@ -32,7 +33,7 @@ const withRef = (ch: 0 | 1, f: Frame | null): Refs => (ch ? [scopeData.refs[0], 
 // Trigger-relative time: an untriggered frame is shifted to its pretrigger point (Roll: one endless record, as is).
 function trigRelative(f: Frame): Frame {
   const r = scopeData.record, s = get().scope;
-  return r && !isRolling(s, get().caps.scope.rollTb) ? { ...f, xorig: f.xorig - trigShift(f, r.samples, s.trig.pos) } : f;
+  return r && !isRolling(s, get().caps.scope) ? { ...f, xorig: f.xorig - trigShift(f, r.samples, s.trig.pos) } : f;
 }
 
 // A copy of the channel's trace on screen (a history frame when one is shown); false when it has none yet.
@@ -57,11 +58,13 @@ export function clearHistory() {
   showHistory(0);
 }
 
-// The fresh record of a pass, kept as it is (each fetch's arrays are new); Y-T, not Roll.
-export function keepRecord(got: Frame[], fresh: boolean) {
+// The fresh record of a pass, kept as it is (each fetch's arrays are new); Y-T, not Roll. `grown`: more points of the
+// capture kept last (it is still being taken): they take its place.
+export function keepRecord(got: Frame[], fresh: boolean, grown = false) {
   const key = historyKey();
   if (key !== historyKeyNow) { historyKeyNow = key; clearHistory(); }
-  if (!fresh || get().xy || isRolling(get().scope, get().caps.scope.rollTb)) return;
+  if ((!fresh && !grown) || get().xy || isRolling(get().scope, get().caps.scope)) return;
+  if (grown) scopeData.history.pop();
   scopeData.history.push(got.map(trigRelative));
   if (scopeData.history.length > HISTORY_N) scopeData.history.shift();
   if (get().scopeHistory) showHistory(0); // a new record (Run, Single, the meter's own keys): back to it
@@ -98,7 +101,7 @@ export function showHistory(k: number) {
 }
 
 // Steppable (buttons, keys): stopped in Y-T, not Roll, with a record before the held one.
-export const historyOn = (st: State) => st.scopeStatus.stat === 'STOP' && !st.xy && !isRolling(st.scope, st.caps.scope.rollTb) && scopeData.history.length > 1;
+export const historyOn = (st: State) => st.scopeStatus.stat === 'STOP' && !st.xy && !isRolling(st.scope, st.caps.scope) && scopeData.history.length > 1;
 export const onHistory = (st: State) => st.scopeHistory > 0;
 export const stepHistory = (d: number) => showHistory(get().scopeHistory + d);
 export const shownMeas = () => scopeData.hist?.meas ?? scopeData.meas;
@@ -121,6 +124,6 @@ export const traceKey = () => ({ ...get().scope, sweep: '', xy: get().xy, math: 
 
 // A history frame is shown only while it can step (historyOn), in the Trace (Run, Single, Roll, the meter's keys end it).
 useDev.subscribe((s) => {
-  if (s.scopeHistory && (!historyOn(s) || s.mode !== 'scope' || s.workspace.scope === 'decoder')) showHistory(0);
+  if (s.scopeHistory && (!historyOn(s) || s.mode !== 'scope' || onDecoder(s))) showHistory(0);
 });
 
