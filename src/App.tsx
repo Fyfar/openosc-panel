@@ -94,35 +94,41 @@ export function App() {
 // 1 device details (the status bar has them), 2 app name, 3 Keys label, 4 GEN settings, 5 tab names,
 // 6 "Not isolated" text. Each item hides its part with `group-data-[fitN]/hdr:hidden`.
 const FIT_STEPS = 6;
-function useHeaderFit(ref: RefObject<HTMLElement | null>, content: string) {
+// One row: every item overlaps every other vertically. Open menus (popovers, in the top layer) don't count.
+function oneRow(h: HTMLElement) {
+  const rects = [...h.children]
+    .flatMap((c) => (c instanceof HTMLElement && c.dataset.fitGroup !== undefined ? [...c.children] : [c]))
+    .filter((c) => !c.matches('[popover]')).map((c) => c.getBoundingClientRect()).filter((r) => r.height > 0);
+  return Math.max(...rects.map((r) => r.top)) < Math.min(...rects.map((r) => r.bottom));
+}
+
+function useHeaderFit(ref: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const h = ref.current;
     if (!h) return;
     const fit = () => {
-      const pad = parseFloat(getComputedStyle(h).paddingTop) + parseFloat(getComputedStyle(h).paddingBottom);
-      const items = [...h.children].flatMap((c) => (c instanceof HTMLElement && c.dataset.fitGroup !== undefined ? [...c.children] : [c]));
-      const oneRow = () => h.clientHeight - pad <= Math.max(...items.map((c) => c.getBoundingClientRect().height)) + 1;
       let k = 0;
       for (; ; k++) {
         for (let i = 1; i <= FIT_STEPS; i++) h.toggleAttribute(`data-fit${i}`, i <= k);
-        if (k === FIT_STEPS || oneRow()) break;
+        if (k === FIT_STEPS || oneRow(h)) break;
       }
     };
     fit();
-    // Width changes and late fonts; content changes come through `content`. Re-fitting to the same level leaves
-    // the size as it was, so the observer settles.
-    const ro = new ResizeObserver(fit);
+    // Width and late fonts resize the header; a badge or text coming or going (REC, GEN, link, language) changes its
+    // subtree, even when one row keeps its size. Fitting only sets the header's own attributes, which neither
+    // observer watches, and re-fitting to the same level keeps the size, so both settle.
+    const ro = new ResizeObserver(fit), mo = new MutationObserver(fit);
     ro.observe(h);
-    return () => ro.disconnect();
-  }, [ref, content]);
+    mo.observe(h, { subtree: true, childList: true, characterData: true });
+    return () => { ro.disconnect(); mo.disconnect(); };
+  }, [ref]);
 }
 
 function Header() {
   const { mode, remote, set, console: con } = useDev(useShallow((s) => ({ mode: s.mode, remote: s.remote, set: s.set, console: s.console })));
   const gen = useDev((s) => s.gen);
-  const content = useDev((s) => [s.logging, s.armed, s.mode, s.gen.out && genSummary(s.gen), s.link, s.par, s.profile, s.remote].join('|'));
   const ref = useRef<HTMLElement>(null);
-  useHeaderFit(ref, content);
+  useHeaderFit(ref);
   const keys = remote ? t('Keys locked') : t('Keys unlocked');
 
   return (
@@ -347,13 +353,15 @@ function StatusBar() {
   const via = useDev((s) => s.via);
   const dbm = useDev((s) => s.signal.dbm);
   const profile = useDev((s) => (s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile));
+  const details = `${idn ? `${boardLabel(dev)} ${idn.serial.slice(-8)} · ${firmwareLabel(dev)} · ${profile} · ` : ''}${t('panel v{version}', { version: version.trim() })}`;
+  // One line: the device details (full text on hover) give way first, then the link stats.
   return (
-    <footer className="flex items-center justify-between border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
-      <span>{stats || LINK_LABEL[via]}</span>
-      <span className="flex items-center gap-3">
-        {via !== 'usb' && dbm !== null && <span className={SIGNAL_TONE[signalQuality(dbm)]} title={t('{link} signal at the Wireless Module', { link: LINK_LABEL[via] })}>{LINK_LABEL[via]} {signalText(dbm)}</span>}
-        <span className="max-sm:hidden">{idn ? `${boardLabel(dev)} ${idn.serial.slice(-8)} · ${firmwareLabel(dev)} · ${profile} · ` : ''}{t('panel v{version}', { version: version.trim() })}</span>
-        <a href="https://github.com/Fyfar/openosc-panel#support" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-fg">
+    <footer className="flex items-center justify-between gap-3 whitespace-nowrap border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
+      <span className="min-w-0 truncate">{stats || LINK_LABEL[via]}</span>
+      <span className="flex min-w-0 shrink-[50] items-center gap-3">
+        {via !== 'usb' && dbm !== null && <span className={clsx('shrink-0', SIGNAL_TONE[signalQuality(dbm)])} title={t('{link} signal at the Wireless Module', { link: LINK_LABEL[via] })}>{LINK_LABEL[via]} {signalText(dbm)}</span>}
+        <span className="min-w-0 truncate max-sm:hidden" title={details}>{details}</span>
+        <a href="https://github.com/Fyfar/openosc-panel#support" target="_blank" rel="noopener noreferrer" className="flex shrink-0 items-center gap-1 hover:text-fg">
           <Heart size={11} /> {t('Support')}
         </a>
       </span>
