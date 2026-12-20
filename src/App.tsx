@@ -354,11 +354,11 @@ function StatusBar() {
   const dbm = useDev((s) => s.signal.dbm);
   const profile = useDev((s) => (s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile));
   const details = `${idn ? `${boardLabel(dev)} ${idn.serial.slice(-8)} · ${firmwareLabel(dev)} · ${profile} · ` : ''}${t('panel v{version}', { version: version.trim() })}`;
-  // One line: the device details (full text on hover) give way first, then the link stats.
+  // One line: the stats and the device details (full text on hover) truncate; signal and Support stay whole.
   return (
     <footer className="flex items-center justify-between gap-3 whitespace-nowrap border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
       <span className="min-w-0 truncate">{stats || LINK_LABEL[via]}</span>
-      <span className="flex min-w-0 shrink-[50] items-center gap-3">
+      <span className="flex items-center gap-3">
         {via !== 'usb' && dbm !== null && <span className={clsx('shrink-0', SIGNAL_TONE[signalQuality(dbm)])} title={t('{link} signal at the Wireless Module', { link: LINK_LABEL[via] })}>{LINK_LABEL[via]} {signalText(dbm)}</span>}
         <span className="min-w-0 truncate max-sm:hidden" title={details}>{details}</span>
         <a href="https://github.com/Fyfar/openosc-panel#support" target="_blank" rel="noopener noreferrer" className="flex shrink-0 items-center gap-1 hover:text-fg">
