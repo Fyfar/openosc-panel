@@ -3,6 +3,7 @@ import { SIGNAL_NONE, WORKSPACES, type Persist, type ServoSpan, type DmmFunc, ty
 import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
 import { emptyStats, type DmmStats } from './stats';
 import { IMP_R, type BodePt } from './bodeMath';
+import { NO_SAVED, type BodeKey, type BodeSaved } from './bodeRefs';
 import { MEAS_KEYS } from './meas';
 import type { FftSpan, FftWindow } from './fft';
 import type { Interp, MathOp, XySrc } from './frame';
@@ -198,6 +199,10 @@ export type State = {
     points: BodePt[]; zPoints: BodePt[]; ran: Partial<Record<'points' | 'zPoints', BodeRan>>;
   };
   bodeR: number; // Impedance: the known series resistor, Ω (view-only, prefs)
+  bodeSaved: BodeSaved; // refs R1/R2 and the last finished sweep per workspace, mirrored to storage (bodeSaved.ts)
+  bodeRestored: Partial<Record<BodeKey, number>>; // a restored result's sweep time, until the next sweep there
+  bodeNorm: 0 | 1 | null; // Sweep shown minus R1/R2
+  bodeUnstored: boolean; // the last write of bodeSaved failed: finished results count as unsaved again
 
   set: (p: Partial<State>) => void;
   patch: <K extends 'dmm' | 'scope' | 'gen' | 'dec' | 'bode'>(k: K, p: Partial<State[K]>) => void;
@@ -207,7 +212,9 @@ export type State = {
 // A sweep's plan: first and last planned frequency, planned points, points per decade (null: a Custom count).
 export type BodeRan = { start: number; stop: number; n: number; ppd: number | null };
 
-export const unsavedData = (s: State) => s.dstats.n > 0 || s.bode.running || s.bode.points.length > 0 || s.bode.zPoints.length > 0;
+// Finished Bode results are kept (bodeSaved.ts): only a running sweep would be lost, or any result once storing failed.
+export const unsavedData = (s: State) =>
+  s.dstats.n > 0 || s.bode.running || (s.bodeUnstored && (s.bode.points.length > 0 || s.bode.zPoints.length > 0));
 
 // Why MATH can't be shown now, null when it can. MATH pairs both channels of one WAV:FRAM? acquisition (as X-Y):
 // slower records come per channel, two acquisitions while running.
@@ -320,6 +327,10 @@ export const useDev = create<State>((set) => ({
   gen: { shape: 'SIN', freq: 1000, arbRate: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, out: false, startup: false },
   bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [], zPoints: [], ran: {} },
   bodeR: IMP_R.initial,
+  bodeSaved: NO_SAVED,
+  bodeRestored: {},
+  bodeNorm: null,
+  bodeUnstored: false,
   mathR: IMP_R.initial,
 
   set: (p) => set(p),

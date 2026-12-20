@@ -1,7 +1,7 @@
 // The Bode result tiles as text cells: the tiles on screen and the PNG's text rows read the same cells.
 // `tone`: the tile's value colour class.
 import { fmtHz, fmtStable } from '../format';
-import type { BodeResults, ZPt } from '../bodeMath';
+import type { BodePt, BodeResults, ZPt } from '../bodeMath';
 import { t } from '../i18n';
 
 export type Cell = { label: string; value: string; tone?: string };
@@ -32,6 +32,14 @@ export function zCells(zs: ZPt[], res: { f: number; z: number } | null, planned:
     { label: t('Reliable points'), value: `${zs.filter((p) => p.ok).length} / ${zs.length}` },
     { label: t('Points'), value: `${zs.length} / ${planned}` },
   ];
+}
+
+// The two Bode CSVs (refFromCsv in bodeRefs.ts reads them back).
+export const sweepCsv = (pts: BodePt[]) => `freq_hz,gain_db,phase_deg\n${pts.map((p) => `${p.f},${p.db.toFixed(3)},${p.ph.toFixed(2)}`).join('\n')}\n`;
+export function zCsv(zs: ZPt[]) {
+  const cell = (v: number) => (Number.isFinite(v) ? String(+v.toPrecision(6)) : '');
+  const rows = zs.map((p) => [p.f, cell(p.z), p.th.toFixed(2), cell(p.rs), cell(p.x), cell(p.c), cell(p.l), p.ok ? 1 : 0, p.lossOk ? 1 : 0].join(',')).join('\n');
+  return `freq_hz,z_ohm,phase_deg,rs_ohm,x_ohm,c_f,l_h,reliable,loss_ok\n${rows}\n`;
 }
 
 // One PNG text part per cell.

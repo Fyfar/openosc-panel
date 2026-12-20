@@ -2,7 +2,7 @@
 // part's impedance (bodeMath.ts impedance). The shared layout, chart and sweep settings are Bode.tsx's.
 import { useMemo } from 'react';
 import { fmtHz, fmtStable } from '../format';
-import { ohm, zCells } from './bodeText';
+import { ohm, zCells, zCsv } from './bodeText';
 import { impedance, rHint, zResonance, type ZPt } from '../bodeMath';
 import * as io from '../io';
 import { axis, legendValue } from '../Plot';
@@ -10,16 +10,21 @@ import { useDev } from '../store';
 import { colors } from '../theme';
 import { Refusal, Row, SiField, useOhms } from '../ui';
 import { BodeView, continuous, FIELD, PHASE, type ChartSpec } from './Bode';
+import { clock, refLine } from './BodeRefs';
 import { N_, t } from '../i18n';
 
 export function Impedance() {
   const points = useDev((s) => s.bode.zPoints), r = useDev((s) => s.bodeR), ran = useDev((s) => s.bode.ran.zPoints);
+  const restored = useDev((s) => s.bodeRestored.zPoints), slots = useDev((s) => s.bodeSaved.refs.zPoints);
   const zs = useMemo(() => continuous(points).map((p) => impedance(p, r)), [points, r]);
   const res = useMemo(() => zResonance(zs), [zs]);
-  const spec = useMemo(() => impedanceSpec(zs, res), [zs, res]);
+  const tag = restored ? t('from {time}', { time: clock(restored) }) : '';
+  const spec = useMemo(() => impedanceSpec(zs, res, tag), [zs, res, tag]);
+  const lines = useMemo(() => ([0, 1] as const).flatMap((i) => (slots[i] ? [refLine(slots[i], i)] : [])), [slots]);
+  const keep = useMemo(() => (zs.length ? zs.map((p) => ({ f: p.f, v: p.z, ph: p.th })) : null), [zs]);
   return (
-    <BodeView spec={spec} wiring={<Wiring />} field={<RField r={r} />} below={<RHint zs={zs} r={r} />} limits={LIMITS}
-      exports={{ stem: zStem(r), ran, csv: () => exportZ(zs, r), cells: (planned) => zCells(zs, res, planned), note: t('Series R {r}', { r: ohm(r) }) }} />
+    <BodeView spec={spec} compare={{ wk: 'zPoints', keep, lines }} wiring={<Wiring />} field={<RField r={r} />} below={<RHint zs={zs} r={r} />} limits={LIMITS}
+      exports={{ stem: zStem(r), ran, csv: () => io.downloadCsv(zStem(r), [zCsv(zs)]), cells: (planned) => zCells(zs, res, planned), note: t('Series R {r}', { r: ohm(r) }) }} />
   );
 }
 
@@ -37,11 +42,11 @@ function RField({ r }: { r: number }) {
 
 // |Z| (log) and its phase; the points a ratio can't measure well (bodeMath `ok`) as a second, dimmed |Z| series that
 // shares each boundary point so the line joins. The cursors read the series model.
-function impedanceSpec(zs: ZPt[], res: { f: number; z: number } | null): ChartSpec {
+function impedanceSpec(zs: ZPt[], res: { f: number; z: number } | null, tag: string): ChartSpec {
   const bad = (i: number) => zs[i] !== undefined && !zs[i].ok;
   const zWhere = (keep: (i: number) => boolean) => zs.map((p, i) => (keep(i) ? p.z : null));
   return {
-    id: 'impedance', title: N_('Impedance'),
+    id: 'impedance', title: N_('Impedance'), tag, vScale: 'ohm',
     scales: { ohm: { distr: 3, log: 10 }, ...PHASE.scales },
     axes: () => [{ ...axis(), scale: 'ohm', size: 64, values: (_u, t) => t.map((v) => (v == null ? '' : ohm(v, 2))) }, PHASE.axis()],
     series: () => [
@@ -106,11 +111,5 @@ function Wiring() {
   );
 }
 
-function exportZ(zs: ZPt[], r: number) {
-  const cell = (v: number) => (Number.isFinite(v) ? String(+v.toPrecision(6)) : '');
-  const rows = zs.map((p) => [p.f, cell(p.z), p.th.toFixed(2), cell(p.rs), cell(p.x), cell(p.c), cell(p.l), p.ok ? 1 : 0, p.lossOk ? 1 : 0].join(',')).join('\n');
-  const csv = `freq_hz,z_ohm,phase_deg,rs_ohm,x_ohm,c_f,l_h,reliable,loss_ok\n${rows}\n`;
-  io.downloadCsv(zStem(r), [csv]);
-}
 
 const zStem = (r: number) => `impedance-R${+r.toPrecision(4)}`;

@@ -116,6 +116,21 @@ const NOTCH_DB = 6;
 // then f1/f2 are its resonance's half-power width, the number that matters there.
 const FLAT_DB_DEC = 3, FLAT_SPAN_DEC = 0.3, PASSBAND_DB = 20;
 export const wrap180 = (d: number) => d - 360 * Math.ceil((d - 180) / 360); // (-180, 180]
+
+// `pts` minus a reference (both sorted by f, the ref's phase continuous): the ref interpolated in log f at each point,
+// points outside its range dropped. Each phase difference is wrapped: the two curves were unwrapped from their own
+// first points, so they can sit a whole 360° apart. Make the result continuous afterwards.
+export function normalise(pts: BodePt[], ref: { f: number; v: number; ph: number }[]): BodePt[] {
+  const out: BodePt[] = [], last = ref.length - 1;
+  let j = 0;
+  for (const p of pts) {
+    if (!ref.length || p.f < ref[0].f || p.f > ref[last].f) continue;
+    while (j < last - 1 && ref[j + 1].f < p.f) j++;
+    const a = ref[j], b = ref[Math.min(j + 1, last)], k = b.f === a.f ? 0 : Math.log(p.f / a.f) / Math.log(b.f / a.f);
+    out.push({ f: p.f, db: p.db - (a.v + (b.v - a.v) * k), ph: wrap180(p.ph - (a.ph + (b.ph - a.ph) * k)) });
+  }
+  return out;
+}
 // Where `level` lies between a and b (0 at a, 1 at b); a flat pair crosses nothing.
 const between = (a: number, b: number, level: number) => (a === b || (level < a && level < b) || (level > a && level > b) ? null : (level - a) / (b - a));
 const logF = (p: BodePt, q: BodePt, t: number) => p.f * (q.f / p.f) ** t; // log-f interpolation

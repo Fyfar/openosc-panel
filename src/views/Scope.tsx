@@ -22,7 +22,7 @@ import { ScopeOverview } from './ScopeOverview';
 import { PersistChip, persistPngText, PersistSection } from './ScopePersist';
 import { useShown, useXyGuard, useXyPointer, XyBelow, XyControls, xyLabels, xyReadout, type XyPointer } from './ScopeXy';
 import { draw, hasT, hasV, type Cur, type CurLine } from './scopeCanvas';
-import { ExportMenu, ItemText, type ExportItem } from './exports';
+import { CsvInput, ExportMenu, ItemText, type ExportItem } from './exports';
 import { savePng, type PngRow } from './png';
 
 const CURSOR_OPTS: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: N_('Off') }, { id: 'T', label: N_('Time') }, { id: 'V', label: N_('Level') }, { id: 'TV', label: N_('Both') }];
@@ -309,7 +309,7 @@ function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void
           </MenuItem>
         ))}
       </Menu>
-      <input ref={file} type="file" accept=".csv,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void load(f); }} />
+      <CsvInput input={file} onFile={(f) => void load(f)} />
     </>
   );
 }

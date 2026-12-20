@@ -1,5 +1,6 @@
-// The Export menu shared by Scope and Bode: one row per format, an icon, a bold label and a hint under it.
+// Shared by Scope and Bode: the Export menu (one row per format: an icon, a bold label, a hint) and the CSV file picker.
 import { ChevronDown, Download, type LucideIcon } from 'lucide-react';
+import type { RefObject } from 'react';
 import { t } from '../i18n';
 import { Menu, MenuItem } from '../ui';
 
@@ -16,6 +17,12 @@ export function ItemText({ Icon, label, hint }: { Icon: LucideIcon; label: strin
       </span>
     </>
   );
+}
+
+// A hidden CSV file picker (click `input` to open it): hands the picked file over and clears the field, so the same
+// file can be picked again.
+export function CsvInput({ input, onFile }: { input: RefObject<HTMLInputElement | null>; onFile: (f: File) => void }) {
+  return <input ref={input} type="file" accept=".csv,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f); }} />;
 }
 
 export function ExportMenu<F extends string>({ id, title, items, onExport, disabled, wide }: {
