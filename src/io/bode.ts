@@ -1,4 +1,5 @@
 // Bode: host-side sweep. Generator sine → DUT; CH1 = DUT input, CH2 = DUT output.
+import { bodeKey } from '../bodeRefs';
 import { t } from '../i18n';
 import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, MEM_DEPTHS, reconnectMs, TRIG_READ_TYPES } from '../device';
 import { need, qualTrig, type GenCaps } from '../caps';
@@ -327,7 +328,7 @@ function startError(max: number): string | null {
 }
 
 // The result a sweep fills: the workspace's it starts on (store bode: points Sweep's, zPoints Impedance's).
-const resultOf = () => (get().workspace.bode === 'impedance' ? 'zPoints' : 'points');
+const resultOf = () => bodeKey(get().workspace.bode);
 
 export async function bodeSweep() {
   const { caps, gen: g0, bode: b } = get();
@@ -338,7 +339,8 @@ export async function bodeSweep() {
   set({ lease: 'bode' });
   opened = link.opens;
   const into = resultOf(); // the tabs stay locked while the lease is held
-  get().patch('bode', { running: true, progress: 0, at: null, [into]: [] });
+  const ran = { start: freqs[0], stop: freqs[freqs.length - 1], n: freqs.length, ppd: b.custom ? null : b.ppd };
+  get().patch('bode', { running: true, progress: 0, at: null, [into]: [], ran: { ...b.ran, [into]: ran } });
   let restore: string[] = [];
   let skipped = 0;
   const serial = get().idn?.serial;

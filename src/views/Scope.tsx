@@ -1,5 +1,5 @@
 import { clsx } from 'clsx';
-import { AudioWaveform, ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Crosshair, Eraser, FileUp, Info, Download, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
+import { AudioWaveform, ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Crosshair, Eraser, FileUp, Info, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { REDUCTIONS, type Reduction, HALVED_NOTE, interleaveBlockers, isRolling, vdiv } from '../device';
 import { ch2Off, genHalved, interleaveNote, interleaveOff, memDepths, probeChoices, samplesShown, scopeChannels, stepAt, useDevice, vdivSteps } from './screens';
@@ -22,6 +22,8 @@ import { ScopeOverview } from './ScopeOverview';
 import { PersistChip, persistPngText, PersistSection } from './ScopePersist';
 import { useShown, useXyGuard, useXyPointer, XyBelow, XyControls, xyLabels, xyReadout, type XyPointer } from './ScopeXy';
 import { draw, hasT, hasV, type Cur, type CurLine } from './scopeCanvas';
+import { CsvInput, ExportMenu, ItemText, type ExportItem } from './exports';
+import { savePng, type PngRow } from './png';
 
 const CURSOR_OPTS: { id: CursorMode; label: string }[] = [{ id: 'OFF', label: N_('Off') }, { id: 'T', label: N_('Time') }, { id: 'V', label: N_('Level') }, { id: 'TV', label: N_('Both') }];
 // touch-*: a finger drag the plot uses must not scroll the page. Horizontal-only ones leave vertical swipes to it.
@@ -58,7 +60,7 @@ export function Scope() {
   const auto = async () => { hold(t('Auto setup… (frame reads paused)')); say(await io.scopeAuto(), 4000); };
   const closePicker = useCallback(() => setPicking(false), []);
   const save = async (fmt: ExportFmt) => {
-    if (fmt === 'png') return savePng(canvas.current!, showFft ? fftCanvas.current : null, cur.current, shownCursors);
+    if (fmt === 'png') return savePng(showFft && fftCanvas.current ? [canvas.current!, fftCanvas.current] : [canvas.current!], pngRows(showFft, cur.current, shownCursors), colors().plot, `scope-${Date.now()}.png`);
     hold(t('Fetching full record…'));
     await io.exportScope(fmt);
     hold(null);
@@ -201,7 +203,7 @@ function PlotTools({ onExport, refs, onRefs, say }: { onExport: (fmt: ExportFmt)
         <HistoryMenu refs={refs} onChange={onRefs} say={say} />
       </>}
       <span role="img" aria-label={t(KEYS_HELP)} title={t(KEYS_HELP)} className="text-muted pointer-coarse:hidden"><Keyboard size={15} /></span>
-      <ExportMenu onExport={onExport} />
+      <ScopeExport onExport={onExport} />
     </div>
   );
 }
@@ -252,37 +254,18 @@ function HistoryButtons() {
 }
 
 type ExportFmt = 'csv' | 'png' | 'sr';
-const EXPORTS: { fmt: ExportFmt; Icon: LucideIcon; label: string; hint: string }[] = [
+const EXPORTS: ExportItem<ExportFmt>[] = [
   { fmt: 'csv', Icon: FileSpreadsheet, label: 'CSV', hint: N_('Full record, for a spreadsheet') },
   { fmt: 'png', Icon: ImageDown, label: 'PNG', hint: N_('Plot image, as shown') },
   { fmt: 'sr', Icon: AudioWaveform, label: N_('PulseView (.sr)'), hint: N_('Full record, for PulseView or sigrok-cli') },
 ];
 
-// An icon, a bold label and a hint under it: one row of the Export and History menus.
-function ItemText({ Icon, label, hint }: { Icon: LucideIcon; label: string; hint?: string }) {
-  return (
-    <>
-      <Icon size={15} className="shrink-0 text-muted" />
-      <span className="flex flex-col">
-        <span className="font-semibold">{label}</span>
-        {hint && <span className="text-[11px] text-muted">{hint}</span>}
-      </span>
-    </>
-  );
-}
-
-function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
+function ScopeExport({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
   const onHistory = useDev(io.onHistory);
-  return (
-    <Menu id="scope-export" title={t('Save the full record or the plot')} className="w-64 text-xs"
-      trigger={<><Download size={13} /> <span className="@max-6xl/bar:sr-only">{t('Export')}</span> <ChevronDown size={12} className="@max-6xl/bar:hidden" /></>}>
-      {EXPORTS.map(({ fmt, Icon, label, hint }) => (
-        <MenuItem key={fmt} onClick={() => onExport(fmt)}>
-          <ItemText Icon={Icon} label={label} hint={onHistory && fmt !== 'png' ? t('The held record in full, not the history frame shown') : t(hint)} />
-        </MenuItem>
-      ))}
-    </Menu>
-  );
+  const items = EXPORTS.map((e) => ({
+    ...e, label: t(e.label), hint: onHistory && e.fmt !== 'png' ? t('The held record in full, not the history frame shown') : t(e.hint),
+  }));
+  return <ExportMenu id="scope-export" title={t('Save the full record or the plot')} items={items} onExport={onExport} />;
 }
 
 // History, the meter's name for the group: persistence above the reference waveforms R1/R2 (io.scopeData.refs: the
@@ -326,7 +309,7 @@ function HistoryMenu({ refs, onChange, say }: { refs: Refs; onChange: () => void
           </MenuItem>
         ))}
       </Menu>
-      <input ref={file} type="file" accept=".csv,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void load(f); }} />
+      <CsvInput input={file} onFile={(f) => void load(f)} />
     </>
   );
 }
@@ -542,42 +525,12 @@ function fmtSps(r: number) {
   return r >= 1e6 ? `${+(r / 1e6).toPrecision(3)} MSa/s` : r >= 1e3 ? `${+(r / 1e3).toPrecision(3)} kSa/s` : `${+r.toPrecision(3)} Sa/s`;
 }
 
-const FONT = (dpr: number) => `${11 * dpr}px "Geist Mono Variable", monospace`;
-
-// Greedy line breaking of `parts` joined by `sep` to at most `width` canvas pixels.
-function wrap(g: CanvasRenderingContext2D, parts: string[], sep: string, width: number) {
-  const lines: string[] = [];
-  for (const part of parts) {
-    const joined = lines.length ? `${lines.at(-1)}${sep}${part}` : part;
-    if (lines.length && g.measureText(joined).width <= width) lines[lines.length - 1] = joined;
-    else lines.push(part);
-  }
-  return lines;
-}
-
-// The plot as on screen (FFT too when shown) on the plot's background, with the settings, basic
-// readouts per channel and the notes for readings known to be off written below.
-function savePng(trace: HTMLCanvasElement, spectrum: HTMLCanvasElement | null, cur: Cur, cursors: CursorMode) {
-  const dpr = devicePixelRatio || 1, pad = 8 * dpr, row = 16 * dpr, W = trace.width;
-  const out = document.createElement('canvas'), g = out.getContext('2d')!;
-  g.font = FONT(dpr);
-  const lines = pngLines(g, W - 2 * pad, spectrum !== null, cur, cursors);
-  const top = trace.height + (spectrum?.height ?? 0);
-  out.width = W; // resizing resets the context
-  out.height = top + lines.length * row + 2 * pad;
-  g.fillStyle = colors().plot;
-  g.fillRect(0, 0, out.width, out.height);
-  g.drawImage(trace, 0, 0);
-  if (spectrum) g.drawImage(spectrum, 0, trace.height);
-  g.font = FONT(dpr);
-  lines.forEach(({ text, color }, i) => { g.fillStyle = color; g.fillText(text, pad, top + pad + row * (i + 0.75)); });
-  out.toBlob((b) => b && io.download(`scope-${Date.now()}.png`, b), 'image/png');
-}
-
-function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, cur: Cur, cursors: CursorMode) {
+// The plot as on screen (FFT too when shown), with the settings, basic readouts per channel and the notes for
+// readings known to be off written below.
+function pngRows(withFft: boolean, cur: Cur, cursors: CursorMode) {
   const { scope: s, scopeStatus, xy } = useDev.getState();
-  const lines: { text: string; color: string }[] = [], notes: string[] = [];
-  const add = (parts: string[], sep: string, color: string) => { for (const text of wrap(g, parts, sep, width)) lines.push({ text, color }); };
+  const rows: PngRow[] = [], notes: string[] = [];
+  const add = (parts: string[], sep: string, color: string) => { rows.push({ parts, sep, color }); };
   add([
     tdivText(useDev.getState()), fmtSps(scopeStatus.srate), t('{n}K pts', { n: (s.mdepth / 1024).toFixed(0) }),
     t('trigger {trig}', { trig: trigText(s.trig) }),
@@ -608,5 +561,5 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean, 
     notes.push(...fft.notes);
   }
   for (const note of notes) add(note.split(' '), ' ', colors().amber);
-  return lines;
+  return rows;
 }

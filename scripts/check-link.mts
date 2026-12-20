@@ -288,6 +288,7 @@ for (const kind of ['usb', 'wifi'] as const) {
   assert.equal(r.points.length, 3, `${kind} tone points: ${JSON.stringify(r.points)} ${r.error}`);
   for (const p of r.points) { near(p.db, -6.02, 0.01, 'tone gain'); near(p.ph, -45, 0.01, 'tone phase'); }
   bodePlan(1000, 10_000, 2).forEach((f, i) => assert.equal(r.points[i].f, f, 'tone point at the requested (plan) frequency'));
+  assert.deepEqual(useDev.getState().bode.ran.points, { start: 1000, stop: 10_000, n: bodePlan(1000, 10_000, 2).length, ppd: 2 }, 'the plan is kept with the result');
   assert.ok(!r.sent.includes('WAV:DATA?') && r.sent.includes('WAV:TONE? 1000'), `${kind}: WAV:TONE?, no WAV:DATA?`);
   assert.ok(r.sent.includes('CHAN2:SCAL 0.5'), `${kind}: CH2 (12.5 codes = 1 div p-p at 1 V/div) ranged down from the tone`);
 }
