@@ -819,6 +819,8 @@
   "↓ Falling": "↓ Fallend",
   "−3 dB vs passband": "−3 dB ggü. Durchlassbereich",
   "−3 dB vs peak": "−3 dB ggü. Peak",
+  "no passband: start lower": "kein Durchlassbereich: tiefer starten",
+  "no passband: stop higher": "kein Durchlassbereich: höher enden",
   "≈ Fewer than 5 periods in the analysed part: the level is rough. A slower timebase helps.": "≈ Weniger als 5 Perioden im analysierten Teil: Der Pegel ist grob. Eine langsamere Zeitbasis hilft.",
   "≈ Rect window: values are rough. Use Hann for most signals.": "≈ Rechteckfenster: Die Werte sind grob. Für die meisten Signale Hann verwenden.",
   "⊓ Positive": "⊓ Positiv",

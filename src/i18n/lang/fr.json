@@ -819,6 +819,8 @@
   "↓ Falling": "↓ Descendant",
   "−3 dB vs passband": "−3 dB par rapport à la bande passante",
   "−3 dB vs peak": "−3 dB par rapport au pic",
+  "no passband: start lower": "pas de bande passante : commencer plus bas",
+  "no passband: stop higher": "pas de bande passante : finir plus haut",
   "≈ Fewer than 5 periods in the analysed part: the level is rough. A slower timebase helps.": "≈ Moins de 5 périodes dans la partie analysée: le niveau est approximatif. Une base de temps plus lente aide.",
   "≈ Rect window: values are rough. Use Hann for most signals.": "≈ Fenêtre rectangulaire: valeurs approximatives. Utilisez Hann pour la plupart des signaux.",
   "⊓ Positive": "⊓ Positive",

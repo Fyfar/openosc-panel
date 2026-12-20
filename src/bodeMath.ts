@@ -104,7 +104,9 @@ export function zResonance(zs: ZPt[]): { f: number; z: number } | null {
 type At = { f: number; v: number } | null; // a crossing: its frequency and the value it reports
 export type BodeResults = {
   centre: { f: number; db: number; notch: boolean } | null;
-  ref: 'passband' | 'peak'; // what f1/f2 are 3 dB under (a notch: each side's highest gain)
+  // What f1/f2 are 3 dB under (a notch: each side's highest gain). 'start' / 'stop': none, the highest gain is that
+  // end of the sweep and it isn't flat, so the passband lies beyond it (a low-pass swept from its corner up).
+  ref: 'passband' | 'peak' | 'start' | 'stop';
   f1: number | null; f2: number | null; bw: number | null; gm: At; pm: At;
   slope: number | null; // dB/decade over the last decade swept (the whole sweep when shorter)
 };
@@ -191,6 +193,9 @@ function rolloff(pts: BodePt[]): number | null {
   return b.db - (p.db + t * (q.db - p.db));
 }
 
+// The end of the sweep the passband lies beyond: the highest gain is at that end, which isn't a passband.
+const beyondEnd = (pts: BodePt[], high: number) => (high === 0 ? 'start' : high === pts.length - 1 ? 'stop' : null);
+
 export function bodeResults(pts: BodePt[]): BodeResults {
   const { gm, pm } = margins(pts), slope = rolloff(pts);
   if (!pts.length) return { centre: null, ref: 'peak', f1: null, f2: null, bw: null, gm, pm, slope };
@@ -201,6 +206,8 @@ export function bodeResults(pts: BodePt[]): BodeResults {
   const drop = pts[high].db - Math.max(extreme(pts, high, -1, false), extreme(pts, high, 1, false));
   const notch = rise >= NOTCH_DB && rise > drop, c = notch ? low : high;
   const ends = [passbandEnd(pts, 1, pts[high].db), passbandEnd(pts, -1, pts[high].db)].filter((v) => v !== null);
+  const beyond = notch || ends.length ? null : beyondEnd(pts, high);
+  if (beyond) return { centre: { f: pts[high].f, db: pts[high].db, notch }, ref: beyond, f1: null, f2: null, bw: null, gm, pm, slope };
   const level = (ends.length ? Math.max(...ends) : pts[high].db) - 3;
   const f1 = bound(pts, c, -1, notch ? below - 3 : level, notch);
   const f2 = bound(pts, c, 1, notch ? above - 3 : level, notch);

@@ -819,6 +819,8 @@
   "↓ Falling": "↓ 下降沿",
   "−3 dB vs passband": "−3 dB（相对通带）",
   "−3 dB vs peak": "−3 dB（相对峰值）",
+  "no passband: start lower": "无通带：起点调低",
+  "no passband: stop higher": "无通带：终点调高",
   "≈ Fewer than 5 periods in the analysed part: the level is rough. A slower timebase helps.": "≈ 分析部分不足 5 个周期：电平为粗略值。使用更慢的时基会有帮助。",
   "≈ Rect window: values are rough. Use Hann for most signals.": "≈ 矩形窗：数值为粗略值。大多数信号请使用 Hann 窗。",
   "⊓ Positive": "⊓ 正",

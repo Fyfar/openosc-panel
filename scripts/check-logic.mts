@@ -392,6 +392,7 @@ const frame = (ch: 0 | 1, n: number, xinc: number, fn: (t: number) => number): F
   const p10 = bodePlan(10, 100_000, 10);
   const lp = (fc: number, k = 0) => sweep(p10, (f) => k - 10 * Math.log10(1 + (f / fc) ** 2), (f) => -deg(Math.atan(f / fc)));
   const off = (want: number) => (got: number | null) => Math.abs((got ?? NaN) / want - 1);
+  const rcDb0 = (f: number) => -10 * Math.log10(1 + (f / 1000) ** 2);
 
   const rc = bodeResults(lp(1000));
   assert.equal(rc.centre?.f, 10, 'low-pass: the peak is the first point');
@@ -419,6 +420,14 @@ const frame = (ch: 0 | 1, n: number, xinc: number, fn: (t: number) => number): F
 
   const above = lp(1000).filter((p) => p.f > 2000), part = bodeResults(above);
   assert.ok(part.centre?.f === above[0].f && part.f1 === null, 'partial sweep above the corner: peak at its first point, no f1');
+  // Started on the slope, the highest point is no passband: 3 dB under it would be the −6 dB point (1.72 kHz here).
+  for (const start of [300, 1000, 2000]) {
+    const r = bodeResults(sweep(bodePlan(start, 100_000, 10), rcDb0, () => 0));
+    assert.ok(r.ref === 'start' && r.f2 === null && r.bw === null, `low-pass swept from ${start} Hz: no f2, got ${JSON.stringify(r)}`);
+  }
+  assert.equal(bodeResults(sweep(bodePlan(100, 100_000, 10), rcDb0, () => 0)).ref, 'passband', 'a decade under the corner is flat enough');
+  const hpLate = bodeResults(sweep(bodePlan(10, 1000, 10), (f) => 10 * Math.log10((f / 1000) ** 2 / (1 + (f / 1000) ** 2)), () => 0));
+  assert.ok(hpLate.ref === 'stop' && hpLate.f1 === null, `high-pass swept up to its corner: no f1, got ${JSON.stringify(hpLate)}`);
 
   // 4 / (1 + j f/100)^3: phase −180° at √3·100 Hz with |H| = 0.5 (GM 6.02 dB); 0 dB at x = √(4^(2/3) − 1).
   const p20 = bodePlan(10, 100_000, 20), xg = Math.sqrt(4 ** (2 / 3) - 1);
@@ -2100,6 +2109,8 @@ for (const [type, volts, junction, what] of [
   assert.equal(cells.find((c) => c.label === 'Points')!.value, '41 / 50', 'points measured over planned');
   assert.equal(cells.length, 8, 'the eight Sweep tiles');
   assert.ok(cells.map(cellText).includes('f2 (−3 dB vs passband) 997 Hz'), 'PNG text: label then value');
+  const late = sweepCells(bodeResults(lowPass.slice(20)), 21, 21).find((c) => c.label.startsWith('f2'))!;
+  assert.equal(cellText(late), 'f2 (no passband: start lower) —', 'a sweep started on the slope says why there is no f2');
   const z = zCells([], null, 25);
   assert.deepEqual(z.map((c) => c.value), ['—', '—', '0 / 0', '0 / 25'], 'impedance cells with no points');
 }

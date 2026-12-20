@@ -10,9 +10,12 @@ export const ohm = (v: number, digits = 4) => fmtStable(v, 'Ω', digits).text;
 const hzOrDash = (f: number | null) => (f === null ? '—' : fmtHz(f, true));
 const atHz = (v: string, f: number) => `${v} @ ${fmtHz(f, true)}`;
 
-// The meter's result set, f1/f2 labelled with what they are 3 dB under, then roll-off and progress. '—': not crossed.
+// The meter's result set, f1/f2 labelled with what they are 3 dB under (or why there is nothing to be under), then
+// roll-off and progress. '—': not crossed.
 export function sweepCells(res: BodeResults, n: number, planned: number): Cell[] {
-  const notch = res.centre?.notch, under = notch ? t('notch −3 dB') : res.ref === 'passband' ? t('−3 dB vs passband') : t('−3 dB vs peak');
+  const notch = res.centre?.notch;
+  const under = notch ? t('notch −3 dB')
+    : { passband: t('−3 dB vs passband'), peak: t('−3 dB vs peak'), start: t('no passband: start lower'), stop: t('no passband: stop higher') }[res.ref];
   return [
     { label: notch ? t('Notch (f0)') : t('Peak (f0)'), value: res.centre ? atHz(`${res.centre.db.toFixed(2)} dB`, res.centre.f) : '—', tone: 'text-ch1' },
     { label: t('f1 ({under})', { under }), value: hzOrDash(res.f1) },

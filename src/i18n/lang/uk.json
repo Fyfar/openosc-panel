@@ -819,6 +819,8 @@
   "↓ Falling": "↓ Спадання",
   "−3 dB vs passband": "−3 dB відносно смуги пропускання",
   "−3 dB vs peak": "−3 dB відносно піка",
+  "no passband: start lower": "немає смуги пропускання: почніть нижче",
+  "no passband: stop higher": "немає смуги пропускання: закінчіть вище",
   "≈ Fewer than 5 periods in the analysed part: the level is rough. A slower timebase helps.": "≈ Менше 5 періодів в аналізованій частині: рівень приблизний. Допоможе повільніша розгортка.",
   "≈ Rect window: values are rough. Use Hann for most signals.": "≈ Прямокутне вікно: значення приблизні. Для більшості сигналів використовуйте Hann.",
   "⊓ Positive": "⊓ Додатний",

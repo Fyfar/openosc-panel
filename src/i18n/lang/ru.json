@@ -819,6 +819,8 @@
   "↓ Falling": "↓ Спадающий",
   "−3 dB vs passband": "−3 dB от полосы пропускания",
   "−3 dB vs peak": "−3 dB от пика",
+  "no passband: start lower": "нет полосы пропускания: начните ниже",
+  "no passband: stop higher": "нет полосы пропускания: закончите выше",
   "≈ Fewer than 5 periods in the analysed part: the level is rough. A slower timebase helps.": "≈ Меньше 5 периодов в анализируемой части: уровень приблизительный. Поможет более медленная развёртка.",
   "≈ Rect window: values are rough. Use Hann for most signals.": "≈ Прямоугольное окно: значения приблизительные. Для большинства сигналов используйте Hann.",
   "⊓ Positive": "⊓ Положительный",
