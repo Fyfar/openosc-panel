@@ -228,7 +228,6 @@
   "Events": "Eventos",
   "Exp. decay": "Decaim. exp.",
   "Export": "Exportar",
-  "Export CSV": "Exportar CSV",
   "Export your DMM log / Bode result first, it will be lost.": "Exporte primero su registro del DMM / resultado Bode; se perderá.",
   "f1 ({under})": "f1 ({under})",
   "f2 ({under})": "f2 ({under})",
@@ -942,5 +941,11 @@
   "Tap: show the first complete pulse on the trace": "Toque: muestra en la traza el primer pulso completo",
   "DMM readout font": "Fuente de la lectura del DMM",
   "Mono, bold": "Mono, negrita",
-  "Sans, medium": "Sans, media"
+  "Sans, medium": "Sans, media",
+  "Measured points, for a spreadsheet": "Puntos medidos, para una hoja de cálculo",
+  "Chart as shown, with the settings and results": "Gráfico tal como se ve, con los ajustes y resultados",
+  "Save the points or the chart": "Guardar los puntos o el gráfico",
+  "{n} points": "{n} puntos",
+  "{n} points / decade": "{n} puntos / década",
+  "Series R {r}": "R en serie {r}"
 }

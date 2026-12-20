@@ -323,11 +323,14 @@ export function Slider({ label, value, min, max, step, show, onChange, color, re
   );
 }
 
-// A native popover menu under its button: Escape or a click outside closes it. `className`: width and text size.
-export function Menu({ id, trigger, title, className, children }: { id: string; trigger: ReactNode; title: string; className: string; children: ReactNode }) {
+// A native popover menu under its button: Escape or a click outside closes it. `className`: width and text size;
+// `btnClass`: the button's.
+export function Menu({ id, trigger, title, className, btnClass, disabled, children }: {
+  id: string; trigger: ReactNode; title: string; className: string; btnClass?: string; disabled?: boolean; children: ReactNode;
+}) {
   return (
     <>
-      <Btn popoverTarget={id} title={title} style={{ anchorName: `--${id}` }}>{trigger}</Btn>
+      <Btn popoverTarget={id} title={title} style={{ anchorName: `--${id}` }} className={btnClass} disabled={disabled}>{trigger}</Btn>
       <div id={id} popover="auto" style={{ positionAnchor: `--${id}` }}
         className={clsx('inset-auto mt-1 mr-0 rounded-md border border-border bg-panel p-1 font-normal text-fg shadow-xl [position-area:bottom_span-left]', className)}>
         {children}

@@ -228,7 +228,6 @@
   "Events": "事件",
   "Exp. decay": "指数衰减",
   "Export": "导出",
-  "Export CSV": "导出 CSV",
   "Export your DMM log / Bode result first, it will be lost.": "请先导出 DMM 记录 / 波特图结果，否则将会丢失。",
   "f1 ({under})": "f1 ({under})",
   "f2 ({under})": "f2 ({under})",
@@ -942,5 +941,11 @@
   "Tap: show the first complete pulse on the trace": "点按：在波形上显示第一个完整脉冲",
   "DMM readout font": "DMM 读数字体",
   "Mono, bold": "等宽，粗体",
-  "Sans, medium": "无衬线，中等"
+  "Sans, medium": "无衬线，中等",
+  "Measured points, for a spreadsheet": "测得的点，用于电子表格",
+  "Chart as shown, with the settings and results": "与显示一致的图表，附设置和结果",
+  "Save the points or the chart": "保存数据点或图表",
+  "{n} points": "{n} 个点",
+  "{n} points / decade": "每十倍频 {n} 个点",
+  "Series R {r}": "串联电阻 {r}"
 }

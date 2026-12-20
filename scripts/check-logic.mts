@@ -29,6 +29,8 @@ import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
 import { chartKey, measuredAs } from '../src/dmmlog.ts';
 import { addRecord, clearPersistence, colourize, newPersistence, PERSIST_COLS, PERSIST_ROWS } from '../src/persist.ts';
 import { dragPatch, plotHandles } from '../src/views/plotHandles.ts';
+import { wrap } from '../src/views/png.ts';
+import { cellText, sweepCells, zCells } from '../src/views/bodeText.ts';
 import { shownMeasPicks, stepAt, timebaseSteps, toggleMeasPick } from '../src/views/screens.ts';
 import { capsModel, fwAtLeast, fwHas, genMaxHz, MODELS, ONE_INPUT, openoscCaps, probesFor, SQUARE_ONLY } from '../src/caps/openosc.ts';
 // A board's record with no firmware level read: the uncapped limits (genMaxHz without dacCap).
@@ -2069,6 +2071,33 @@ for (const [type, volts, junction, what] of [
   assert.deepEqual([stepAt(xySteps, 0.2), xySteps[stepAt(xySteps, 0.2) - 1], stepAt(xySteps, 1e-3)], [xySteps.length, 0.1, xySteps.indexOf(1e-3)], 'off-list timebase steps from where it would sit');
   const stop = 10e6, max = bodeMaxHz(two.gen!, 1); // a saved Stop above this device's sine
   near(bodeSweepPlan({ start: 10, stop, custom: true, ppd: 10, count: 50 }, max).at(-1)!, max, 1e-6, 'saved Stop over the ceiling: the plan ends at the nearest offered value');
+}
+
+// --- PNG text rows: greedy wrap to the image width (a fake measure: one pixel per character) ---------------------
+{
+  const g = { measureText: (s: string) => ({ width: s.length }) as TextMetrics };
+  assert.deepEqual(wrap(g, ['ab', 'cd', 'ef'], ' · ', 7), ['ab · cd', 'ef'], 'parts join while they fit, the rest starts a line');
+  assert.deepEqual(wrap(g, ['a', 'toolongpart', 'b'], ' ', 5), ['a', 'toolongpart', 'b'], 'a part wider than the image gets its own line');
+  assert.deepEqual(wrap(g, ['a', 'b', 'c'], ' ', 100), ['a b c'], 'everything fits: one line');
+  assert.deepEqual(wrap(g, [], ' ', 100), [], 'no parts, no line');
+}
+
+// --- Bode result cells: the tiles and the PNG text read the same values ------------------------------------------
+{
+  const fc = 1000, lowPass = Array.from({ length: 41 }, (_, i) => {
+    const f = 10 * 10 ** (i / 10);
+    return { f, db: -10 * Math.log10(1 + (f / fc) ** 2), ph: -Math.atan(f / fc) * 180 / Math.PI };
+  });
+  const res = bodeResults(lowPass), cells = sweepCells(res, lowPass.length, 50);
+  const f2 = cells.find((c) => c.label.startsWith('f2'))!;
+  assert.ok(res.f2 !== null && Math.abs(res.f2 - fc) / fc < 0.02, 'fixture: the −3 dB point near 1 kHz');
+  assert.equal(f2.value, '997 Hz', 'f2 tile reads the −3 dB point');
+  assert.equal(cells.find((c) => c.label.startsWith('f1'))!.value, '—', 'a low-pass has no f1: a dash');
+  assert.equal(cells.find((c) => c.label === 'Points')!.value, '41 / 50', 'points measured over planned');
+  assert.equal(cells.length, 8, 'the eight Sweep tiles');
+  assert.ok(cells.map(cellText).includes('f2 (−3 dB vs passband) 997 Hz'), 'PNG text: label then value');
+  const z = zCells([], null, 25);
+  assert.deepEqual(z.map((c) => c.value), ['—', '—', '0 / 0', '0 / 25'], 'impedance cells with no points');
 }
 
 passed('check-logic');

@@ -338,7 +338,8 @@ export async function bodeSweep() {
   set({ lease: 'bode' });
   opened = link.opens;
   const into = resultOf(); // the tabs stay locked while the lease is held
-  get().patch('bode', { running: true, progress: 0, at: null, [into]: [] });
+  const ran = { start: freqs[0], stop: freqs[freqs.length - 1], n: freqs.length, ppd: b.custom ? null : b.ppd };
+  get().patch('bode', { running: true, progress: 0, at: null, [into]: [], ran: { ...b.ran, [into]: ran } });
   let restore: string[] = [];
   let skipped = 0;
   const serial = get().idn?.serial;

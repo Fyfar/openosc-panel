@@ -228,7 +228,6 @@
   "Events": "Події",
   "Exp. decay": "Експ. спад",
   "Export": "Експорт",
-  "Export CSV": "Експорт CSV",
   "Export your DMM log / Bode result first, it will be lost.": "Спершу експортуйте журнал DMM / результат Bode, інакше його буде втрачено.",
   "f1 ({under})": "f1 ({under})",
   "f2 ({under})": "f2 ({under})",
@@ -942,5 +941,11 @@
   "Tap: show the first complete pulse on the trace": "Натисніть: показати на осцилограмі перший повний імпульс",
   "DMM readout font": "Шрифт показів DMM",
   "Mono, bold": "Моно, жирний",
-  "Sans, medium": "Без засічок, середній"
+  "Sans, medium": "Без засічок, середній",
+  "Measured points, for a spreadsheet": "Виміряні точки, для таблиці",
+  "Chart as shown, with the settings and results": "Графік як на екрані, з налаштуваннями та результатами",
+  "Save the points or the chart": "Зберегти точки або графік",
+  "{n} points": "{n} точок",
+  "{n} points / decade": "{n} точок / декаду",
+  "Series R {r}": "Послідовний R {r}"
 }

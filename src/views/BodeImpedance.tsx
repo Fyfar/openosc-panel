@@ -2,25 +2,24 @@
 // part's impedance (bodeMath.ts impedance). The shared layout, chart and sweep settings are Bode.tsx's.
 import { useMemo } from 'react';
 import { fmtHz, fmtStable } from '../format';
+import { ohm, zCells } from './bodeText';
 import { impedance, rHint, zResonance, type ZPt } from '../bodeMath';
 import * as io from '../io';
 import { axis, legendValue } from '../Plot';
 import { useDev } from '../store';
 import { colors } from '../theme';
-import { Refusal, Row, SiField, Stat, useOhms } from '../ui';
+import { Refusal, Row, SiField, useOhms } from '../ui';
 import { BodeView, continuous, FIELD, PHASE, type ChartSpec } from './Bode';
 import { N_, t } from '../i18n';
 
-const ohm = (v: number, digits = 4) => fmtStable(v, 'Ω', digits).text;
-
 export function Impedance() {
-  const points = useDev((s) => s.bode.zPoints), r = useDev((s) => s.bodeR);
+  const points = useDev((s) => s.bode.zPoints), r = useDev((s) => s.bodeR), ran = useDev((s) => s.bode.ran.zPoints);
   const zs = useMemo(() => continuous(points).map((p) => impedance(p, r)), [points, r]);
   const res = useMemo(() => zResonance(zs), [zs]);
   const spec = useMemo(() => impedanceSpec(zs, res), [zs, res]);
   return (
-    <BodeView spec={spec} onExport={() => exportZ(zs, r)} wiring={<Wiring />} field={<RField r={r} />}
-      results={(planned) => <Results zs={zs} res={res} r={r} planned={planned} />} limits={LIMITS} />
+    <BodeView spec={spec} wiring={<Wiring />} field={<RField r={r} />} below={<RHint zs={zs} r={r} />} limits={LIMITS}
+      exports={{ stem: zStem(r), ran, csv: () => exportZ(zs, r), cells: (planned) => zCells(zs, res, planned), note: t('Series R {r}', { r: ohm(r) }) }} />
   );
 }
 
@@ -67,22 +66,13 @@ function pointText(p: ZPt) {
   return `|Z| ${ohm(p.z)} · ${p.th.toFixed(1)}° · Rs ${rs} · X ${ohm(p.x)} · ${model}${p.ok ? '' : ' · ' + t('unreliable')}`;
 }
 
-function Results({ zs, res, r, planned }: { zs: ZPt[]; res: { f: number; z: number } | null; r: number; planned: number }) {
+function RHint({ zs, r }: { zs: ZPt[]; r: number }) {
   const hint = useMemo(() => rHint(zs, r), [zs, r]);
+  if (!hint) return null;
   return (
-    <>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label={t('Series resonance')} value={res ? fmtHz(res.f, true) : '—'} tone="text-ch1" />
-        <Stat label={t('|Z| there (≈ ESR)')} value={res ? ohm(res.z) : '—'} />
-        <Stat label={t('Reliable points')} value={`${zs.filter((p) => p.ok).length} / ${zs.length}`} />
-        <Stat label={t('Points')} value={`${zs.length} / ${planned}`} />
-      </div>
-      {hint && (
-        <p className="text-[11px] text-muted">
-          {'split' in hint ? t('|Z| spans more than one R covers (R/100 to 10 R): split the sweep.') : t('Try R ≈ {r}: R near |Z| reads |Z| and ESR best.', { r: ohm(hint.r, 2) })}
-        </p>
-      )}
-    </>
+    <p className="text-[11px] text-muted">
+      {'split' in hint ? t('|Z| spans more than one R covers (R/100 to 10 R): split the sweep.') : t('Try R ≈ {r}: R near |Z| reads |Z| and ESR best.', { r: ohm(hint.r, 2) })}
+    </p>
   );
 }
 
@@ -120,5 +110,7 @@ function exportZ(zs: ZPt[], r: number) {
   const cell = (v: number) => (Number.isFinite(v) ? String(+v.toPrecision(6)) : '');
   const rows = zs.map((p) => [p.f, cell(p.z), p.th.toFixed(2), cell(p.rs), cell(p.x), cell(p.c), cell(p.l), p.ok ? 1 : 0, p.lossOk ? 1 : 0].join(',')).join('\n');
   const csv = `freq_hz,z_ohm,phase_deg,rs_ohm,x_ohm,c_f,l_h,reliable,loss_ok\n${rows}\n`;
-  io.downloadCsv(`impedance-R${+r.toPrecision(4)}`, [csv]);
+  io.downloadCsv(zStem(r), [csv]);
 }
+
+const zStem = (r: number) => `impedance-R${+r.toPrecision(4)}`;
