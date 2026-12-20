@@ -1,8 +1,8 @@
 // What the connected device can do, learned once on connect: the only device knowledge outside src/caps/.
-import type { Shape, TrigType } from '../device';
+import type { Profile, Shape, TrigType } from '../device';
 import { t } from '../i18n';
 
-import { learnOpenosc, OPENOSC_CONNECT, openoscCaps } from './openosc';
+import { learnOpenosc, OPENOSC_CONNECT, openoscCaps, openoscProfile } from './openosc';
 
 // Before any connect: the views show what a ZT703S on unknown firmware offers.
 export const noDevice = () => openoscCaps('ZT703S', undefined);
@@ -19,6 +19,9 @@ export type Link = {
 
 // Once per connect and reconnect, after *IDN?, before the panel opens.
 export const learnCaps = (link: Link, idn: { fw: string } | null) => learnOpenosc(link, idn?.fw);
+
+// The profile the unprefixed commands follow, null when the reply names none. idn: an *IDN? reply already in hand.
+export const readProfile = (link: Link, c: Caps, idn?: string): Promise<Profile | null> => openoscProfile(link, c, idn);
 
 // Trigger types beyond Edge (TRIG:MODE and its settings).
 export const qualTrig = (c: Caps) => c.scope.trigTypes.length > 1;
@@ -93,6 +96,7 @@ export type Caps = {
   session: {
     oneSession: boolean; // a mode switch keeps the USB port (no re-enumeration)
     par: boolean; // SYST:PAR?
+    prof: boolean; // SYST:PROF?
   };
   decoder: { setup: boolean; protocols: string[]; irRc: boolean } | null;
   files: boolean; // MMEM: the meter's own files
