@@ -3,7 +3,7 @@ import {
   Activity, AudioWaveform, Binary, Camera, ChartSpline, Check, CircleCheckBig, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
   Bluetooth, FolderOpen, Heart, Languages, MoreVertical, Palette, RefreshCw, RotateCcw, Ruler, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { genSummary, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import { connectTexts, msgText } from './caps';
@@ -90,15 +90,46 @@ export function App() {
   );
 }
 
+// One header row where it can be: data-fit1…6 on the header shorten its items in this order, as few as fit.
+// 1 device details (the status bar has them), 2 app name, 3 Keys label, 4 GEN settings, 5 tab names,
+// 6 "Not isolated" text. Each item hides its part with `group-data-[fitN]/hdr:hidden`.
+const FIT_STEPS = 6;
+function useHeaderFit(ref: RefObject<HTMLElement | null>, content: string) {
+  useLayoutEffect(() => {
+    const h = ref.current;
+    if (!h) return;
+    const fit = () => {
+      const pad = parseFloat(getComputedStyle(h).paddingTop) + parseFloat(getComputedStyle(h).paddingBottom);
+      const items = [...h.children].flatMap((c) => (c instanceof HTMLElement && c.dataset.fitGroup !== undefined ? [...c.children] : [c]));
+      const oneRow = () => h.clientHeight - pad <= Math.max(...items.map((c) => c.getBoundingClientRect().height)) + 1;
+      let k = 0;
+      for (; ; k++) {
+        for (let i = 1; i <= FIT_STEPS; i++) h.toggleAttribute(`data-fit${i}`, i <= k);
+        if (k === FIT_STEPS || oneRow()) break;
+      }
+    };
+    fit();
+    // Width changes and late fonts; content changes come through `content`. Re-fitting to the same level leaves
+    // the size as it was, so the observer settles.
+    const ro = new ResizeObserver(fit);
+    ro.observe(h);
+    return () => ro.disconnect();
+  }, [ref, content]);
+}
+
 function Header() {
   const { mode, remote, set, console: con } = useDev(useShallow((s) => ({ mode: s.mode, remote: s.remote, set: s.set, console: s.console })));
   const gen = useDev((s) => s.gen);
+  const content = useDev((s) => [s.logging, s.armed, s.mode, s.gen.out && genSummary(s.gen), s.link, s.par, s.profile, s.remote].join('|'));
+  const ref = useRef<HTMLElement>(null);
+  useHeaderFit(ref, content);
+  const keys = remote ? t('Keys locked') : t('Keys unlocked');
 
   return (
-    <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-panel px-4 py-2">
-      <div className="flex items-center gap-2 font-semibold">
+    <header ref={ref} className="group/hdr flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-panel px-4 py-2">
+      <div className="flex items-center gap-2 font-semibold" title="OpenOSC Panel">
         <Activity size={18} className="text-accent" />
-        <span>OpenOSC Panel</span>
+        <span className="group-data-[fit2]/hdr:hidden">OpenOSC Panel</span>
       </div>
 
       <ModeTabs />
@@ -106,19 +137,19 @@ function Header() {
       <RecButton />
 
       {gen.out && mode !== 'gen' && (
-        <button onClick={() => void io.setMode('gen')} className="flex items-center gap-1.5 rounded border border-success/40 px-2 py-0.5 font-mono text-xs text-success" title={t('Generator output is on')}>
+        <button onClick={() => void io.setMode('gen')} className="flex items-center gap-1.5 rounded border border-success/40 px-2 py-0.5 font-mono text-xs text-success" title={`${t('Generator output is on')}: ${genSummary(gen)}`}>
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
-          GEN {genSummary(gen)}
+          GEN<span className="group-data-[fit4]/hdr:hidden"> {genSummary(gen)}</span>
         </button>
       )}
 
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+      <div data-fit-group className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <span className="flex items-center gap-1.5 rounded border border-amber/40 px-2 py-0.5 text-xs font-medium text-amber" title={t('USB ground is tied to probe ground. Never measure mains while tethered.')}>
-          <ShieldAlert size={13} /> <span className="whitespace-nowrap max-sm:hidden">{t('Not isolated')}</span>
+          <ShieldAlert size={13} /> <span className="whitespace-nowrap group-data-[fit6]/hdr:hidden">{t('Not isolated')}</span>
         </span>
         <LinkStatus />
-        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={t('SYST:REM — lock the device keys')}>
-          {remote ? <Lock size={13} /> : <LockOpen size={13} />} {remote ? t('Keys locked') : t('Keys unlocked')}
+        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={`${keys} · ${t('SYST:REM — lock the device keys')}`}>
+          {remote ? <Lock size={13} /> : <LockOpen size={13} />}<span className="group-data-[fit3]/hdr:hidden">{keys}</span>
         </Btn>
         <Btn onClick={() => set({ shot: true })} title={t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>
         <Btn active={con} onClick={() => set({ console: !con })} title={t('SCPI console')}><SquareTerminal size={14} /></Btn>
@@ -142,7 +173,7 @@ function ModeTabs() {
             key={tab.id}
             onClick={() => void io.setMode(tab.id)}
             disabled={lease !== null || !!none}
-            title={none ?? undefined}
+            title={none ?? t(tab.label)}
             aria-current={mode === tab.id}
             aria-label={t(tab.label)}
             className={clsx(
@@ -151,7 +182,7 @@ function ModeTabs() {
             )}
           >
             {tab.icon}
-            <span className="max-sm:hidden">{t(tab.label)}</span>
+            <span className="group-data-[fit5]/hdr:hidden">{t(tab.label)}</span>
           </button>
         );
       })}
@@ -169,7 +200,7 @@ function LinkStatus() {
     <span className="flex items-center gap-1.5 text-xs">
       <span className={clsx('h-2 w-2 rounded-full', up ? 'bg-success' : 'animate-pulse bg-amber')} />
       <span className={up ? 'text-success' : 'text-amber'}>{up ? t('Connected') : t('Re-enumerating…')}</span>
-      <span className="text-muted max-md:hidden" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>{boardLabel(dev)} · {firmwareLabel(dev)} · {profile}</span>
+      <span className="text-muted group-data-[fit1]/hdr:hidden" title={idn ? t('Serial {serial}', { serial: idn.serial }) : undefined}>{boardLabel(dev)} · {firmwareLabel(dev)} · {profile}</span>
     </span>
   );
 }
@@ -315,12 +346,13 @@ function StatusBar() {
   const dev = useDevice();
   const via = useDev((s) => s.via);
   const dbm = useDev((s) => s.signal.dbm);
+  const profile = useDev((s) => (s.par ? t('{profile} · parallel', { profile: s.profile }) : s.profile));
   return (
     <footer className="flex items-center justify-between border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
       <span>{stats || LINK_LABEL[via]}</span>
       <span className="flex items-center gap-3">
         {via !== 'usb' && dbm !== null && <span className={SIGNAL_TONE[signalQuality(dbm)]} title={t('{link} signal at the Wireless Module', { link: LINK_LABEL[via] })}>{LINK_LABEL[via]} {signalText(dbm)}</span>}
-        <span className="max-sm:hidden">{idn ? `${boardLabel(dev)} ${idn.serial.slice(-8)}` : ''} · {t('panel v{version}', { version: version.trim() })}</span>
+        <span className="max-sm:hidden">{idn ? `${boardLabel(dev)} ${idn.serial.slice(-8)} · ${firmwareLabel(dev)} · ${profile} · ` : ''}{t('panel v{version}', { version: version.trim() })}</span>
         <a href="https://github.com/Fyfar/openosc-panel#support" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-fg">
           <Heart size={11} /> {t('Support')}
         </a>
