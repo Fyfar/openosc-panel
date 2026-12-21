@@ -35,7 +35,10 @@ export function fail(msg: string) {
 // The default wait: wireless links stall 2–6 s at times (module), where 3 s failed edits the meter had applied.
 // A caller's own timeout stands (Disconnect's quick decoder off).
 const isGen = (c: Line) => /^(SOUR|OUTP)/i.test(headOf(c)) && !headOf(c).includes('?');
-const ctlMs = () => (link.kind === 'usb' ? 3000 : 6000);
+// The link's speed: Wi-Fi and Bluetooth are slow, USB is not, and neither is a typed WebSocket address on this computer to
+// another firmware (COMMANDS.md "Link speed"). OpenOSC keeps the Wi-Fi limits on any address: its module is Wi-Fi.
+export const slowLink = () => link.kind !== 'usb' && !(link.local && !!get().caps.commands);
+const ctlMs = () => (slowLink() ? 6000 : 3000);
 export async function ctl(cmds: Line[], timeout = ctlMs(), quiet = false): Promise<string | null> {
   if (link.closed) return t('not connected');
   if (cmds.some(isGen)) timeout = Math.max(timeout, 8000);

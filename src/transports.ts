@@ -75,7 +75,7 @@ const WS_FRAME = 1024; // the module's input buffer: a larger frame closes the s
 const WS_OPEN_MS = 8000;
 
 // The page must be the module's own (or the dev proxy): any other Origin gets 403, a second client 409.
-export async function wsPipe(url: string): Promise<Transport> {
+export async function wsPipe(url: string, typed = false): Promise<Transport> {
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   const box = inbox();
@@ -94,7 +94,7 @@ export async function wsPipe(url: string): Promise<Transport> {
       for (let i = 0; i < chunk.length; i += WS_FRAME) ws.send(chunk.slice(i, i + WS_FRAME));
     },
   });
-  return { kind: 'wifi', readable: box.readable, writable, close: () => { ws.close(); box.end(); } };
+  return { kind: 'wifi', local: typed && isLoopback(new URL(url).hostname), readable: box.readable, writable, close: () => { ws.close(); box.end(); } };
 }
 
 // A refused handshake (403, 409) only shows as a close: the browser hides the status. A sleeping or

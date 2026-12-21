@@ -5,7 +5,7 @@ import { t } from '../i18n';
 import { sleep, type Run } from '../link';
 import type { Adapter } from './adapter';
 import { untilRecord, bodePts, sweeping } from './bode';
-import { get, link, now, on, set } from './core';
+import { get, link, now, on, set, slowLink } from './core';
 import { scopeData } from './scopeData';
 import { heldZoom, screenWindow } from './scopeZoom';
 import { isRolling } from '../device';
@@ -123,7 +123,7 @@ async function freshPair(until: number): Promise<Frame[] | null> {
 export const contractAdapter: Adapter = {
   liveFrames,
   fresh,
-  settingsMs: () => (link.kind === 'usb' ? SETTINGS_MS : WIRELESS_SETTINGS_MS),
+  settingsMs: () => (slowLink() ? WIRELESS_SETTINGS_MS : SETTINGS_MS),
   wholeCapture: async (chans, run) => (await whole(0, 30000, run))?.frames.filter((f) => chans.includes(f.ch)) ?? [], // stopped: the last capture again
   freshPair,
   sweepDepth: (depths) => (depths.length ? [`ACQ:MDEP ${depths[0]}`] : []), // ACQ:MDEP: samples a record, one of the DEPTH list

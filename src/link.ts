@@ -70,6 +70,7 @@ function lineBytes(l: Line): Uint8Array {
 // A byte pipe to the instrument. The one Link reads and writes it; nothing else may.
 export type Transport = {
   kind: LinkKind;
+  local?: boolean; // a typed WebSocket address on this computer (COMMANDS.md: not Wi-Fi's speed)
   readable: ReadableStream<Uint8Array>;
   writable: WritableStream<Uint8Array>;
   close: () => Promise<void> | void;
@@ -86,6 +87,7 @@ const bareChan = (text: string) => /^CHAN[12]$/.test(text.trim());
 export class Link {
   port: SerialPort | null = null; // USB only: the reconnect looks for this port's successor
   kind: LinkKind = 'usb';
+  local = false;
   closed = true;
   opens = 0; // one per open: a long operation tells its own connection from a later one
   swapped = false; // the meter shows its input 2 as CH1 (swapChan): set per link, by the handshake
@@ -125,6 +127,7 @@ export class Link {
   private attach(transport: Transport) {
     this.transport = transport;
     this.kind = transport.kind;
+    this.local = !!transport.local;
     this.writer = transport.writable.getWriter();
     this.head = this.tail = 0;
     this.failedSyncs = 0;

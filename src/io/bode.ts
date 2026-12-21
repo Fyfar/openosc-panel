@@ -7,7 +7,7 @@ import { bodeTone } from '../bodeMath';
 import { extent, type Frame } from '../frame';
 import { sleep } from '../link';
 import type { State } from '../store';
-import { ctl, errText, fail, get, link, nearest, num, on, onOff, serves, set } from './core';
+import { ctl, errText, fail, get, link, nearest, num, on, onOff, serves, set, slowLink } from './core';
 import { filesIdle } from './files';
 import { readGen, SHAPE_CMD, toSine } from './gen';
 import { byKey, QUAL_Q, readScopeReplies, SETTINGS_Q, STATUS_Q } from './scopeSettings';
@@ -136,7 +136,7 @@ const ours = () => link.opens === opened && !link.closed;
 // after a drop the sweep takes the new connection, sends its setup again and goes on.
 const POINT_TRIES = 3;
 const lost = (e: unknown) => /^(timeout|disconnected|not connected)$/.test(errText(e));
-const wait = () => (link.kind === 'usb' ? 3000 : 8000);
+const wait = () => (slowLink() ? 8000 : 3000);
 
 // One of the sweep's command batches: a refusal throws `what` and the device's error, a lost reply as itself.
 async function send(cmds: string[], what: string) {
@@ -194,14 +194,14 @@ export async function seqAtLeast(until: number, min: number, go = sweeping) {
 // the fit averages 16× fewer samples, so noise moves a point ~4× more (simulated, 8-bit + noise: 3 div ±0.06 dB
 // ±0.4°, 1 div with 3 LSB noise ±0.6 dB ±3°; USB reads keep every sample).
 const WIRELESS_BODE_PTS = 2048;
-export const bodePts = () => (link.kind === 'usb' ? 0 : WIRELESS_BODE_PTS);
+export const bodePts = () => (slowLink() ? WIRELESS_BODE_PTS : 0);
 
 // A CH1/CH2 pair of whole records, both channels of one acquisition, from a record that started
 // after now: s0 + 1 can still hold the previous setting (1 of 10 on the bench), s0 + 2 can't. Each CH1
 // PRE? after the first waits for the next record, so s0 + 1 is passed without reading its data. CH2 from
 // another record: CH1 again, until the budget (wireless: 4 s more for the module link's stalls).
 async function freshPair(recordMs: number) {
-  const until = performance.now() + (link.kind === 'usb' ? 2000 : 6000) + 3 * recordMs;
+  const until = performance.now() + (slowLink() ? 6000 : 2000) + 3 * recordMs;
   if (adapter) return adapter.freshPair(until);
   const s0 = await seqAtLeast(until, 0);
   if (s0 === null || (await seqAtLeast(until, s0 + 1)) === null) return null;
@@ -235,7 +235,7 @@ async function measurePoint(f: number, tb: number, vdiv: number[], probe: number
 // The meter's fit from a record that started after the change (s0 + 2, as freshPair), and one code's volts on CH1
 // (its preamble's yinc). Null when none came in time or the sweep stopped.
 async function freshTone(f: number, tb: number) {
-  const until = performance.now() + (link.kind === 'usb' ? 2000 : 6000) + 3 * 20_000 * tb;
+  const until = performance.now() + (slowLink() ? 6000 : 2000) + 3 * 20_000 * tb;
   const head = await untilRecord(until, (ms) => wavRun(['WAV:SOUR CHAN1', 'WAV:POIN 0', 'WAV:PRE?', 'WAV:SEQ?'], ms));
   const s0 = num(head?.[1].text ?? ''), yinc = num(head?.[0].text?.split(',')[7] ?? '');
   if (!Number.isFinite(s0)) return null;

@@ -5,6 +5,7 @@
 import { assert, passed } from './assert.mts';
 import { readFileSync } from 'node:fs';
 import { sleep } from '../src/link.ts';
+import { link, slowLink } from '../src/io/core.ts';
 import { ampDp } from '../src/device.ts';
 import { connect, disconnect, screenshot, setMode, setRemote } from '../src/io/index.ts';
 import { exportScope } from '../src/io/scope.ts';
@@ -354,5 +355,48 @@ for (const [cap, says] of [['', 'SYST:CAP?'], ['CHAN=2,VDIV=0.01..10,DATA=WIN', 
   assert.equal(get().link, 'disconnected', `refused: ${says}`);
   assert.ok(String(get().error ?? '').includes(says), `the message names ${says}: ${get().error}`);
 }
+
+// --- a typed WebSocket address on this computer reads at USB speed (COMMANDS.md "Link speed"), another address at
+// Wi-Fi's; an OpenOSC meter keeps Wi-Fi's on any address (its module is Wi-Fi, a local address a proxy to it)
+class BridgeWS extends EventTarget {
+  readyState = 0;
+  private w: WritableStreamDefaultWriter<Uint8Array>;
+  constructor(_url: string, port = BridgeWS.port!) {
+    super();
+    this.w = port.writable.getWriter();
+    void (async () => {
+      const r = port.readable.getReader();
+      for (;;) { const { value, done } = await r.read(); if (done) break; this.dispatchEvent(Object.assign(new Event('message'), { data: value.slice().buffer })); }
+    })();
+    setTimeout(() => { this.readyState = 1; this.dispatchEvent(new Event('open')); }, 2);
+  }
+  static port: { readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> } | null = null;
+  binaryType = 'arraybuffer';
+  send(b: Uint8Array) { void this.w.write(b); }
+  close() { if (this.readyState !== 3) { this.readyState = 3; this.dispatchEvent(new Event('close')); } }
+}
+Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Object.assign(BridgeWS, { OPEN: 1 }) });
+for (const [addr, pts] of [['ws://127.0.0.1:5025/scpi', 1024], ['ws://localhost:5025/scpi', 1024], ['ws://192.168.1.20:5026/scpi', 320]] as const) {
+  const d = contractDevice({ cap: FULL, record: 3072, interval: 1e-6, triggered: true, grow: 0, nanEvery: 0, dmmCode: 0 });
+  BridgeWS.port = d.port as never;
+  useDev.setState({ mode: 'scope', link: 'disconnected', error: null, wsAddr: addr });
+  await connect('wifi');
+  assert.deepEqual([get().link, link.kind], ['connected', 'wifi'], `${addr}: connected as a Wi-Fi link`);
+  await until(() => d.written.some((c) => c.startsWith('WAV:POIN ') && c !== 'WAV:POIN 0'), `${addr}: a live read`, 4000);
+  await sleep(300);
+  const asked = [...new Set(d.written.filter((c) => /^WAV:POIN [1-9]/.test(c)))];
+  assert.deepEqual(asked, [`WAV:POIN ${pts}`], `${addr}: the running trace asks ${pts} points (${asked.join(' ')})`);
+  await disconnect();
+}
+useDev.setState({ wsAddr: '' });
+// OpenOSC (commands null) on a local address: still slow. Set by hand: the decision, not a meter on a socket.
+link.kind = 'wifi';
+(link as unknown as { local: boolean }).local = true;
+useDev.setState({ caps: { ...get().caps, commands: null } });
+assert.equal(slowLink(), true, 'OpenOSC on a local address keeps the Wi-Fi limits');
+useDev.setState({ caps: { ...get().caps, commands: ['WAV:FRAM?'] } });
+assert.equal(slowLink(), false, 'a contract device on a local address reads at USB speed');
+link.kind = 'usb';
+(link as unknown as { local: boolean }).local = false;
 
 passed('check-contract');

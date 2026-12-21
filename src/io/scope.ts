@@ -10,7 +10,7 @@ import { addRecord, clearPersistence } from '../persist';
 import { sigrokSession } from '../srzip';
 import { mathShown, type State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
-import { alive, ctl, download, downloadCsv, errText, fail, get, link, now, num, on, remote, set } from './core';
+import { alive, ctl, download, downloadCsv, errText, fail, get, link, now, num, slowLink, on, remote, set } from './core';
 import { clamp } from '../format';
 import { LIVE_PTS, heldZoom, nap, resetZoom, screenWindow } from './scopeZoom';
 import { captureOf, interleaveState, readScopeReplies, scopeDiff, settingsOf, sweepOf, type StatusReply } from './scopeSettings';
@@ -43,7 +43,7 @@ const MEAS_MS = 300;
 //   3.2 fps, 2048 → 11.6, 1024 → 20.5 queued). A figure with many periods on screen gets visibly polygonal.
 const WIRELESS_PTS = 320, BLE_PTS = 512, WIRELESS_VIEWS = 3, WIRELESS_MEAS_MS = 500, WIRELESS_XY_PTS = 1024;
 export const WIRELESS_FFT_MAX = 8192;
-const wireless = () => link.kind !== 'usb';
+const wireless = slowLink;
 const running = () => wireless() && get().scopeStatus.stat !== 'STOP';
 const livePts = () => (!running() ? LIVE_PTS : link.kind === 'ble' ? BLE_PTS : WIRELESS_PTS);
 const xyPts = () => (running() ? WIRELESS_XY_PTS : XY_PTS);

@@ -235,8 +235,8 @@ export async function connect(kind: LinkKind = 'usb') {
 // Bluetooth asks for the device once (needs the click); the returned opener reconnects to it without asking.
 async function opener(kind: 'wifi' | 'ble'): Promise<() => Promise<Transport>> {
   if (kind === 'wifi') {
-    const url = get().wsAddr || wifiUrl();
-    return () => wsPipe(url);
+    const typed = get().wsAddr, url = typed || wifiUrl();
+    return () => wsPipe(url, !!typed);
   }
   const device = await pickBle();
   return () => blePipe(device);
