@@ -224,14 +224,17 @@ async function probeBoard(link: Link): Promise<Model> {
 }
 
 // The profile the unprefixed commands follow. *IDN? names it unless usb.legacy_identity is OFF (then the board,
-// bve#551); SYST:PROF? (PROF in SYST:CAP? DATA) always does. idn: a reply already in hand saves the query.
+// bve#551); SYST:PROF? (PROF in SYST:CAP? DATA) always does. idn: a reply already in hand saves the query, and is
+// the answer when SYST:PROF? fails (a timeout right after enumeration would otherwise open the scope on a meter).
 export async function openoscProfile(link: Link, c: Caps, idn?: string): Promise<Profile | null> {
-  const name = c.session.prof
-    ? await link.q('SYST:PROF?').catch(() => '')
-    : (idn ?? (await link.q('*IDN?').catch(() => ''))).split(',')[1];
+  const fromIdn = (r: string) => profileOf(r.split(',')[1]);
+  if (!c.session.prof) return fromIdn(idn ?? (await link.q('*IDN?').catch(() => '')));
+  return profileOf(await link.q('SYST:PROF?').catch(() => '')) ?? (idn ? fromIdn(idn) : null);
+}
+const profileOf = (name: string | undefined) => {
   const p = name?.trim();
   return p === 'DS1052' || p === 'XDM1041' ? p : null;
-}
+};
 
 export async function learnOpenosc(link: Link, fw: string | undefined): Promise<Caps> {
   const cap = fwHas(fw, 'v023') ? await link.q('SYST:CAP?').catch(() => '') : '';

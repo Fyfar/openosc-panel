@@ -73,6 +73,10 @@ import { derivedOff, modeOff } from '../src/caps/derive.ts';
   asked.length = 0;
   assert.deepEqual([await openoscProfile(link({ '*IDN?': 'OpenOSC,DS1052,T,0.23.31' }), noProf), asked], ['DS1052', ['*IDN?']], 'no PROF, nothing in hand: asks *IDN?');
   assert.equal(await openoscProfile(link({ '*IDN?': boardIdn }), noProf), null, 'a board name is no profile');
+  // SYST:PROF? failing (timeout: '') at connect: the *IDN? in hand still names a meter in DMM (legacy identity).
+  assert.equal(await openoscProfile(link({}), prof, 'OpenOSC,XDM1041,T,0.24.2'), 'XDM1041', 'PROF failed: the *IDN? in hand');
+  assert.equal(await openoscProfile(link({}), prof, boardIdn), null, 'PROF failed, a board in *IDN?: unknown');
+  assert.equal(await openoscProfile(link({}), prof), null, 'PROF failed while polling: no follow');
 
   const z706 = openoscCaps('ZT706S', '0.23.31', `MODEL=ZT706S,CHAN=2,${CAP}`);
   assert.deepEqual([z706.gen.level, z706.gen.ack, z706.gen.settleS, z706.gen.halvesScope, z706.gen.dacTopV], ['amp', true, 0.6, false, null]);
