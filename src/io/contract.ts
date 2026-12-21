@@ -8,6 +8,7 @@ import { untilRecord, bodePts, sweeping } from './bode';
 import { get, link, now, on, set } from './core';
 import { scopeData } from './scopeData';
 import { heldZoom, screenWindow } from './scopeZoom';
+import { isRolling } from '../device';
 import { bucketMode, FFT_MS, fftWindow, geoKey, howOf, modeCmd, parseFrame, strideOf, wavRun, type Live, type PointMode } from './scope';
 
 const WHOLE_STOP = 16777216;
@@ -40,7 +41,7 @@ async function liveFrames(st: Live, pts: number, mode: PointMode): Promise<Frame
   const head = frameHead(r.bin), frames = parseFrame(r.bin, link.swapped);
   if (!(head.samples > 0 && head.interval > 0 && head.record >= head.samples)) throw new Error(t('WAV:FRAM? header lacks samples, interval and record (COMMANDS.md)'));
   if (!frames.length) return [];
-  const win = place(st, head, frames[0].xorig - head.interval * ask.first, ask);
+  const win = place(st, head, ask);
   const got = frames.map((f) => ({ ...f, win }));
   if (!ask.fft) return got;
   spectrum(st, got, ask.fft);
@@ -50,11 +51,11 @@ async function liveFrames(st: Live, pts: number, mode: PointMode): Promise<Frame
 // The screen's window of the last capture, or the whole capture while its geometry is not known.
 // With FFT on, every FFT_MS the window is the spectrum's in every sample, for the spectrum only.
 function askOf(st: Live, pts: number, mode: PointMode) {
-  const g = st.geo?.key === geoKey() ? st.geo : null;
-  if (!g) return { first: 0, stop: WHOLE_STOP, end: Infinity, mode, pts, fft: 0 };
-  const w = screenWindow(g.samples, g.interval, g.origin0, get().scope, heldZoom(get()));
+  const g = st.geo?.key === geoKey() ? st.geo : null, head = headOf(st).head;
+  if (!g || !head) return { first: 0, stop: WHOLE_STOP, end: Infinity, mode, pts, fft: 0 };
+  const w = screenOf(head);
   if (get().fft && !get().xy && now() >= st.fftDue) {
-    const f = fftWindow({ ...w, interval: g.interval });
+    const f = fftWindow({ ...w, interval: head.interval });
     return { first: f.first, stop: f.end, end: f.end, mode: 'STR' as const, pts: 0, fft: w.end - w.first };
   }
   return { first: w.first, stop: w.end, end: w.end, mode: bucketMode(mode, strideOf(w.end - w.first, pts)), pts, fft: 0 };
@@ -70,13 +71,22 @@ function spectrum(st: Live, got: Frame[], screen: number) {
 }
 
 // The reply's capture becomes the geometry the next window is cut from; without ACQ:SRAT? its rate is shown.
-function place(st: Live, head: Head, origin0: number, ask: { first: number; end: number }): RecordWindow {
-  st.geo = { samples: head.samples, interval: head.interval, origin0, key: geoKey() };
+function place(st: Live, head: Head, ask: { first: number; end: number }): RecordWindow {
+  st.geo = { samples: head.samples, interval: head.interval, origin0: 0, key: geoKey() };
   headOf(st).head = head;
   const status = get().scopeStatus, srate = 1 / head.interval;
   if (status.srate !== srate) set({ scopeStatus: { ...status, srate } });
-  const screen = screenWindow(head.samples, head.interval, origin0, get().scope, heldZoom(get()));
+  const screen = screenOf(head);
   return { first: ask.first, end: Math.min(ask.end, head.samples), start: screen.start, len: screen.len, interval: head.interval };
+}
+
+// Where the screen sits in a capture (COMMANDS.md, How the panel reads captures): in Roll the newest samples; else
+// around the record's trigger place, floor((record − 1) × TRIG:POS) with HPOS, its middle without. TIM:OFFS moves the
+// trigger within the capture, not the screen, so xorigin (time only) is not used here: it may even be past 0.
+function screenOf(head: Head) {
+  const s = get().scope, pos = link.allow?.('TRIG:POS 50') ? s.trig.pos : 50, len = (10 * s.tb) / head.interval;
+  const at = isRolling(s, get().caps.scope.rollTb) ? head.samples - len * (1 - pos / 100) : Math.floor(((head.record - 1) * pos) / 100);
+  return screenWindow(head.samples, head.interval, -Math.max(1, at) * head.interval, { tb: s.tb, trig: { pos } }, heldZoom(get()));
 }
 
 // A capture whose reply has all its samples, once (a part of one still being taken comes again, longer, under the

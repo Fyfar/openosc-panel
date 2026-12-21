@@ -64,7 +64,7 @@ const HANTEK = 'MODEL=2D72,FW=0.1.0,CHAN=2,GEN=AWG,DATA=WIN;SHOT;MEAS;WAVE;ENV;F
 
 // The fake: a capture of `record` samples per input `interval` apart, a 1 kHz square on CH1, a triangle on CH2,
 // triggered at its middle. Window, points and mode stay as sent. `grow`: the capture comes in parts.
-type Knobs = { cap: string; record: number; interval: number; triggered: boolean; grow: number; nanEvery: number; dmmCode: number; sine?: boolean };
+type Knobs = { cap: string; record: number; interval: number; triggered: boolean; grow: number; nanEvery: number; dmmCode: number; sine?: boolean; trigAt?: number }; // trigAt: the trigger's sample (TIM:OFFS moved it, or before 0)
 function contractDevice(k: Knobs) {
   const allowed = new Set(contractCommands(parseCaps(k.cap)).map(headerOf));
   const unlisted: string[] = [], errors: string[] = [];
@@ -82,7 +82,7 @@ function contractDevice(k: Knobs) {
     const first = w.star - 1, end = Math.min(w.stop, samples);
     if (first >= samples) return 'NAN';
     const n = end - first, stride = w.poin && n > w.poin ? Math.ceil(n / w.poin) : 1, peak = w.peak;
-    const pts = Math.ceil(n / stride), trig = k.triggered ? Math.floor((k.record - 1) / 2) : 0;
+    const pts = Math.ceil(n / stride), trig = k.triggered ? (k.trigAt ?? Math.floor((k.record - 1) / 2)) : 0;
     const xorig = (first - trig) * k.interval;
     const chans = [0, 1].filter((c) => set[`CHAN<N>:DISP#${c}`] !== '0');
     const body: number[] = [];
@@ -148,6 +148,23 @@ await session({}, async (d) => {
   assert.equal(f.win?.interval, 1e-6, 'the interval from the header');
   assert.equal(get().scopeStatus.srate, 1e6, 'the sample rate from the header');
   assert.ok(f.volts.length <= 1024, 'no more points than asked');
+});
+
+// --- the window is the record's place, not the trigger's: TIM:OFFS moves the trigger within the capture (1535 − 500),
+// or before its first sample (xorigin past 0); 100 µs/div at 1 µs stays STAR 1036 either way
+for (const trigAt of [1035, -200])
+  await session({ trigAt }, async (d) => {
+    await until(() => scopeData.frames.length === 2, 'two inputs drawn');
+    await sleep(300);
+    const stars = d.written.filter((c) => c.startsWith('WAV:STAR')).map((c) => +c.split(' ')[1]);
+    assert.equal(stars.at(-1), 1036, `trigger at ${trigAt}: the record's middle (${stars.join(' ')})`);
+  });
+
+// --- Roll: the newest samples (100 ms/div at 1 ms: 1000 of 3072, STAR 2073)
+await session({ triggered: false, interval: 1e-3 }, async (d) => {
+  await until(() => scopeData.frames.length === 2, 'two inputs drawn');
+  get().patch('scope', { roll: true, tb: 0.1 });
+  await until(() => d.written.includes('WAV:STAR 2073'), 'the newest window read', 4000);
 });
 
 // --- nothing new: NAN is not an error, the loop goes on
