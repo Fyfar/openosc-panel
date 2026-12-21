@@ -172,8 +172,8 @@ const INTERLEAVE_BLOCKERS: [number, string][] = [
 export const interleaveBlockers = (bits: number) => INTERLEAVE_BLOCKERS.filter(([b]) => bits & b).map(([, name]) => name);
 
 // The highest amplitude (V) for a shape at a frequency: the device's bands, each up to (not at) its Hz.
-// Decimals of a level shown or sent in `step`s.
-export const ampDp = (gen: GenCaps) => Math.max(0, -Math.floor(Math.log10(gen.amp?.step ?? 0.1) + 1e-9));
+// Decimals of a level shown or sent in `step`s (0.25 → 2).
+export const ampDp = (gen: GenCaps) => (String(gen.amp?.step ?? 0.1).split('.')[1] ?? '').length;
 
 export function ampLimit(gen: GenCaps, shape: GenFunc, hz: number): number {
   const a = gen.ampMax;

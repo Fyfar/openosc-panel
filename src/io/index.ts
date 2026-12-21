@@ -125,6 +125,8 @@ async function openWireless(open: () => Promise<Transport>, probe = true) {
 }
 
 async function handshake(probe: boolean) {
+  setAdapter(null); // OpenOSC's until this device's capabilities say otherwise
+  link.others = link.kind === 'usb' ? get().allPorts : link.kind === 'wifi' && !!get().wsAddr;
   const idn = await link.identify();
   if (!idn) { await link.close(); throw new Error(t('No OpenOSC reply to *IDN?')); }
   if (probe) await probeBoard(idn);

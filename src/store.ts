@@ -121,7 +121,7 @@ export type State = {
   dmmDb: DbType;
   dmmFont: DmmFont;
   // Connect card: offer every serial port, not only OpenOSC's USB ID (other firmware has none of its own); a typed
-  // WebSocket address (a firmware's simulator), '' for the Wireless Module's own.
+  // WebSocket address (a firmware's simulator), '' for the Wireless Module's own. Not saved: a reload is OpenOSC's again.
   allPorts: boolean;
   wsAddr: string;
   dmmDbRef: number | null;

@@ -5,6 +5,7 @@
 import { assert, passed } from './assert.mts';
 import { readFileSync } from 'node:fs';
 import { sleep } from '../src/link.ts';
+import { ampDp } from '../src/device.ts';
 import { connect, disconnect, screenshot, setMode, setRemote } from '../src/io/index.ts';
 import { exportScope } from '../src/io/scope.ts';
 import { bodeSweep } from '../src/io/bode.ts';
@@ -21,6 +22,12 @@ const FULL = 'MODEL=SC2X,CHAN=2,TIMEBASE=5e-9..50,VDIV=0.01..10,PROBE=1;10;100,C
   'DMMF=VDC;VAC;RES;CONT;DIOD;CAP;ADC;AAC;MVDC;MVAC;MADC;MAAC;TEMP,DMMX=RANG;HOLD;REL,MODE=1,' +
   'GENF=SIN:1..1e6;SQU:1..1e6;TRI:1..1e5;RAMP:1..1e5,DUTY=1..99:1,GENLEV=0..5:0.1,GENOFF=-2.5..2.5:0.1,REM=1';
 const BASIC = 'CHAN=2,TIMEBASE=5e-9..50,VDIV=0.01..10,DATA=WIN';
+
+// --- a level's decimals are its step's own: 0.25 V steps send 0.25, not 0.3
+{
+  const g = (step: number) => ({ amp: { min: 0, step, note: { text: '' } } }) as unknown as Parameters<typeof ampDp>[0];
+  assert.deepEqual([0.1, 0.25, 0.025, 1, 0.5].map((x) => ampDp(g(x))), [1, 2, 3, 0, 1], 'decimals of the step');
+}
 
 // --- COMMANDS.md lists every command a fully described device may hear
 {
@@ -115,7 +122,7 @@ function contractDevice(k: Knobs) {
 async function session(k: Partial<Knobs>, run: (d: ReturnType<typeof contractDevice>) => Promise<void>) {
   const d = contractDevice({ cap: FULL, record: 3072, interval: 1e-6, triggered: true, grow: 0, nanEvery: 0, dmmCode: 0, ...k });
   fakeSerial(d.port);
-  useDev.setState({ mode: 'scope', link: 'disconnected', error: null });
+  useDev.setState({ mode: 'scope', link: 'disconnected', error: null, allPorts: true }); // other firmware: the user's choice
   await connect();
   try { await run(d); } finally { await disconnect(); }
   assert.deepEqual(d.unlisted, [], 'the device heard nothing COMMANDS.md does not list for its fields');
@@ -164,7 +171,18 @@ await session({ dmmCode: 2 }, async (d) => {
   assert.ok(d.written.includes('SYST:MODE SCOP'), 'and back with SYST:MODE SCOP');
 });
 
-// --- FFT: every 500 ms the trace read is the screen's window in every sample, and that reply is the spectrum
+// --- other firmware only when asked for: without "Show all serial ports" another maker's *IDN? is no answer
+{
+  const d = contractDevice({ cap: FULL, record: 3072, interval: 1e-6, triggered: true, grow: 0, nanEvery: 0, dmmCode: 0 });
+  fakeSerial(d.port);
+  useDev.setState({ mode: 'scope', link: 'disconnected', error: null, allPorts: false });
+  await connect();
+  assert.equal(get().link, 'disconnected', 'not connected');
+  assert.ok(get().error, 'a connect error, as for any device that is not OpenOSC');
+  assert.ok(!d.written.includes('SYST:CAP?'), 'never treated as a described device');
+}
+
+// --- FFT: every 500 ms the screen's window in every sample, for the spectrum only; the trace stays its points
 await session({}, async (d) => {
   await until(() => scopeData.frames.length === 2, 'two inputs drawn');
   useDev.setState({ fft: true, fftSrc: 1 });
@@ -176,6 +194,18 @@ await session({}, async (d) => {
   assert.equal(fft.clipped, false, 'codes 56..199: not clipped');
   assert.ok(d.written.includes('WAV:POIN 0'), 'asked with WAV:POIN 0');
   assert.ok(!d.written.some((c) => /WAV:DATA\?|WAV:SEQ\?/.test(c)), 'no held-record queries');
+  useDev.setState({ fft: false });
+});
+await session({ record: 200_000 }, async () => {
+  await until(() => scopeData.frames.length === 2, 'two inputs drawn');
+  await sleep(1500); // the connect's readback applied, as before a user's edit
+  useDev.getState().patch('scope', { tb: 0.01 }); // 100 000 samples on screen: the spectrum takes its middle 65 536
+  await until(() => (scopeData.frames[0]?.win?.len ?? 0) > 99_000, 'the deep window drawn', 4000);
+  useDev.setState({ fft: true, fftSrc: 0 });
+  let most = 0;
+  for (const end = performance.now() + 1500; performance.now() < end; await sleep(5)) most = Math.max(most, ...scopeData.frames.map((f) => f.volts.length));
+  assert.equal(scopeData.fft?.volts.length, 65536, 'the spectrum: 65 536 samples');
+  assert.ok(most <= 1024, `the trace never the spectrum's samples (${most})`);
   useDev.setState({ fft: false });
 });
 

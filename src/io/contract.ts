@@ -42,12 +42,13 @@ async function liveFrames(st: Live, pts: number, mode: PointMode): Promise<Frame
   if (!frames.length) return [];
   const win = place(st, head, frames[0].xorig - head.interval * ask.first, ask);
   const got = frames.map((f) => ({ ...f, win }));
-  if (ask.fft) spectrum(st, got, ask.fft);
-  return got;
+  if (!ask.fft) return got;
+  spectrum(st, got, ask.fft);
+  return []; // a cut of the window in other points: the trace keeps the last frames, history isn't given it
 }
 
 // The screen's window of the last capture, or the whole capture while its geometry is not known.
-// With FFT on, every FFT_MS the window is the spectrum's in every sample: that one reply draws and feeds it.
+// With FFT on, every FFT_MS the window is the spectrum's in every sample, for the spectrum only.
 function askOf(st: Live, pts: number, mode: PointMode) {
   const g = st.geo?.key === geoKey() ? st.geo : null;
   if (!g) return { first: 0, stop: WHOLE_STOP, end: Infinity, mode, pts, fft: 0 };

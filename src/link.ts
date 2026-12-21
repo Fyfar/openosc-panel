@@ -94,6 +94,7 @@ export class Link {
   // the capabilities are known; null: everything goes out (OpenOSC). The console's own lines pass (tx `raw`).
   allow: ((line: string) => boolean) | null = null;
   private raw = false;
+  others = false; // other firmware asked for on this connect (io: all serial ports, a typed address)
   private maker: string | null = null; // *IDN?'s maker at this link's first answer: a resync takes only that device's
   private buf = new Uint8Array(BUF_BYTES);
   private received = 0; // bytes ever pushed: a reply still arriving restarts its timeout
@@ -339,7 +340,7 @@ export class Link {
     for (let marked = false; ;) {
       const r = await this.next(Math.max(1, end - performance.now()));
       if (idn && r.text === mark) return idn;
-      idn = r.text?.startsWith('OpenOSC') || (r.text && isIdn(r.text) && (!this.maker || r.text.startsWith(this.maker + ','))) ? r.text : null;
+      idn = r.text?.startsWith('OpenOSC') || (this.others && r.text && isIdn(r.text) && (!this.maker || r.text.startsWith(this.maker + ','))) ? r.text : null;
       if (!idn || marked) continue;
       marked = true;
       end = performance.now() + 1000;
