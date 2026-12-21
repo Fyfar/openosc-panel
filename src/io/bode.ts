@@ -400,7 +400,8 @@ export async function putScopeBack(restore: string[], timeout: number) {
   const at = restore.findIndex((c) => c.startsWith('TRIG:EDGE:LEV '));
   const level = at < 0 ? [] : [restore[at]], rest = at < 0 ? [] : restore.slice(at + 1);
   await ctl(at < 0 ? restore : restore.slice(0, at), timeout);
-  if (level.length && (await ctl(level, timeout, true))) fail(t('Trigger level {level} V not restored: the meter refuses it at the restored V/div and offset.', { level: level[0].split(' ')[1] }));
+  const err = level.length ? await ctl(level, timeout, true) : null;
+  if (err && !lost(err)) fail(t('Trigger level {level} V not restored: the meter refuses it at the restored V/div and offset.', { level: level[0].split(' ')[1] }));
   if (rest.length) await ctl(rest, timeout);
 }
 
