@@ -87,7 +87,7 @@ export function ChannelSwitch({ i }: { i: 0 | 1 }) {
 }
 
 export function Coupling({ i }: { i: 0 | 1 }) {
-  const c = useDev((st) => st.scope.ch[i]), off = !c.on || !!cmdOff(useDevice(), 'CHAN1:COUP');
+  const c = useDev((st) => st.scope.ch[i]), dev = useDevice(), off = !c.on || !!cmdOff(dev, 'CHAN1:COUP');
   return <Seg size="xs" value={c.coup} options={[{ id: 'DC', label: 'DC', disabled: off }, { id: 'AC', label: 'AC', disabled: off }]} onChange={(coup) => patchCh(i, { coup })} />;
 }
 
