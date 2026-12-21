@@ -20,7 +20,7 @@ interface BluetoothDevice extends EventTarget {
   readonly name?: string;
   readonly id: string;
   readonly gatt?: BluetoothRemoteGATTServer;
-  watchAdvertisements?(): Promise<void>;
+  watchAdvertisements?(options?: { signal?: AbortSignal }): Promise<void>;
 }
 
 interface Bluetooth {
