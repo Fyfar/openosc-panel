@@ -142,6 +142,8 @@ await session({}, async (d) => {
   await sleep(200);
   const stars = d.written.filter((c) => c.startsWith('WAV:STAR')).map((c) => +c.split(' ')[1]);
   assert.equal(stars[0], 1, 'the first read starts at the first sample');
+  const toWindow = d.written.slice(0, d.written.indexOf('WAV:STAR 1036'));
+  assert.equal(toWindow.filter((c) => c === 'WAV:FRAM?').length, 1, 'the whole capture read once, not again for its own rate');
   // 100 µs/div at 1 µs: 1000 samples on screen, the trigger (sample 1535) at its middle.
   assert.ok(stars.includes(1036), `then the screen's window: STAR 1036 (${stars.join(' ')})`);
   const f = scopeData.frames[0];

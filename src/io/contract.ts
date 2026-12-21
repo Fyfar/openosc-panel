@@ -72,10 +72,10 @@ function spectrum(st: Live, got: Frame[], screen: number) {
 
 // The reply's capture becomes the geometry the next window is cut from; without ACQ:SRAT? its rate is shown.
 function place(st: Live, head: Head, ask: { first: number; end: number }): RecordWindow {
+  const status = get().scopeStatus, srate = 1 / head.interval;
+  if (status.srate !== srate) set({ scopeStatus: { ...status, srate } }); // before the key, which holds it
   st.geo = { samples: head.samples, interval: head.interval, origin0: 0, key: geoKey() };
   headOf(st).head = head;
-  const status = get().scopeStatus, srate = 1 / head.interval;
-  if (status.srate !== srate) set({ scopeStatus: { ...status, srate } });
   const screen = screenOf(head);
   return { first: ask.first, end: Math.min(ask.end, head.samples), start: screen.start, len: screen.len, interval: head.interval };
 }

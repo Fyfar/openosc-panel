@@ -28,7 +28,7 @@ type MarkView = { ch: 0 | 1 | 2; key: MeasKey; meas: Meas; marks: Marks | null }
 // xy: null draws Y-T, else X-Y (no markers, no cursors, no references, MATH only as an axis).
 // persist: the persistence image to draw under the references, null when off. hist: a history frame drawn in place
 // of the live one, trigger-relative like a reference (math then is its MATH); the live frame still sets the axis.
-export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xy: XyView | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null, hist: Frame[] | null, rollTb: number, mark: MarkView | null) {
+export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xy: XyView | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null, hist: Frame[] | null, rollTb: number, mark: MarkView | null, hoffMoves = false) {
   const { g, W, H, dpr } = fitCanvas(c);
   drawGrid(g, W, H, dpr);
   if (xy) {
@@ -38,7 +38,7 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], r
 
   if (persist) drawPersistence(g, W, H, s, persist);
   const time = drawTraces(g, W, H, s, frames, refs, math, zoom, interp, samples, dpr, hist, rollTb);
-  drawMarkers(g, W, H, s, trigX(s, frames[0], zoom), dpr);
+  drawMarkers(g, W, H, s, trigX(s, frames[0], zoom, hoffMoves), dpr);
   if (mark && frames.length) drawMeasMarks(g, W, H, s, math, mark, time, dpr);
   if (math) marker(g, 0, clampY(yAt(H, math.scale, math.offsetDiv)(0), H), colors().math, 'M', 'right', dpr);
   if (!frames.length) waiting(g, W, H, dpr);
@@ -106,8 +106,9 @@ function waiting(g: CanvasRenderingContext2D, W: number, H: number, dpr: number)
 
 // The trigger marker's x as a fraction of the plot: TRIG:POS, or zoomed the trigger sample in the window (untriggered:
 // at TRIG:POS of the record, as screenWindow places it); null outside the window.
-function trigX(s: State['scope'], f0: Frame | undefined, zoom: Zoom) {
-  if (!zoom || !f0?.win) return s.trig.pos / 100;
+// hoffMoves (a COMMANDS.md device): TIM:OFFS moves the trigger on the screen, not the screen in the record.
+function trigX(s: State['scope'], f0: Frame | undefined, zoom: Zoom, hoffMoves: boolean) {
+  if (!zoom || !f0?.win) return s.trig.pos / 100 - (hoffMoves ? s.hoff / (10 * s.tb) : 0);
   const w = f0.win, idx = Math.round((w.first * w.interval - f0.xorig) / w.interval);
   const x = ((idx > 0 ? idx : (s.trig.pos / 100) * zoom.samples) - zoom.start) / zoom.len;
   return x >= 0 && x <= 1 ? x : null;
