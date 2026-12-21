@@ -11,6 +11,7 @@ import { loadBodeSaved } from './bodeSaved';
 import { loadPrefs } from './prefs';
 import { loadTheme } from './theme';
 import { errText, fail } from './io/core';
+import { adapter } from './io/adapter';
 import { Catch } from './ui';
 
 // A render error would otherwise blank the page while the device keeps running (generator on).
@@ -38,8 +39,9 @@ function Localized() {
   );
 }
 
-// A promise nobody awaited that failed (a parser on an odd reply): a toast, not a silent stop.
-addEventListener('unhandledrejection', (e) => fail(errText(e.reason)));
+// A COMMANDS.md device: a promise nobody awaited that failed (a parser on an odd reply) is a toast, not a silent
+// stop. OpenOSC keeps its behaviour as it was.
+addEventListener('unhandledrejection', (e) => { if (adapter) fail(errText(e.reason)); });
 loadTheme();
 loadPrefs();
 loadBodeSaved();
