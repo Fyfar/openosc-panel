@@ -223,7 +223,7 @@ await lateSlow(1000, 'late "slow" reply shifted the next answer');
 // frequency set answer NAN; `stuckAt`: all of them; `outOffAt`: that OUTP? query reads 0, `muteAt`: never answers; `pairMissAt`: that CH2 read is of the next record; `amp`: volts
 // peak per channel; `saved`: the V/div CHAN1:SCAL? reports before the sweep.
 function fakeBode() {
-  const st = { mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, poin: 0, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, muteAt: 0, outQ: 0, ch2Seq: 0, pairMissAt: 0, freqSets: 0, star: [] as string[], levRefused: false, err: '', toneFlags: 0, tones: 0 };
+  const st = { mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, poin: 0, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, muteAt: 0, outQ: 0, ch2Seq: 0, pairMissAt: 0, freqSets: 0, star: [] as string[], levRefused: false, levLost: false, err: '', toneFlags: 0, tones: 0 };
   const xinc = () => (20 * st.tb) / 65536;
   const cfg: Record<string, string> = {
     '*IDN?': 'OpenOSC,DS1052,T,0.21.14', '*OPC?': '1', 'SYST:ERR?': '0,"No error"', 'TIM:SCAL?': '0.001', 'TIM:OFFS?': '0',
@@ -243,7 +243,7 @@ function fakeBode() {
     'SOUR:FREQ': (a) => { st.freq = +a; if (++st.freqSets === st.nanAt) st.nan = 2; },
     'TIM:SCAL': (a) => (st.tb = +a), 'CHAN1:SCAL': (a) => (st.vd[0] = +a), 'CHAN2:SCAL': (a) => (st.vd[1] = +a),
     'WAV:SOUR': (a) => (st.src = +a.slice(4)), 'WAV:STAR': (a) => st.star.push(a), 'WAV:POIN': (a) => (st.poin = +a),
-    'TRIG:EDGE:LEV': (a) => { if (st.levRefused && +a !== 0) st.err = '-222,"Data out of range"'; }, '*CLS': () => (st.err = ''),
+    'TRIG:EDGE:LEV': (a) => { if (st.levRefused && +a !== 0) st.err = '-222,"Data out of range"'; if (st.levLost && +a !== 0) st.err = 'lost'; }, '*CLS': () => (st.err = ''),
   };
   const pre = () => {
     if (st.freqSets === st.stuckAt || st.nan-- > 0) return 'NAN';
@@ -259,7 +259,7 @@ function fakeBode() {
   };
   const wave: Record<string, () => Answer> = {
     ...Object.fromEntries([1000, 3162.28, 10000].map((f) => [`WAV:TONE? ${f}`, tone])),
-    'CHAN1:SCAL?': () => st.saved, 'TRIG:MODE?': () => st.mode, 'WAV:PRE?': pre, 'SYST:ERR?': () => st.err || '0,"No error"',
+    'CHAN1:SCAL?': () => st.saved, 'TRIG:MODE?': () => st.mode, 'WAV:PRE?': pre, 'SYST:ERR?': () => (st.err === 'lost' ? ((st.err = ''), null) : st.err || '0,"No error"'),
     'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, ask), 'ACQ:SETT?': () => grouped(ACQ_SETT_FIELDS.slice(st.shortSett ? 1 : 0), ask), 'WAV:SEQ?': () => String(st.seq + (st.src === 2 && ++st.ch2Seq === st.pairMissAt ? 1 : 0)), 'WAV:DATA?': data, 'OUTP?': () => (++st.outQ === st.outOffAt ? '0' : st.outQ === st.muteAt ? null : '1'),
   };
   const ask = (q: string) => (q === 'CHAN1:SCAL?' ? st.saved : q === 'TRIG:MODE?' ? st.mode : cfg[q]);
@@ -359,10 +359,15 @@ for (const kind of ['usb', 'wifi'] as const) {
   // A level the meter refuses on the way back (-222: off the restored channel's codes): a plain note, Runt and the run
   // state still restored after it.
   const off = await runBode((st) => { st.nanAt = 2; st.levRefused = true; }, 15, '0.21.19');
-  const offBack = off.sent.slice(off.sent.lastIndexOf('WAV:SNAP'));
+  const restore0 = (sent: string[]) => sent.slice(sent.lastIndexOf('WAV:SNAP'));
+  const offBack = restore0(off.sent);
   assert.match(off.error ?? '', /Trigger level 1\.44375 V not restored/, 'the refused level is named');
   assert.deepEqual(off.points, r.points, 'the sweep itself unaffected');
   assert.ok(offBack.indexOf('TRIG:MODE RUNT') > offBack.indexOf('TRIG:EDGE:LEV 1.44375'), 'Runt still restored after a refused level');
+  // The level's reply lost (a Wi-Fi stall, the link going): no "the meter refuses it" toast, the rest still sent.
+  const lostLev = await runBode((st) => { st.nanAt = 2; st.levLost = true; }, 15, '0.21.19');
+  assert.doesNotMatch(lostLev.error ?? '', /refuses/, `a lost reply is not a refusal: ${lostLev.error}`);
+  assert.ok(restore0(lostLev.sent).includes('TRIG:MODE RUNT'), 'Runt still restored after a lost level reply');
   // Video set on the meter (0.22.11): the sweep runs on Edge and puts Video back.
   const video = await runBode((st) => { st.nanAt = 2; st.mode = 'VID'; }, 15, '0.21.19');
   assert.ok(video.sent.slice(video.sent.lastIndexOf('WAV:SNAP')).includes('TRIG:MODE VID'), 'Video restored after the sweep');

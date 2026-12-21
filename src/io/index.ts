@@ -3,7 +3,7 @@
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
 import { LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
-import { learnCaps } from '../caps';
+import { learnCaps, readProfile } from '../caps';
 import { modeOff } from '../caps/derive';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
@@ -107,7 +107,7 @@ let session = 0;
 let skipGranted = false;
 // How to open the Wi-Fi / Bluetooth link again without a user gesture (reconnect, a switch that lost it).
 let wireless: (() => Promise<Transport>) | null = null;
-const PROFILE_WAIT_MS = 10_000; // a profile switch: the meter back on USB, or *IDN? naming it over Wi-Fi/BLE
+const PROFILE_WAIT_MS = 10_000; // a profile switch: the meter back on USB, or naming the new profile over Wi-Fi/BLE
 
 // probe: a profile switch keeps the board, so it skips the board probe.
 async function openPort(port: SerialPort, probe = true) {
@@ -130,6 +130,7 @@ async function handshake(probe: boolean) {
   link.swapped = false;
   set({ ...identity(idn), via: link.kind, par: false, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null });
   if (probe) await probeBoard();
+  set({ profile: (await readProfile(link, get().caps, idn)) ?? 'DS1052' });
   await readSwap();
 }
 
@@ -141,7 +142,7 @@ async function readSwap() {
 
 function identity(idn: string) {
   const [, model, serial, fw] = idn.split(',');
-  return { idn: { model, serial, fw }, profile: (model === 'XDM1041' ? 'XDM1041' : 'DS1052') as Profile };
+  return { idn: { model, serial, fw } };
 }
 
 async function probeBoard() {
@@ -348,13 +349,14 @@ async function switchProfile(want: Profile) {
   set({ link: 'switching' });
   const old = link.port;
   try {
-    await link.run([`SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`]);
+    const line = `SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`;
+    await link.run([line]);
     if (reenumerates()) {
       // The reply is lost: the port drops ~0.12 s later and the device returns ~0.6 s after.
       for (const end = now() + 5000; !link.closed && now() < end && !gone();) await sleep(10);
       await link.close();
       await reopen(old, PROFILE_WAIT_MS, false, gone);
-    } else await waitProfile(want, gone);
+    } else await waitProfile(want, gone, line);
     if (gone()) return await link.close();
     set({ link: 'connected' });
   } catch (e) {
@@ -368,25 +370,30 @@ async function switchProfile(want: Profile) {
 }
 
 // Wi-Fi / Bluetooth: the meter's USB re-enumerates but the wireless session stays (upstream esp32c3 README):
-// *IDN? names the new profile once the switch is done (~0.2 s without an answer meanwhile). A link that
+// the device names the new profile once the switch is done (~0.2 s without an answer meanwhile). A link that
 // drops on the way is reopened once.
 // A profile switch re-enumerates USB, except on the ZT702S: one serial session there (its port's
 // usb/instrument_usb.hpp profileChanged does nothing), so it switches in place, as over Wi-Fi.
 const reenumerates = () => link.kind === 'usb' && !get().caps.session.oneSession;
 
-async function waitProfile(want: Profile, gone: () => boolean) {
-  for (const end = now() + PROFILE_WAIT_MS; now() < end && !gone(); await sleep(80)) {
+// 0.23.31 refuses leaving the DMM (-221) while the meter chip restores its function after entering it (bench
+// 2026-12-21: 3 of 10 at 1.5–2.5 s; 100 ms later it goes): `line` is sent again every RESEND_MS until the profile
+// changes. Once switched, a repeat is a no-op (the screen is already that one).
+const RESEND_MS = 500;
+async function waitProfile(want: Profile, gone: () => boolean, line: string) {
+  for (let end = now() + PROFILE_WAIT_MS, resend = now() + RESEND_MS; now() < end && !gone(); await sleep(80)) {
     if (link.closed && link.kind !== 'usb') await reopenWireless(end - now(), false, gone); // USB: a ZT702S unplugged mid-switch fails below
     if (get().profile === want) return;
     const idn = await link.identify(1);
-    if (idn && identity(idn).profile === want) return void set(identity(idn));
+    if (idn && (await readProfile(link, get().caps, idn)) === want) return void set({ ...identity(idn), profile: want });
+    if (idn && now() >= resend) { resend = now() + RESEND_MS; await link.run([line]).catch(() => {}); }
   }
   if (!gone()) throw new Error(t('the meter did not switch profile'));
 }
 
 // Over Wi-Fi / Bluetooth a profile change on the meter's keys (or SYST:PAR OFF from the console) closes nothing,
 // and from 0.22.19 (#301) the session answers the other profile's queries with NAN (-113) at once: no loop
-// notices. So *IDN? is asked every PROFILE_POLL_MS (~10 ms over Wi-Fi) and a new profile followed like a USB
+// notices. So the profile is read every PROFILE_POLL_MS (~10 ms over Wi-Fi) and a new profile followed like a USB
 // re-enumeration. One watch per connection; it idles while a switch, reconnect or lease runs.
 const PROFILE_POLL_MS = 1500, SIGNAL_POLL_MS = 5000;
 let watching = -1;
@@ -398,8 +405,8 @@ async function watchProfile() {
   while (link.opens === mine && !link.closed) {
     await sleep(PROFILE_POLL_MS);
     if (switching || get().link !== 'connected' || get().lease) continue;
-    const idn = await link.q('*IDN?').catch(() => null);
-    if (idn) await followProfile(idn);
+    const profile = await readProfile(link, get().caps);
+    if (profile) await followProfile(profile);
     if (link.kind === 'usb' || now() < signalDue || !get().caps.signal || get().link !== 'connected' || link.opens !== mine) continue;
     signalDue = now() + SIGNAL_POLL_MS;
     await readSignal();
@@ -415,14 +422,13 @@ async function readSignal() {
   if (get().link === 'connected') set({ signal: nextSignal(get().signal, rssiOf(reply, link.kind), ms) });
 }
 
-async function followProfile(idn: string) {
-  const next = identity(idn);
-  if (reenumerates() || switching || get().link !== 'connected' || next.profile === get().profile) return;
+async function followProfile(profile: Profile) {
+  if (reenumerates() || switching || get().link !== 'connected' || profile === get().profile) return;
   const mine = session;
   set({ link: 'reconnecting' }); // the overlay; setMode and another follow wait for 'connected'
   await stopLoop();
   if (session !== mine || link.closed) return; // Disconnect, or onLinkClosed has already reported the loss
-  set({ ...next, par: false });
+  set({ profile, par: false });
   await afterOpen();
 }
 
