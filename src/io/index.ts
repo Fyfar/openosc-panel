@@ -138,7 +138,8 @@ async function handshake(probe: boolean) {
   // once is always parallel.
   link.swapped = false;
   set({ ...identity(idn), via: link.kind, par: get().caps.session.both, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null });
-  set({ profile: (await readProfile(link, get().caps, idn)) ?? 'DS1052' });
+  set({ devShows: null });
+  set({ profile: (await readProfile(link, get().caps, idn, shows)) ?? 'DS1052' });
   await readSwap();
 }
 
@@ -363,7 +364,8 @@ export async function disconnect() {
   const stopped = await Promise.race([stopLoop().then(() => true), sleep(DISCONNECT_WAIT_MS).then(() => false)]);
   if (stopped && (decoderShown() || leaveOwed) && get().link === 'connected') await leave(true);
   // Another firmware may keep its keys locked after the port closes (COMMANDS.md, Remote mode).
-  const last = adapter?.closeLines(get().remote) ?? [];
+  const last = adapter?.closeLines(get().remote && ownLock) ?? [];
+  ownLock = false;
   if (stopped && last.length && get().link === 'connected') await Promise.race([ctl(last), sleep(DISCONNECT_WAIT_MS)]);
   expectClose = true;
   await link.close();
@@ -432,7 +434,7 @@ async function watchProfile() {
   while (link.opens === mine && !link.closed) {
     await sleep(PROFILE_POLL_MS);
     if (switching || get().link !== 'connected' || get().lease) continue;
-    const profile = await readProfile(link, get().caps);
+    const profile = await readProfile(link, get().caps, undefined, shows);
     if (profile) await followProfile(profile);
     if (link.kind === 'usb' || now() < signalDue || !get().caps.signal || get().link !== 'connected' || link.opens !== mine) continue;
     signalDue = now() + SIGNAL_POLL_MS;
@@ -448,6 +450,8 @@ async function readSignal() {
   }).catch(() => ({ reply: '', ms: Infinity }));
   if (get().link === 'connected') set({ signal: nextSignal(get().signal, rssiOf(reply, link.kind), ms) });
 }
+
+const shows = (word: string | null) => { if (word !== get().devShows) set({ devShows: word }); };
 
 async function followProfile(profile: Profile) {
   if (reenumerates() || switching || get().link !== 'connected' || profile === get().profile) return;
@@ -483,7 +487,7 @@ async function toProfile(want: Profile) {
   if (get().caps.session.par && want !== get().profile) set({ par: on(await link.q('SYST:PAR?').catch(() => '0')) });
   if (get().caps.session.both) return; // one session serves both instruments: nothing to switch
   if (get().par) await ctl([`SYST:MODE ${want === 'DS1052' ? scopWord() : 'DMM'}`]);
-  else if (want !== get().profile) await switchProfile(want);
+  else if (want !== get().profile || get().devShows) await switchProfile(want); // devShows: the user opens it back
 }
 
 // One loop at a time, chosen by mode + profile; the generator view runs one only for a DMM log or an
@@ -539,8 +543,11 @@ export async function closeCal() {
   if (current(id) && get().link === 'connected' && !get().lease) startLoop();
 }
 
+// Set by this panel's button: only such a lock is lifted when the port closes; one set at the device stays.
+let ownLock = false;
 export async function setRemote(v: boolean) {
   if (await ctl([`SYST:REM ${onOff(v)}`])) return;
+  ownLock = v;
   const r = await link.q('SYST:REM?').catch(() => null);
   if (r !== null) set({ remote: on(r) });
 }

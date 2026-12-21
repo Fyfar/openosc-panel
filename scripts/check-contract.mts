@@ -295,6 +295,27 @@ await session({ cap: HANTEK, sine: true }, async (d) => {
   });
   assert.equal(d.written.filter((c) => c.startsWith('SYST:REM ')).at(-1), 'SYST:REM OFF', 'keys unlocked before the port closed');
 }
+// --- MODE=1 device on its own generator screen (SYST:MODE? GEN): shown, not undone; opening Scope switches back
+await session({}, async (d) => {
+  await until(() => scopeData.frames.length === 2, 'two inputs drawn');
+  d.set[headerOf('SYST:MODE')] = 'GEN'; // the user opened the generator at the device
+  await until(() => get().devShows === 'GEN', 'GEN shown', 4000);
+  const at = d.written.length;
+  await sleep(2000); // a profile poll past it
+  assert.ok(!d.written.slice(at).some((c) => c.startsWith('SYST:MODE ')), 'no switch back by itself');
+  await setMode('scope');
+  assert.ok(d.written.slice(at).includes('SYST:MODE SCOP'), 'opening Scope switches it back');
+  await until(() => get().devShows === null, 'nothing else shown', 4000);
+});
+
+// --- a lock set at the device stays when the port closes
+await session({}, async (d) => {
+  d.set[headerOf('SYST:REM')] = '1'; // locked at the device
+  await until(() => get().remote, 'the lock read', 4000);
+  const at = d.written.length;
+  await disconnect();
+  assert.ok(!d.written.slice(at).includes('SYST:REM OFF'), 'not lifted: the panel did not set it');
+});
 
 // --- both at once (no MODE): no SYST:MODE ever
 await session({ cap: BASIC + ',DMMF=VDC;RES' }, async (d) => {

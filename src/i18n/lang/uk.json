@@ -986,5 +986,9 @@
   "This device has one input": "Цей пристрій має один вхід",
   "WAV:FRAM? header lacks samples, interval and record (COMMANDS.md)": "У заголовку WAV:FRAM? немає samples, interval і record (COMMANDS.md)",
   "DC offset": "Зсув DC",
-  "↕ Both": "↕ Обидва"
+  "↕ Both": "↕ Обидва",
+  "This view stopped. The connection and the other views still work.": "Цей екран зупинився. З'єднання та інші екрани працюють.",
+  "Try again": "Спробувати ще",
+  "Open Scope or Multimeter here to switch it back": "Відкрийте тут Осцилограф або Мультиметр, щоб повернути його",
+  "Device shows {mode}": "Пристрій показує {mode}"
 }

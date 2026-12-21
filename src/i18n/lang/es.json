@@ -986,5 +986,9 @@
   "This device has one input": "Este dispositivo tiene una entrada",
   "WAV:FRAM? header lacks samples, interval and record (COMMANDS.md)": "La cabecera de WAV:FRAM? no trae samples, interval y record (COMMANDS.md)",
   "DC offset": "Offset de CC",
-  "↕ Both": "↕ Ambos"
+  "↕ Both": "↕ Ambos",
+  "This view stopped. The connection and the other views still work.": "Esta vista se ha detenido. La conexión y las demás vistas siguen funcionando.",
+  "Try again": "Reintentar",
+  "Open Scope or Multimeter here to switch it back": "Abre aquí Osciloscopio o Multímetro para volver",
+  "Device shows {mode}": "El dispositivo muestra {mode}"
 }

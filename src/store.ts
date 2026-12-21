@@ -89,6 +89,7 @@ export type State = {
   par: boolean; // SYST:PAR on (0.22 level): the meter serves scope and DMM in this session, whatever `profile`
   mode: Mode;
   remote: boolean;
+  devShows: string | null; // MODE=1 device on neither instrument: its SYST:MODE? word (GEN); the panel doesn't switch back
   console: boolean;
   consoleLog: string[];
   shot: boolean;
@@ -253,6 +254,7 @@ export const useDev = create<State>((set) => ({
   par: false,
   mode: 'scope',
   remote: false,
+  devShows: null,
   console: false,
   consoleLog: [],
   shot: false,

@@ -986,5 +986,9 @@
   "This device has one input": "此设备只有一个输入",
   "WAV:FRAM? header lacks samples, interval and record (COMMANDS.md)": "WAV:FRAM? 头缺少 samples、interval 和 record（COMMANDS.md）",
   "DC offset": "直流偏置",
-  "↕ Both": "↕ 双沿"
+  "↕ Both": "↕ 双沿",
+  "This view stopped. The connection and the other views still work.": "此视图已停止。连接和其他视图仍可使用。",
+  "Try again": "重试",
+  "Open Scope or Multimeter here to switch it back": "在此打开示波器或万用表即可切回",
+  "Device shows {mode}": "设备显示 {mode}"
 }

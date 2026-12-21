@@ -28,8 +28,9 @@ export function learnCaps(link: Link, idn: string): Promise<Caps> {
 }
 
 // The profile the unprefixed commands follow, null when the reply names none. idn: an *IDN? reply already in hand.
-export const readProfile = (link: Link, c: Caps, idn?: string): Promise<Profile | null> =>
-  c.commands ? contractProfile(link, c) : openoscProfile(link, c, idn);
+// other: a contract device's SYST:MODE? word when it shows neither instrument, else null.
+export const readProfile = (link: Link, c: Caps, idn?: string, other?: (word: string | null) => void): Promise<Profile | null> =>
+  c.commands ? contractProfile(link, c, other) : openoscProfile(link, c, idn);
 
 // Trigger types beyond Edge (TRIG:MODE and its settings).
 export const qualTrig = (c: Caps) => c.scope.trigTypes.length > 1;

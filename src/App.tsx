@@ -13,7 +13,7 @@ import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
 import { set, setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { boardLabel, cmdOff, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
 import { setTheme } from './theme';
-import { Btn, Menu, MenuItem, Modal, Seg, Toggle } from './ui';
+import { Btn, Catch, Menu, MenuItem, Modal, Seg, Toggle } from './ui';
 import { FilesDialog } from './views/Files';
 import { CalDialog } from './views/ScopeCal';
 import version from '../VERSION?raw';
@@ -57,9 +57,18 @@ const WORKSPACE_UI: Record<Workspace, { body: () => React.ReactNode; icon?: Reac
 const useShownWorkspace = () => useDev((s) =>
   shownWorkspace<Workspace>(WORKSPACES[s.mode].filter((w) => !workspaceOff(deviceOf(s), w.id)), s.workspace[s.mode]));
 
+// A render error in one view (an odd device reply) leaves the header, the other views and the link running.
+const viewStopped = (error: Error, reset: () => void) => (
+  <div className="mx-auto max-w-lg space-y-3 rounded-lg border border-danger/50 bg-panel p-5 text-sm">
+    <p>{t('This view stopped. The connection and the other views still work.')}</p>
+    <pre className="overflow-auto rounded bg-canvas p-2 font-mono text-xs text-danger">{error.message}</pre>
+    <Btn onClick={reset}>{t('Try again')}</Btn>
+  </div>
+);
+
 export function App() {
   const link = useDev((s) => s.link);
-  const Body = WORKSPACE_UI[useShownWorkspace()].body;
+  const ws = useShownWorkspace(), Body = WORKSPACE_UI[ws].body;
   const shot = useDev((s) => s.shot);
   const lease = useDev((s) => s.lease);
   const consoleOpen = useDev((s) => s.console);
@@ -73,7 +82,7 @@ export function App() {
         <div className="flex min-w-0 flex-1 flex-col">
           <WorkspaceRow />
           <main className="relative min-h-0 flex-1 overflow-auto p-4 [container:main/size]">
-            <Body />
+            <Catch key={ws} fallback={viewStopped}><Body /></Catch>
             {(link === 'switching' || link === 'reconnecting') && <SwitchingOverlay reconnecting={link === 'reconnecting'} />}
           </main>
         </div>
@@ -155,6 +164,7 @@ function Header() {
           <ShieldAlert size={13} /> <span className="whitespace-nowrap group-data-[fit6]/hdr:hidden">{t('Not isolated')}</span>
         </span>
         <LinkStatus />
+        <DevShows />
         <Btn active={remote} tone={remote ? 'amber' : 'neutral'} disabled={!!remOff} onClick={() => void io.setRemote(!remote)} title={remOff ?? `${keys} · ${t('SYST:REM — lock the device keys')}`}>
           {remote ? <Lock size={13} /> : <LockOpen size={13} />}<span className="group-data-[fit3]/hdr:hidden">{keys}</span>
         </Btn>
@@ -195,6 +205,13 @@ function ModeTabs() {
       })}
     </nav>
   );
+}
+
+// A MODE=1 device showing neither instrument (its own generator screen): said, not undone.
+function DevShows() {
+  const word = useDev((s) => s.devShows);
+  if (!word) return null;
+  return <span className="rounded border border-amber/40 px-2 py-0.5 text-xs text-amber" title={t('Open Scope or Multimeter here to switch it back')}>{t('Device shows {mode}', { mode: word })}</span>;
 }
 
 function LinkStatus() {

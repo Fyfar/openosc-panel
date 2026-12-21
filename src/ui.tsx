@@ -1,10 +1,17 @@
 import { clsx } from 'clsx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { t } from './i18n';
-import { Children, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { Children, Component, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { IMP_R } from './bodeMath';
 import { parseR } from './format';
 import { colors } from './theme';
+
+// A render error below shows `fallback` instead of a blank page; reset renders the children again.
+export class Catch extends Component<{ children: ReactNode; fallback: (error: Error, reset: () => void) => ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  render() { return this.state.error ? this.props.fallback(this.state.error, () => this.setState({ error: null })) : this.props.children; }
+}
 
 // For DOM styles; canvas code takes colors().ch.
 export const CH_COLOR = ['var(--color-ch1)', 'var(--color-ch2)'];

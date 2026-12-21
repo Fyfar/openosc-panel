@@ -165,8 +165,10 @@ export async function learnContract(link: Link, idn: { maker: string; model: str
 }
 
 // MODE=1: the instrument shown, from SYST:MODE?; another word (GEN) keeps the one before. Both at once: the scope's.
-export async function contractProfile(link: Link, c: Caps): Promise<Profile | null> {
+export async function contractProfile(link: Link, c: Caps, other?: (word: string | null) => void): Promise<Profile | null> {
   if (c.session.both) return 'DS1052';
   const r = (await link.q('SYST:MODE?').catch(() => '')).trim().toUpperCase();
-  return r.startsWith('SCOP') ? 'DS1052' : r.startsWith('DMM') ? 'XDM1041' : null;
+  const p = r.startsWith('SCOP') ? 'DS1052' : r.startsWith('DMM') ? 'XDM1041' : null;
+  if (p || (/^[A-Z]+$/.test(r) && r !== 'NAN')) other?.(p ? null : r); // a word: what it shows; NAN or no reply: unknown, kept
+  return p;
 }
