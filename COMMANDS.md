@@ -18,8 +18,10 @@ blocks you want, nothing else is sent to your device.
 
 ## Conventions
 
-- **Transport:** USB CDC serial or WebSocket. The panel doesn't use DTR or RTS. Every line, both ways, ends with
-  LF and contains no CR.
+- **Transport:** USB CDC serial, Bluetooth LE (Nordic UART Service `6e400001-b5a3-f393-e0a9-e50e24dcca9e`: the
+  panel writes RX `…0002` with response, the device notifies on TX `…0003`) or a WebSocket. The panel doesn't use
+  DTR or RTS. Every line, both ways, ends with LF and contains no CR. A line may arrive split across writes,
+  frames or notifications; a WebSocket frame from the panel is at most 1024 bytes.
 - **Commands:** the panel sends one command or query per line, in exactly the forms written here. The device must
   accept those forms; accepting other forms (case, short and long names) is up to you.
 - **Replies:** only a query (a line with `?`) gets a reply, one line or one block, in the order the queries
@@ -31,7 +33,13 @@ blocks you want, nothing else is sent to your device.
   `<length>` counts `<bytes>` only.
 - **Values outside the lists:** a setting changed on the device's own keys may answer a value this file doesn't
   list (another slope or shape). The panel shows it as the device sends it and never sends it back.
-- **Timing:** a query replies within 1 s, except where a block below gives a longer time.
+- **Timing:** a reply starts within 1 s of its query, except where a block below gives a longer time. Queries the
+  panel polls (settings, status, readings) answer at once from stored values: never wait for a measurement or a
+  capture.
+- **Link speed:** over Wi-Fi and Bluetooth the panel counts on about 70 kB/s, 10 to 15 ms a round trip and
+  stalls of 2 to 6 s, so it asks for fewer points there ([How the panel reads captures](#how-the-panel-reads-captures)).
+  A reply larger than 64 kB is asked for only when the user starts it (screenshot, export). A WebSocket address
+  other than this computer's counts as Wi-Fi.
 
 ## Core
 
@@ -44,8 +52,8 @@ blocks you want, nothing else is sent to your device.
 | `SYST:ERR?` | the oldest error and removes it: `<code>,"<text>"`, with `<code>` negative, or `0,"No error"` |
 | `SYST:CAP?` | the capability line below |
 
-`*ESE` must work at any time: after a timeout, the panel sends `*ESE <n>` and `*ESE?`, and drops every reply
-until `n` comes back.
+After a timeout the panel sends `*IDN?`, then `*ESE <n>` and `*ESE?`, and drops every reply until `n` comes back.
+These must answer within 1 s at any time.
 
 **Example:** `*IDN?` answers `ACME,SC2,1234,1.0.3`.
 
@@ -63,7 +71,8 @@ DMMF=VDC;VAC;RES;CONT;DIOD,DMMX=HOLD;REL,GENF=SQU:1..1e6,DUTY=1..99:1
 
 ## Oscilloscope
 
-On when `CHAN` is present. `CHAN`, `TIMEBASE` and `VDIV` are then required.
+On when `CHAN` is present. `CHAN`, `TIMEBASE` and `VDIV` are then required, and `DATA` must list `WIN`: the panel
+reads only the part of a record the screen shows, at the point count the link allows.
 
 | Field | Value | Turns on |
 |---|---|---|
@@ -76,7 +85,7 @@ On when `CHAN` is present. `CHAN`, `TIMEBASE` and `VDIV` are then required.
 | `ROLL` | s/div | Roll at that time base and slower |
 | `SLOPE` | list of `POS`, `NEG`, `RFAL` | slope choices; without it, `POS` and `NEG` |
 | `TRIG` | list of `NREJ`, `FORCE`, `PULS`, `RUNT`, `SLOP` | trigger extras |
-| `DATA` | list of `WIN`, `MEAS`, `SHOT` | capture extras |
+| `DATA` | list of `WIN` (required), `MEAS`, `SHOT` | capture extras |
 | `SCOPE` | list of `AUTO`, `HPOS`, `HOFF`, `FCNT` | other extras |
 
 ### Settings
@@ -103,70 +112,107 @@ Each setting has a command and the same header with `?` that answers the value.
 | `SING` | one capture, then stop |
 | `TRIG:STAT?` | `RUN` running, `WAIT` waiting for a trigger, `TD` triggered, `AUTO` running without a trigger, `STOP` stopped |
 
-The panel reads the settings about twice a second, so a change made on the device's keys shows up in the panel.
+The panel reads the status (`TRIG:STAT?`, `TRIG:SWE?`, and with their fields `CHAN<n>:FCNT?`, `SYST:REM?`) every
+500 ms, and every settings query every 500 ms over USB and every 2 s over Wi-Fi and Bluetooth, so a change made on
+the device's keys shows up in the panel: up to 30 queries in one batch. Answer each at once.
 
 ### Capture: `WAV:FRAM?`
 
-Answers a block with every input that is on, all from one capture:
+Answers a block with every input that is on, all from one capture, cut to the window that `WIN` sets:
 
 ```
-<sequence>,<inputs>LF
+<sequence>,<inputs>,<samples>,<interval>,<record>LF
 CHAN<n>,<preamble>LF          one line per input that is on, CHAN1 first
 <points of the first input><points of the next input>
 ```
 
-`<preamble>` is `0,<type>,<points>,0,<xinc>,<xorigin>,0,<yinc>,<yorigin>,<yref>`:
+| Header field | |
+|---|---|
+| `sequence` | an integer that increases by 1 with each new capture, the same for every input in one reply |
+| `inputs` | the number of `CHAN<n>` lines that follow |
+| `samples` | samples per input the capture holds: so far, while it is still being taken |
+| `interval` | seconds between two samples of the capture |
+| `record` | samples per input the capture has when complete; equal to `samples` once it is |
+
+`<preamble>` is `<format>,<type>,<points>,<count>,<xinc>,<xorigin>,<xref>,<yinc>,<yorigin>,<yref>`. The panel
+ignores `format`, `count` and `xref`: send `0`, `1`, `0` or anything else.
 
 | Field | |
 |---|---|
 | `type` | `0`: one unsigned byte per point. `1`: two unsigned bytes per point, the minimum then the maximum of the samples it covers |
-| `points` | points of this input, up to 65536 |
-| `xinc` | seconds between points |
-| `xorigin` | seconds from the trigger to the first point: negative before it, `0` when not triggered (Auto without a trigger, Roll) |
+| `points` | points of this input, up to 65536; the panel reads a longer capture in several windows |
+| `xinc` | seconds between points: `interval` × the samples a point covers |
+| `xorigin` | seconds from the trigger to the window's first sample, negative before the trigger. Not triggered (Auto without a trigger, Roll): seconds from the capture's first sample, `(WAV:STAR − 1) × interval`. A trigger on the capture's first sample counts as no trigger |
 | `yinc`, `yorigin`, `yref` | a byte `b` is `(b − yref − yorigin) × yinc` volts at the probe tip |
 
-- `<sequence>` is an integer that increases by 1 with each new capture and is the same for every input in one
-  reply. It doesn't change while the device is stopped.
+- `sequence` doesn't change while the device is stopped.
 - A capture may be sent while it is still being taken (Roll, slow time bases). Each part keeps the capture's
-  sequence and has more points than the one before; a new sequence starts a new capture.
-- While running, each `WAV:FRAM?` answers a capture not sent before, or more points of the one being taken. It may
-  wait up to the capture's duration plus 1 s for it; with none by then, it answers `NAN`.
-- While stopped, it answers the last capture again.
-- With no input on, it answers `NAN`.
+  sequence and has more `samples` than the one before; a new sequence starts a new capture. A Roll record that is
+  full and only moves on is new data: from then on each reply has a new sequence, with `samples` = `record`.
+- While running, `WAV:FRAM?` starts its reply within 1 s: a capture not sent before, or a part of the one being
+  taken with more `samples` than the last reply, even when none of the new samples fall inside the window (the
+  header tells the panel to move it). With neither, it answers `NAN`. This `NAN` is not an error: nothing goes in
+  the `SYST:ERR?` queue, and the panel asks again without showing one.
+- While stopped, it answers the last capture again, cut to the window.
+- With no input on, or with `WAV:STAR` beyond the samples taken so far, it answers `NAN`, also without an error.
 
-**Example:** two inputs, 4 points each, triggered at the second point, 1 µs apart, 25 codes a division at 1 V/div:
+**Example:** two inputs, 4 points each from a 4-sample capture, triggered at the second sample, 1 µs apart, 25
+codes a division at 1 V/div:
 
 ```
-#289
-17,2
-CHAN1,0,0,4,0,1e-6,-1e-6,0,0.04,0,128
-CHAN2,0,0,4,0,1e-6,-1e-6,0,0.04,0,128
+#298
+17,2,4,1e-6,4
+CHAN1,0,0,4,1,1e-6,-1e-6,0,0.04,0,128
+CHAN2,0,0,4,1,1e-6,-1e-6,0,0.04,0,128
 <4 bytes><4 bytes>
 ```
 
+### How the panel reads captures
+
+1. **First read**, after connecting and after a change of time base, depth, inputs or Roll: `WAV:STAR 1`,
+   `WAV:STOP 16777216`, `WAV:POIN <n>`, `WAV:POIN:MODE PEAK`, `WAV:FRAM?`. That is the whole capture in `n` points.
+   Its header gives `samples`, `interval` and `record`, and `xorigin` gives where the trigger is.
+2. **Each next read** sets the window to the part of the capture the screen shows and asks `WAV:FRAM?`. The
+   panel places the window from the last reply: around the trigger that `xorigin` gives; without a trigger, the
+   newest samples in Roll, else the place a trigger would have. A device puts its trigger at sample
+   `floor((record − 1) × TRIG:POS / 100) + 1` with `HPOS`, at `floor((record − 1) / 2) + 1` without it; with
+   `HOFF`, `TIM:OFFS / interval` samples earlier (rounded).
+3. Points an input, `n`:
+   - running trace: 1024 over USB, 320 over Wi-Fi, 512 over Bluetooth (`PEAK`, `STR` when the window has no more
+     samples than `n`); stopped: 1024 on every link, read again about 4 times a second;
+   - X-Y and MATH: 8192 single samples (`STR`), 1024 while running over Wi-Fi or Bluetooth;
+   - FFT on: `WAV:POIN 0` over a window of up to 65536 samples, 8192 while running over Wi-Fi or Bluetooth, every
+     500 ms;
+   - Bode: `WAV:POIN 0` over USB, 2048 (`STR`) over Wi-Fi or Bluetooth; export: `WAV:POIN 0`.
+
+   The panel never sends `WAV:POIN` 1 to 319.
+4. Over Wi-Fi and Bluetooth, while captures arrive (`TD`, `AUTO`), up to 3 `WAV:FRAM?` go in one batch with no
+   window change between them, so a command sent meanwhile may wait up to 3 s.
+
 ### Capture extras (`DATA`)
 
-**`WIN`: window and points.** The panel sets all four before each `WAV:FRAM?`:
+**`WIN`: window and points.** Required. The panel sets all four before `WAV:FRAM?`, sending only the ones that
+changed since the last read. Keep each value as sent until the port closes: a new capture, a setting change,
+`*IDN?` or `*ESE` doesn't reset it, and a value beyond the capture is clamped only when cutting a reply.
 
 | Command | |
 |---|---|
 | `WAV:STAR <n>` | first sample of the window, from 1 |
-| `WAV:STOP <n>` | last sample, inclusive; beyond the record it ends at the record's end |
-| `WAV:POIN <n>` | `0`: every sample, type 0. Otherwise buckets of `ceil(samples / n)` samples, the last one shorter |
+| `WAV:STOP <n>` | last sample, inclusive, up to 16777216; beyond the capture it ends at the capture's end |
+| `WAV:POIN <n>` | `0`: every sample, type 0. Otherwise buckets of `ceil(window samples / n)` samples, the last one shorter. A device may refuse 1 to 99 |
 | `WAV:POIN:MODE STR` / `PEAK` | `STR`: the first sample of each bucket, type 0. `PEAK`: each bucket's minimum and maximum, type 1 |
 
-`xinc` is then the time of one bucket and `xorigin` the time of the window's first sample. Without `WIN`,
-`WAV:FRAM?` answers the device's own choice of points.
-
-**`MEAS`: device readouts.** `WAV:SOUR CHAN<n>`, then `WAV:MEAS? SCR` answers 17 fields for that input, `NAN` for
-one not measured:
+**`MEAS`: device readouts.** `WAV:SOUR CHAN<n>`, then `WAV:MEAS? SCR` answers 17 fields for that input, measured over
+the capture and window the last `WAV:FRAM?` answered, `NAN` for one not measured. The panel asks it every 300 ms
+(500 ms over Wi-Fi and Bluetooth):
 
 ```
 <Hz>,<Vpp>,<V rms>,<period s>,<V mean>,<V min>,<V max>,<V ac rms>,<duty %>,<rising edges>,<unused>,
 <counter Hz>,<V amplitude>,<V top>,<V base>,<clipped 0|1>,<frequency source>
 ```
 
-**`SHOT`: screenshot.** `DISP:DATA?` answers a block holding a BMP image of the screen, within 10 s.
+**`SHOT`: screenshot.** `DISP:DATA?` answers a block holding a BMP image of the screen. It starts within 10 s,
+and the panel waits while bytes keep coming. Keep it under 300 kB: over Wi-Fi that already takes about 4 s.
 
 ### Other extras
 
@@ -179,8 +225,8 @@ one not measured:
 | | `PULS`, `RUNT`, `SLOP` | `TRIG:MODE EDGE` / `PULS` / `RUNT` / `SLOP` and `TRIG:WHEN`, `TRIG:TIME:LOW`, `TRIG:TIME:UPP`, `TRIG:LEV:LOW`, `TRIG:LEV:HIGH`, each with its query |
 | `SCOPE` | `AUTO` | `AUToscale`, then `*OPC?` answers `1` when done, within 60 s |
 | | `HPOS` | `TRIG:POS <percent>`, `TRIG:POS?`: where the trigger sits in the record, 0 to 100 |
-| | `HOFF` | `TIM:OFFS <s>`, `TIM:OFFS?`: the time at the screen centre from the trigger; positive moves the trigger left |
-| | `FCNT` | `CHAN<n>:FCNT?`: the input's frequency in Hz |
+| | `HOFF` | `TIM:OFFS <s>`, `TIM:OFFS?`: the time at the screen centre from the trigger; positive moves the trigger left. The device moves the trigger within the capture to match; `xorigin` stays counted from the trigger |
+| | `FCNT` | `CHAN<n>:FCNT?`: the input's last counted frequency in Hz, at once; `NAN` before the first |
 
 ## Multimeter
 
@@ -207,7 +253,8 @@ On when `DMMF` is present.
 | `MAAC` | `CONF:MCUR:AC` | 11 |
 | `TEMP` | `CONF:TEMP` | 12 |
 
-`SYST:DMM:RES?` answers the latest reading:
+`SYST:DMM:RES?` answers the latest reading at once, without waiting for a new one (the panel asks about 10 times a
+second):
 
 ```
 <code>,<value>,<status>,<unused>,<unused>,<range>,<auto>,<hold>,<rel>,<sequence>
@@ -233,7 +280,7 @@ More fields after these are ignored.
 | `HOLD` | `SYST:DMM:HOLD ON` / `OFF`, `SYST:DMM:HOLD?` |
 | `REL` | `SYST:DMM:REL ON` / `OFF`, `SYST:DMM:REL?` |
 
-After `CONF:`, `AUTO` or `RANGe`, the next reply may take up to 10 s while the meter switches.
+After `CONF:`, `AUTO` or `RANGe`, the next reply may take up to 8 s while the meter switches.
 
 If the device answers the multimeter and the oscilloscope only one at a time, report `MODE=1`. The panel then
 sends `SYST:MODE DMM` or `SYST:MODE SCOP` when the user opens that instrument in the panel. `SYST:MODE?` answers
@@ -275,12 +322,25 @@ While it is on, the device may stop drawing traces on its own screen. A key the 
 it off; the panel reads `SYST:REM?` with the settings and shows it, without turning it back on. Closing the port
 doesn't have to end it: the panel turns it off itself.
 
+Before a screenshot (`DISP:DATA?`) the panel sends `SYST:REM OFF` and then `DISP:DATA?` at once, without waiting:
+the picture must already show the newest capture, without a remote-mode message. After it the panel sends `SYST:REM ON` again
+if remote mode was on.
+
 ## Protocol decoders
 
 Not in this version.
 
 ## Changes
 
+- **2026-12-21:** `WIN` required; the `WAV:FRAM?` header adds `samples`, `interval` and `record`; `xorigin` without a
+  trigger counts from the capture's first sample; preamble `format`, `count`, `xref` ignored; `WAV:FRAM?` answers
+  within 1 s, more `samples` even outside the window, else `NAN` with no error; header adds `record`; a full Roll
+  record takes a new sequence each reply; a trigger on the first sample counts as none; where a trigger sits
+  without `HPOS`; window values kept until the port closes; `WAV:POIN` 1 to 99 may be refused, `WAV:STOP` up to
+  16777216; how the panel reads captures; Bluetooth LE transport, link speeds, polled queries answer at once;
+  `WAV:MEAS?` measures the last `WAV:FRAM?`; screenshot size and timing, screenshot under remote mode; settings read
+  every 2 s over wireless; a WebSocket off this computer counts as Wi-Fi; `TIM:OFFS` moves the trigger within the
+  capture; 8 s, not 10 s, after a multimeter `CONF:`, `AUTO`, `RANGe`.
 - **2026-12-20:** a capture may grow under one sequence; `xorigin` `0` also in Roll and Auto without a trigger;
   values outside the lists allowed; 10 s after a multimeter `CONF:`, `AUTO`, `RANGe`; `SYST:MODE?` may answer
   another word; new `SLOPE`, `HOFF`, `GENOFF`, `REM`.
