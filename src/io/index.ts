@@ -239,6 +239,7 @@ async function opener(kind: 'wifi' | 'ble'): Promise<() => Promise<Transport>> {
     return () => wsPipe(url, !!typed);
   }
   const device = (await knownBle()) ?? (await pickBle());
+  localStorage.setItem('openosc-panel.ble', device.id);
   return () => blePipe(device);
 }
 

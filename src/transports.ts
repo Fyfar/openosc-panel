@@ -128,7 +128,8 @@ export const pickBle = () => navigator.bluetooth!.requestDevice({ filters: [{ se
 // It must be seen advertising first, or connect() says "no longer in range"; if it is not heard within 3 s we give up.
 export async function knownBle(): Promise<BluetoothDevice | null> {
   const list = await navigator.bluetooth?.getDevices?.().catch(() => []);
-  const device = list?.[0];
+  const last = localStorage.getItem('openosc-panel.ble');
+  const device = list?.find((d) => d.id === last) ?? list?.[0];
   if (!device?.watchAdvertisements) return device ?? null;
   const heard = new Promise<boolean>((done) => {
     device.addEventListener('advertisementreceived', () => done(true), { once: true });

@@ -18,6 +18,7 @@ interface BluetoothRemoteGATTServer {
 
 interface BluetoothDevice extends EventTarget {
   readonly name?: string;
+  readonly id: string;
   readonly gatt?: BluetoothRemoteGATTServer;
   watchAdvertisements?(): Promise<void>;
 }
