@@ -2,7 +2,7 @@ import { clsx } from 'clsx';
 import { AudioWaveform, ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Crosshair, Eraser, FileUp, Info, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { REDUCTIONS, type Reduction, HALVED_NOTE, interleaveBlockers, isRolling, vdiv } from '../device';
-import { ch2Off, genHalved, interleaveNote, interleaveOff, memDepths, probeChoices, samplesShown, scopeChannels, stepAt, useDevice, vdivSteps } from './screens';
+import { ch2Off, cmdOff, genHalved, interleaveNote, interleaveOff, memDepths, probeChoices, samplesShown, scopeChannels, stepAt, useDevice, vdivSteps } from './screens';
 import { approxFreq, type MeasKey } from '../meas';
 import { timeWindow, type Interp, type Refs } from '../frame';
 import { clamp, fmtStable, fmtTime, fmtVolt } from '../format';
@@ -78,8 +78,7 @@ export function Scope() {
         <div className="@container/bar">
           <div className="flex flex-wrap items-center gap-2 @max-[46rem]/bar:gap-1">
             <CaptureButtons>
-              <Btn onClick={() => void io.scopeForce()} disabled={stat !== 'WAIT'} title={t('Force a trigger (TFORce)')}><Zap size={13} /> <span className="@max-6xl/bar:sr-only">{t('Force')}</span></Btn>
-              <Btn onClick={() => void auto()} title={t('Auto setup')}><Sparkles size={13} /> <span className="@max-6xl/bar:sr-only">{t('Auto')}</span></Btn>
+              <ForceAuto waiting={stat === 'WAIT'} auto={auto} />
             </CaptureButtons>
             <PlotTools onExport={(fmt) => void save(fmt)} refs={refs} onRefs={() => setRefs(io.scopeData.refs)} say={say} />
           </div>
@@ -328,6 +327,17 @@ function InterleaveState({ requested, state }: { requested: State['scope']['inte
   return <p className="text-[11px] text-amber">{why.length ? t('Not in force: {why}', { why: why.join(', ') }) : t('Not in force')}</p>;
 }
 
+// Off with the reason where the device doesn't list TFORce / AUToscale.
+function ForceAuto({ waiting, auto }: { waiting: boolean; auto: () => Promise<void> }) {
+  const dev = useDevice(), forceOff = cmdOff(dev, 'TFORce'), autoOff = cmdOff(dev, 'AUToscale');
+  return (
+    <>
+      <Btn onClick={() => void io.scopeForce()} disabled={!waiting || !!forceOff} title={forceOff ?? t('Force a trigger (TFORce)')}><Zap size={13} /> <span className="@max-6xl/bar:sr-only">{t('Force')}</span></Btn>
+      <Btn onClick={() => void auto()} disabled={!!autoOff} title={autoOff ?? t('Auto setup')}><Sparkles size={13} /> <span className="@max-6xl/bar:sr-only">{t('Auto')}</span></Btn>
+    </>
+  );
+}
+
 function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: Partial<Channel>) => void }) {
   const dev = useDevice(), color = CH_COLOR[i], probes = probeChoices(dev), steps = vdivSteps(dev);
   return (
@@ -337,7 +347,7 @@ function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: P
       <Slider label={c.shiftDiv ? t('Position (meter view {shift})', { shift: `${c.shiftDiv > 0 ? '+' : ''}${c.shiftDiv.toFixed(2)}` }) : t('Position')} value={c.offsetDiv}
         {...offsetRange(c)} step={OFFSET_STEP} reset={c.shiftDiv} show={`${c.offsetDiv.toFixed(2)} div`} color={color} onChange={(offsetDiv) => onChange({ offsetDiv })} />
       <Row label={t("Probe")}>
-        <Select label={t('CH{n} probe', { n: i + 1 })} value={c.probe} options={probes.map((p) => ({ id: p, label: `×${p}` }))} onChange={(probe) => onChange({ probe })} />
+        <Select label={t('CH{n} probe', { n: i + 1 })} off={cmdOff(dev, 'CHAN1:PROB')} value={c.probe} options={probes.map((p) => ({ id: p, label: `×${p}` }))} onChange={(probe) => onChange({ probe })} />
       </Row>
     </div>
   );
@@ -380,11 +390,13 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
   return (
     <div className="space-y-3">
       <Row label={t('Points / channel')}>
-        <Select label={t('Memory depth')} value={depths.reduce((b, d) => (Math.abs(d - s.mdepth) < Math.abs(b - s.mdepth) ? d : b))} options={depths.map((d) => ({ id: d, label: `${d / 1024}K` }))} onChange={(mdepth) => set({ mdepth })} />
+        {depths.length
+          ? <Select label={t('Memory depth')} value={depths.reduce((b, d) => (Math.abs(d - s.mdepth) < Math.abs(b - s.mdepth) ? d : b))} options={depths.map((d) => ({ id: d, label: `${d / 1024}K` }))} onChange={(mdepth) => set({ mdepth })} />
+          : <span className="font-mono" title={cmdOff(dev, 'ACQ:MDEP')}>{`${+(s.mdepth / 1024).toFixed(1)}K`}</span>}
       </Row>
       <Row label={t('Sample rate')}><span className="font-mono">{fmtSps(status.srate)}</span></Row>
       {halved && <p className="flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {t(HALVED_NOTE)}</p>}
-      <Toggle label={t("Roll mode (slow timebases)")} on={s.roll} onChange={(roll) => set({ roll })} />
+      <Toggle label={t("Roll mode (slow timebases)")} on={s.roll} onChange={(roll) => set({ roll })} disabled={!!cmdOff(dev, 'ACQ:ROLL')} />
       {samplesShown(dev) && <Samples value={s.reduction} set={set} />}
       <Interpolation />
       <Row label={t("CH1 interleave")}>

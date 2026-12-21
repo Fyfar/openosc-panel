@@ -1,6 +1,6 @@
 // The scope's settings over SCPI: edits as commands (scopeDiff), the status/settings queries and their replies.
 import type { State } from '../store';
-import { REDUCTIONS, TRIG_READ_TYPES, isBand, type TrigWhen, vdiv } from '../device';
+import { REDUCTIONS, TRIG_READ_TYPES, isBand, slopeOf, type TrigWhen, vdiv } from '../device';
 import { finite, get, link, nearest, now, num, on, onOff } from './core';
 import { swapChan } from '../link';
 import { qualTrig as hasQual } from '../caps';
@@ -228,7 +228,7 @@ export function settingsOf(r: Settings, q: QualReply | null, view: string[]): Pa
       ...cur.trig,
       ...(q ? qualOf(q, cur.trig) : {}),
       src: r.src.endsWith('2') ? 2 : 1,
-      slope: r.slope.startsWith('NEG') ? 'NEG' : 'POS',
+      slope: slopeOf(r.slope),
       level: Number.isFinite(num(r.lev)) ? num(r.lev) : cur.trig.level,
       nrej: r.nrej === 'NAN' ? cur.trig.nrej : on(r.nrej),
       pos: Number.isFinite(num(r.pos)) ? num(r.pos) : cur.trig.pos,

@@ -1,7 +1,7 @@
 // Bode: host-side sweep. Generator sine → DUT; CH1 = DUT input, CH2 = DUT output.
 import { bodeKey } from '../bodeRefs';
 import { t } from '../i18n';
-import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, MEM_DEPTHS, reconnectMs, TRIG_READ_TYPES } from '../device';
+import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, MEM_DEPTHS, reconnectMs, slopeOf, TRIG_READ_TYPES } from '../device';
 import { need, qualTrig, type GenCaps } from '../caps';
 import { bodeTone } from '../bodeMath';
 import { extent, type Frame } from '../frame';
@@ -59,7 +59,7 @@ export function scopeRestore(s: Saved): string[] {
     ...val('CHAN1:SCAL', s.s1), ...val('CHAN2:SCAL', s.s2), ...val('CHAN1:OFFS', s.o1), ...val('CHAN2:OFFS', s.o2),
     ...val('TIM:SCAL', s.tb), ...val('TIM:OFFS', s.hoff),
     `TRIG:EDGE:SOUR CHAN${s.src.endsWith('2') ? 2 : 1}`,
-    `TRIG:EDGE:SLOP ${s.slope.toUpperCase().startsWith('NEG') ? 'NEG' : 'POS'}`, `TRIG:EDGE:NREJ ${onOff(on(s.nrej))}`,
+    `TRIG:EDGE:SLOP ${slopeOf(s.slope)}`, `TRIG:EDGE:NREJ ${onOff(on(s.nrej))}`,
     // The raw level after the channels are back (it is in ADC codes), still in Edge; the type last, so the
     // band's other level, untouched in Edge, keeps its codes and so its voltage.
     ...val('TRIG:EDGE:LEV', s.lev), ...((TRIG_READ_TYPES as string[]).includes(s.mode.toUpperCase()) ? [`TRIG:MODE ${s.mode.toUpperCase()}`] : []),

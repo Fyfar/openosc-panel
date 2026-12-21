@@ -1,6 +1,6 @@
 // The scope trigger panel: Edge and the qualified types (Pulse width, Runt, Rise/fall time, FW.qualTrig).
 import { decidesHigh, isBand, TRIG_TIME, TRIG_TYPES, type TrigType, type TrigWhen } from '../device';
-import { trigTypes, useDevice } from './screens';
+import { cmdOff, trigTypes, useDevice } from './screens';
 import { fmtTime, fmtVolt, parseSI } from '../format';
 import { extent } from '../frame';
 import * as io from '../io';
@@ -19,7 +19,7 @@ export function trigText(tg: ScopeTrig): string {
   if (tg.type === 'VID') return t('Video CH{n}', { n: tg.src }); // its settings live on the meter only
   const found = TRIG_TYPES.find((x) => x.id === tg.type)?.label;
   const name = tg.type === 'SLOP' ? (tg.slope === 'POS' ? t('Rise') : t('Fall')) : tg.type === 'EDGE' ? '' : found && t(found);
-  const arrow = tg.type === 'SLOP' ? '' : tg.slope === 'POS' ? '↑' : '↓';
+  const arrow = tg.type === 'SLOP' ? '' : { POS: '↑', NEG: '↓', RFAL: '↕' }[tg.slope];
   const level = isBand(tg.type) ? `${fmtVolt(tg.lvLow)}–${fmtVolt(tg.lvHigh)}` : fmtVolt(tg.level);
   return [name, arrow, tg.type === 'EDGE' ? '' : condText(tg), `CH${tg.src}`, level].filter(Boolean).join(' ');
 }
@@ -37,7 +37,7 @@ function polarity(type: TrigType) {
 }
 
 export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m: string) => void }) {
-  const types = trigTypes(useDevice());
+  const dev = useDevice(), types = trigTypes(dev);
   const tg = s.trig, band = isBand(tg.type), pol = polarity(tg.type), video = tg.type === 'VID';
   const setT = (p: Partial<ScopeTrig>) => set({ trig: { ...tg, ...p } });
   // TIM:OFFS and TRIG:POS set the same firmware value (the trigger position), so both go to centre.
@@ -53,7 +53,7 @@ export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m:
       </Row>
       {!video && (
         <Row label={pol.label}>
-          <Seg size="xs" value={tg.slope} options={[{ id: 'POS', label: pol.pos }, { id: 'NEG', label: pol.neg }]} onChange={(slope) => setT({ slope })} />
+          <Seg size="xs" value={tg.slope} options={[{ id: 'POS', label: pol.pos }, { id: 'NEG', label: pol.neg }, ...(tg.type === 'EDGE' && dev.scope.slopes.includes('RFAL') ? [{ id: 'RFAL' as const, label: t('↕ Both') }] : [])]} onChange={(slope) => setT({ slope })} />
         </Row>
       )}
       <Row label={t('Sweep')}>
@@ -61,8 +61,8 @@ export function TriggerBody({ s, set, say }: { s: Scope; set: SetScope; say: (m:
       </Row>
       {!video && (band ? <BandLevels s={s} setT={setT} /> : <LevelSlider s={s} v={tg.level} label={t('Level')} onChange={(level) => setT({ level })} />)}
       {tg.type !== 'EDGE' && !video && <TimeCondition tg={tg} setT={setT} say={say} />}
-      <Slider label={t('Position')} value={tg.pos} min={0} max={100} step={0.5} show={`${tg.pos.toFixed(1)} %`} onChange={(pos) => setT({ pos })} />
-      <Toggle label={t('Noise reject')} on={tg.nrej} onChange={(nrej) => setT({ nrej })} />
+      <Slider label={t('Position')} off={cmdOff(dev, 'TRIG:POS')} value={tg.pos} min={0} max={100} step={0.5} show={`${tg.pos.toFixed(1)} %`} onChange={(pos) => setT({ pos })} />
+      <Toggle label={t('Noise reject')} on={tg.nrej} onChange={(nrej) => setT({ nrej })} disabled={!!cmdOff(dev, 'TRIG:EDGE:NREJ')} />
       <div className="flex gap-2">
         {!band && !video && <Trigger50 s={s} set={set} say={say} />}
         <Btn className="flex-1" title={t('Trigger mark to the middle of the screen (pretrigger 50 %)')} onClick={center}>{t('Center trigger')}</Btn>

@@ -133,7 +133,10 @@ export const isBand = (x: TrigType) => x === 'RUNT' || x === 'SLOP';
 export const TRIG_TIME = { min: 1e-9, max: 1 }; // TRIG:TIME:LOW/UPP, seconds (TriggerSettings)
 // The band level a Runt or Rise/fall trigger decides on (firmware docs/SCOPE_TRIGGERS.md): a positive runt
 // its low, a negative one its high; a rise its high, a fall its low.
-export const decidesHigh = (x: { type: TrigType; slope: 'POS' | 'NEG' }) => (x.type === 'SLOP') === (x.slope === 'POS');
+// RFAL: both edges (contract SLOPE), Edge only.
+export type Slope = 'POS' | 'NEG' | 'RFAL';
+export const slopeOf = (r: string): Slope => (['NEG', 'RFAL'] as const).find((s) => r.toUpperCase().startsWith(s)) ?? 'POS';
+export const decidesHigh = (x: { type: TrigType; slope: Slope }) => (x.type === 'SLOP') === (x.slope === 'POS');
 
 // RC servo tester: a 50 Hz square, pulse width in µs, duty = width ÷ 20 ms. The firmware keeps duty in 0.1 %
 // steps (permille), so widths move in 20 µs. Angle spans: standard 1.0–2.0 ms, wide 0.5–2.5 ms (SG90-type).
@@ -173,7 +176,8 @@ export const interleaveBlockers = (bits: number) => INTERLEAVE_BLOCKERS.filter((
 
 // The highest amplitude (V) for a shape at a frequency: the device's bands, each up to (not at) its Hz.
 // Decimals of a level shown or sent in `step`s (0.25 → 2).
-export const ampDp = (gen: GenCaps) => (String(gen.amp?.step ?? 0.1).split('.')[1] ?? '').length;
+export const stepDp = (step: number) => (String(step).split('.')[1] ?? '').length;
+export const ampDp = (gen: GenCaps) => stepDp(gen.amp?.step ?? 0.1);
 
 export function ampLimit(gen: GenCaps, shape: GenFunc, hz: number): number {
   const a = gen.ampMax;

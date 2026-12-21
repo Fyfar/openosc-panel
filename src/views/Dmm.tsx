@@ -2,7 +2,7 @@ import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { dmmBase, dmmLabel, dmmScale, funcInfo, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
-import { deviceOf, dmmFormat, dmmNativeTc, funcGroups, useDevice } from './screens';
+import { cmdOff, deviceOf, dmmFormat, dmmNativeTc, funcGroups, useDevice } from './screens';
 import { DB_TYPES, dbLevel, fmtCharge, fmtDuration, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
 import { stdDev } from '../stats';
@@ -195,13 +195,14 @@ const HOLD_LABEL = { MAN: N_('Manual'), DEL: N_('Delay'), STAB: N_('Stable'), AU
 function HoldPanel() {
   const dmm = useDev((s) => s.dmm);
   const patch = useDev((s) => s.patch);
+  const dev = useDevice(), holdOff = cmdOff(dev, 'SYST:DMM:HOLD'), relOff = cmdOff(dev, 'SYST:DMM:REL');
   return (
     <Panel title={t('Hold & Relative')}>
       <div className="space-y-3">
-        <Seg size="xs" className="w-full" value={dmm.holdMode} options={HOLD_MODES.map((h) => ({ id: h, label: t(HOLD_LABEL[h]) }))} onChange={(holdMode) => patch('dmm', { holdMode })} />
+        {!cmdOff(dev, 'SYST:DMM:HOLD:MODE') && <Seg size="xs" className="w-full" value={dmm.holdMode} options={HOLD_MODES.map((h) => ({ id: h, label: t(HOLD_LABEL[h]) }))} onChange={(holdMode) => patch('dmm', { holdMode })} />}
         <div className="grid grid-cols-2 gap-2">
-          <Btn tone="amber" active={dmm.hold} onClick={() => patch('dmm', { hold: !dmm.hold })}>{t('HOLD')}</Btn>
-          <Btn tone="neutral" active={dmm.rel} onClick={() => patch('dmm', { rel: !dmm.rel })}>REL Δ</Btn>
+          <Btn tone="amber" active={dmm.hold} disabled={!!holdOff} title={holdOff} onClick={() => patch('dmm', { hold: !dmm.hold })}>{t('HOLD')}</Btn>
+          <Btn tone="neutral" active={dmm.rel} disabled={!!relOff} title={relOff} onClick={() => patch('dmm', { rel: !dmm.rel })}>REL Δ</Btn>
         </div>
         {dmm.holdMode !== 'MAN' && <p className="text-[11px] text-muted">{dmm.holdMode === 'STAB' ? t('Device arms and captures by itself (when the reading settles).') : dmm.holdMode === 'DEL' ? t('Device arms and captures by itself (after a delay).') : t('Device arms and captures by itself (on each new stable value).')}</p>}
       </div>

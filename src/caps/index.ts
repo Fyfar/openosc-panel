@@ -1,11 +1,11 @@
 // What the connected device can do, learned once on connect: the only device knowledge outside src/caps/.
-import type { DmmFunc, Profile, Shape, TrigType } from '../device';
+import type { DmmFunc, Profile, Shape, Slope, TrigType } from '../device';
 import { t } from '../i18n';
 
 import { learnOpenosc, OPENOSC_CONNECT, openoscCaps, openoscProfile } from './openosc';
 import { contractProfile, learnContract } from './contract';
 
-export { allowOf, Refused } from './contract';
+export { allowOf, NOT_REPORTED, Refused } from './contract';
 
 // Before any connect: the views show what a ZT703S on unknown firmware offers.
 export const noDevice = () => openoscCaps('ZT703S', undefined);
@@ -64,8 +64,10 @@ export type Caps = {
     rollTb: number; // s/div: Roll (Auto, Edge, ACQ:ROLL on) from here
     vdivMv: number[]; // at the input, 1X
     probes: number[];
-    depths: number[]; // ACQ:MDEP choices, the whole budget (two channels share it)
+    depths: number[]; // ACQ:MDEP choices
+    depthShared: boolean; // a depth is the whole budget, two inputs on share it (OpenOSC); false: samples a record
     trigTypes: Exclude<TrigType, 'VID'>[];
+    slopes: Slope[]; // Edge slope choices
     interleave: boolean;
     interleaveNote: Msg;
     frames: boolean; // WAV:FRAM? both channels from one capture, WAV:POIN:MODE PEAK, WAV:MEAS?, MMEM
@@ -91,6 +93,7 @@ export type Caps = {
     ampMax: { shapes: Partial<Record<string, Steps>>; rest: number } | null; // 'amp' level: the top V, [Hz, V] under that Hz
     amp: { min: number; step: number; note: Msg } | null; // 'amp' level: its lowest V, its step, the line under it ({cap}: the top)
     dacTopV: number | null; // 'dac' level: the output at code 4095, unloaded
+    offset: { min: number; max: number; step: number } | null; // SOUR:VOLT:OFFS in V (contract GENOFF)
     arb: { minPts: number; maxPts: number; maxRate: number } | null;
     arbNote: Msg | null;
   } | null;

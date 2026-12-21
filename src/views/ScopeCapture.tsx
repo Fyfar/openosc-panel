@@ -3,7 +3,7 @@
 import { clsx } from 'clsx';
 import { ChevronRight, Play, Square, StepForward } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef } from 'react';
-import { ch2Off, deviceOf, stepAt, timebaseSteps, useDevice, vdivSteps } from './screens';
+import { ch2Off, cmdOff, deviceOf, stepAt, timebaseSteps, useDevice, vdivSteps } from './screens';
 import { clamp, fmtTime } from '../format';
 import * as io from '../io';
 import { patchCh, useDev, type ScopeFold } from '../store';
@@ -87,8 +87,8 @@ export function ChannelSwitch({ i }: { i: 0 | 1 }) {
 }
 
 export function Coupling({ i }: { i: 0 | 1 }) {
-  const c = useDev((st) => st.scope.ch[i]);
-  return <Seg size="xs" value={c.coup} options={[{ id: 'DC', label: 'DC', disabled: !c.on }, { id: 'AC', label: 'AC', disabled: !c.on }]} onChange={(coup) => patchCh(i, { coup })} />;
+  const c = useDev((st) => st.scope.ch[i]), off = !c.on || !!cmdOff(useDevice(), 'CHAN1:COUP');
+  return <Seg size="xs" value={c.coup} options={[{ id: 'DC', label: 'DC', disabled: off }, { id: 'AC', label: 'AC', disabled: off }]} onChange={(coup) => patchCh(i, { coup })} />;
 }
 
 export function HorizontalFold() {
@@ -99,7 +99,7 @@ export function HorizontalFold() {
     <Fold title={t('Horizontal')} summary={`${fmtTime(tb)}/div · ${fmtTime(s.hoff)}`} {...useFold('hor')}>
       <div className="space-y-3">
         <Stepper label={t('Time/div')} value={stepAt(steps, tb)} count={steps.length} display={fmtTime(tb)} onChange={(k) => setScope({ tb: steps[k] })} />
-        <Slider label={t('Offset')} value={s.hoff / tb} min={-5} max={5} step={0.1} show={fmtTime(s.hoff)} onChange={(d) => setScope({ hoff: d * tb })} />
+        <Slider label={t('Offset')} off={cmdOff(dev, 'TIM:OFFS')} value={s.hoff / tb} min={-5} max={5} step={0.1} show={fmtTime(s.hoff)} onChange={(d) => setScope({ hoff: d * tb })} />
       </div>
     </Fold>
   );

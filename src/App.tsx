@@ -11,7 +11,7 @@ import * as io from './io';
 import { choicesAt, here, linksAt, onModule, wsAddress } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
 import { set, setWorkspace, THEMES, unsavedData, useDev } from './store';
-import { boardLabel, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
+import { boardLabel, cmdOff, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
 import { setTheme } from './theme';
 import { Btn, Menu, MenuItem, Modal, Seg, Toggle } from './ui';
 import { FilesDialog } from './views/Files';
@@ -130,6 +130,7 @@ function Header() {
   const ref = useRef<HTMLElement>(null);
   useHeaderFit(ref);
   const keys = remote ? t('Keys locked') : t('Keys unlocked');
+  const dev = useDevice(), remOff = cmdOff(dev, 'SYST:REM'), shotOff = cmdOff(dev, 'DISP:DATA?');
 
   return (
     <header ref={ref} className="group/hdr flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-panel px-4 py-2">
@@ -154,10 +155,10 @@ function Header() {
           <ShieldAlert size={13} /> <span className="whitespace-nowrap group-data-[fit6]/hdr:hidden">{t('Not isolated')}</span>
         </span>
         <LinkStatus />
-        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={`${keys} · ${t('SYST:REM — lock the device keys')}`}>
+        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} disabled={!!remOff} onClick={() => void io.setRemote(!remote)} title={remOff ?? `${keys} · ${t('SYST:REM — lock the device keys')}`}>
           {remote ? <Lock size={13} /> : <LockOpen size={13} />}<span className="group-data-[fit3]/hdr:hidden">{keys}</span>
         </Btn>
-        <Btn onClick={() => set({ shot: true })} title={t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>
+        <Btn onClick={() => set({ shot: true })} disabled={!!shotOff} title={shotOff ?? t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>
         <Btn active={con} onClick={() => set({ console: !con })} title={t('SCPI console')}><SquareTerminal size={14} /></Btn>
         <LanguagePicker />
         <ThemePicker />

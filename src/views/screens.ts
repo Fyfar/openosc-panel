@@ -5,7 +5,7 @@ import { fmtHz } from '../format';
 import { decOptions, decProtocols, type DecField } from '../decoder';
 import { N_, t } from '../i18n';
 import { MEAS_MAX, MEAS_PICKS, useDev, type MeasPick, type State } from '../store';
-import { msgText, need, type Caps, type Feature } from '../caps';
+import { allowOf, msgText, need, NOT_REPORTED, type Caps, type Feature } from '../caps';
 import { derivedOff, modeOff, twoInputs } from '../caps/derive';
 
 // The connected device as the views see it.
@@ -49,7 +49,14 @@ export const timebaseSteps = (d: Device, xy: boolean) => (xy ? d.scope.timebases
 // A value's place in its step list; one off the list (the meter's 200 ms knob under X-Y) sits where it would go, so a step
 // down lands on the nearest step below it.
 export const stepAt = (steps: number[], v: number) => (steps.includes(v) ? steps.indexOf(v) : steps.filter((x) => x < v).length);
-export const memDepths = (d: Device, ch: Ch) => d.scope.depths.map((x) => (ch[0].on && ch[1].on ? x / 2 : x));
+export const memDepths = (d: Device, ch: Ch) => d.scope.depths.map((x) => (d.scope.depthShared && ch[0].on && ch[1].on ? x / 2 : x));
+// A control whose command the device doesn't list (COMMANDS.md): off, with the reason. OpenOSC lists none: all on.
+const allows = new WeakMap<string[], (line: string) => boolean>();
+export function cmdOff(d: Device, cmd: string): string | undefined {
+  if (!d.commands) return undefined;
+  if (!allows.has(d.commands)) allows.set(d.commands, allowOf(d.commands));
+  return allows.get(d.commands)!(cmd) ? undefined : msgText(NOT_REPORTED)!;
+}
 export const genHalved = (d: Device, g: Gen) => !!d.gen && genHalvesScope(d.gen, g);
 export const samplesShown = (d: Device) => d.scope.mean;
 export const overviewShown = (d: Device) => d.scope.frames;

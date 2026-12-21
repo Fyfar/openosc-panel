@@ -144,7 +144,7 @@ const scopeOf = (model: Model, m: Board, fw: string | undefined, has: Has): Caps
   xyMaxTb: 100e-3, // firmware trace_move.hpp MaximumTimebaseNs: Roll starts above
   vdivMv: VDIV_MV,
   probes: probesFor(fw),
-  depths: m.depths,
+  depths: m.depths, depthShared: true, slopes: ['POS', 'NEG'],
   trigTypes: has('qualTrig') ? TRIG_TYPES.map((x) => x.id) : ['EDGE'],
   interleave: m.interleave,
   interleaveNote: interleaveNote(model, m),
@@ -180,7 +180,7 @@ function genOf(model: Model, m: Board, fw: string | undefined): Caps['gen'] {
       rest: 5,
     } : null,
     amp: m.amplitude ? { min: 0, step: 0.1, note: msg(N_('Nominal module amplitude, not measured. Up to {cap} V for this shape and frequency.')) } : null,
-    dacTopV: m.levels ? 2.6 : null, // ZT703S codes 0–4095 unloaded, owner bench 2026-12-13
+    offset: null, dacTopV: m.levels ? 2.6 : null, // ZT703S codes 0–4095 unloaded, owner bench 2026-12-13
     arb: fwHas(fw, 'v022') ? m.arb : null, // AWG over SCPI from the 0.22 level
     arbNote: module ? msg(N_('ZT706S: AWG has not run on hardware upstream yet; levels are nominal.')) : null,
   };

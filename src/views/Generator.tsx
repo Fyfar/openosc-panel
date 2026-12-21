@@ -1,8 +1,8 @@
 import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ampDp, ampLimit, angleWidth, genLabel, HALVED_NOTE, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, widthAngle, type ServoSpan, type Shape } from '../device';
-import { fixedLevelLabel, fixedLevelNote, genHalved, genSpec, levelPanel, shapeOff, useDevice, type Device } from './screens';
+import { ampDp, ampLimit, stepDp, angleWidth, genLabel, HALVED_NOTE, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, widthAngle, type ServoSpan, type Shape } from '../device';
+import { cmdOff, fixedLevelLabel, fixedLevelNote, genHalved, genSpec, levelPanel, shapeOff, useDevice, type Device } from './screens';
 import { clamp, fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { t } from '../i18n';
 import { useDev, type State } from '../store';
@@ -118,11 +118,14 @@ export function Generator() {
 
         {g.shape === 'SQU' && <SquarePanel g={g} dev={dev} set={set} />}
         {level === 'dac' ? <LevelPanel g={g} set={set} /> : level === 'amp' ? <AmplitudePanel g={g} set={set} /> : <LogicLevelPanel dev={dev} />}
+        {spec.offset && <OffsetPanel g={g} o={spec.offset} set={set} />}
         <ServoPanel g={g} set={set} />
 
-        <Panel title={t('Power-on')}>
-          <Toggle label={t('Restore output at power-on')} on={g.startup} onChange={(startup) => set({ startup })} />
-        </Panel>
+        {!cmdOff(dev, 'OUTP:STAR') && (
+          <Panel title={t('Power-on')}>
+            <Toggle label={t('Restore output at power-on')} on={g.startup} onChange={(startup) => set({ startup })} />
+          </Panel>
+        )}
       </aside>
     </div>
   );
@@ -312,6 +315,16 @@ function AmplitudePanel({ g, set }: { g: Gen; set: SetGen }) {
           {a && t(a.note.text, { cap: cap.toFixed(dp) })}
         </p>
       </div>
+    </Panel>
+  );
+}
+
+// SOUR:VOLT:OFFS (contract GENOFF).
+function OffsetPanel({ g, o, set }: { g: Gen; o: { min: number; max: number; step: number }; set: SetGen }) {
+  const dp = stepDp(o.step);
+  return (
+    <Panel title={t('DC offset')}>
+      <Slider label={t('DC offset')} value={g.offset} min={o.min} max={o.max} step={o.step} show={`${g.offset.toFixed(dp)} V`} onChange={(v) => set({ offset: +v.toFixed(dp) })} />
     </Panel>
   );
 }

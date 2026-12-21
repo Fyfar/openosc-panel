@@ -6,7 +6,7 @@ import { nums, parseCaps, words, type Fields } from './fields';
 import type { Caps, GenCaps, Link, Msg } from '.';
 
 const msg = (text: string, values?: Msg['values']): Msg => ({ text, values });
-const NOT_REPORTED = msg(N_("Not reported by this device's firmware"));
+export const NOT_REPORTED = msg(N_("Not reported by this device's firmware"));
 
 // A device the panel can't drive: the connect fails with this text.
 export class Refused extends Error {
@@ -71,7 +71,8 @@ function range(v: string | undefined): { min: number; max: number; step: number 
 const GEN_SHAPES: Shape[] = ['SIN', 'SQU', 'TRI', 'RAMP'];
 
 // GENF `<shape>:<min Hz>..<max Hz>` items.
-function genOf(f: Fields): Caps['gen'] {
+// GENF: each shape's top frequency, and the lowest any of them takes.
+function shapesOf(f: Fields) {
   const maxHz: Record<Shape, number> = { SIN: 0, SQU: 0, TRI: 0, HALF: 0, POS: 0, RAMP: 0 };
   let minHz = Infinity;
   for (const item of f.GENF ?? []) {
@@ -80,6 +81,11 @@ function genOf(f: Fields): Caps['gen'] {
     maxHz[shape as Shape] = hi;
     minHz = Math.min(minHz, lo);
   }
+  return { maxHz, minHz };
+}
+
+function genOf(f: Fields): Caps['gen'] {
+  const { maxHz, minHz } = shapesOf(f);
   if (!Number.isFinite(minHz)) return null;
   const level = range(f.GENLEV?.[0]);
   return {
@@ -91,7 +97,7 @@ function genOf(f: Fields): Caps['gen'] {
     ack: false, settleS: 0, halvesScope: false, sineByAmp: null,
     ampMax: level ? { shapes: {}, rest: level.max } : null,
     amp: level ? { min: level.min, step: level.step, note: msg(N_('Volts peak to peak, up to {cap} V.')) } : null,
-    dacTopV: null, arb: null, arbNote: null,
+    dacTopV: null, arb: null, arbNote: null, offset: range(f.GENOFF?.[0]),
   };
 }
 
@@ -139,7 +145,7 @@ export function contractCaps(idn: { maker: string; model: string; fw: string }, 
       timebases, xyMaxTb: timebases.filter((tb) => tb < rollTb).at(-1) ?? timebases[0], rollTb,
       vdivMv: vdiv.map((v) => +(v * 1000).toPrecision(6)),
       probes: f.PROBE ? nums(f, 'PROBE') : [1],
-      depths: nums(f, 'DEPTH'),
+      depths: nums(f, 'DEPTH'), depthShared: false, slopes: f.SLOPE ? words(f, 'SLOPE', ['POS', 'NEG', 'RFAL'] as const) : ['POS', 'NEG'],
       trigTypes: ['EDGE', ...TRIG_TYPES.map((x) => x.id).filter((id) => (trig as string[]).includes(id))],
       interleave: false, interleaveNote: NOT_REPORTED,
       frames: true, preview: false, grouped: false, mean: false, view: false, swap: false, calibration: false,

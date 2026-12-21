@@ -12,6 +12,7 @@ import { bodeSweep } from '../src/io/bode.ts';
 import { scopeData } from '../src/io/scopeData.ts';
 import { useDev } from '../src/store.ts';
 import { contractCaps, contractCommands, headerOf } from '../src/caps/contract.ts';
+import { cmdOff, memDepths } from '../src/views/screens.ts';
 import { parseCaps } from '../src/caps/fields.ts';
 import { enc, fakePort, fakeSerial, until, type Answer } from './fake-device.mts';
 
@@ -22,6 +23,11 @@ const FULL = 'MODEL=SC2X,CHAN=2,TIMEBASE=5e-9..50,VDIV=0.01..10,PROBE=1;10;100,C
   'DMMF=VDC;VAC;RES;CONT;DIOD;CAP;ADC;AAC;MVDC;MVAC;MADC;MAAC;TEMP,DMMX=RANG;HOLD;REL,MODE=1,' +
   'GENF=SIN:1..1e6;SQU:1..1e6;TRI:1..1e5;RAMP:1..1e5,DUTY=1..99:1,GENLEV=0..5:0.1,GENOFF=-2.5..2.5:0.1,REM=1';
 const BASIC = 'CHAN=2,TIMEBASE=5e-9..50,VDIV=0.01..10,DATA=WIN';
+// hantek2xx2-fw's own line (2D72, src/scpi.rs, 2026-12-20): no DEPTH, HPOS, NREJ or RANG.
+const HANTEK = 'MODEL=2D72,FW=0.1.0,CHAN=2,GEN=AWG,DATA=WIN;SHOT;MEAS;WAVE;ENV;FRAM;SPEC,CODES=25,TIMEBASE=5e-9..500,' +
+  'VDIV=0.01;0.02;0.05;0.1;0.2;0.5;1;2;5;10,PROBE=1;10;100;1000,COUP=DC;AC;GND,BWL=20M,SLOPE=POS;NEG;RFAL,ROLL=0.1,REM=1,' +
+  'TRIGREC=FIXED,TRIG=FORCE,SCOPE=AUTO;HOFF,DMMF=VDC;VAC;RES;CONT;DIOD;CAP;ADC;AAC;MVDC;MADC;MAAC,DMMX=HOLD;REL,MODE=1,' +
+  'GENF=SIN:1..2.5e7;SQU:1..1e7;RAMP:1..1e6,DUTY=0..100:1,GENLEV=0..5:0.002,GENOFF=-2.5..2.5:0.001';
 
 // --- a level's decimals are its step's own: 0.25 V steps send 0.25, not 0.3
 {
@@ -116,7 +122,7 @@ function contractDevice(k: Knobs) {
     set[key] = arg;
     return null;
   });
-  return { ...port, unlisted };
+  return { ...port, unlisted, set }; // set: the device's own settings, as the user changes them on it
 }
 
 async function session(k: Partial<Knobs>, run: (d: ReturnType<typeof contractDevice>) => Promise<void>) {
@@ -246,9 +252,34 @@ await session({ sine: true }, async (d) => {
 await session({}, async (d) => {
   await until(() => d.written.includes('SOUR:FUNC?'), 'the generator read at connect');
   await sleep(300); // its reply applied, as before a user's edit
-  get().patch('gen', { shape: 'SQU', freq: 1000, amp: 2.5, out: true });
+  get().patch('gen', { shape: 'SQU', freq: 1000, amp: 2.5, offset: -1.2, out: true });
   await until(() => d.written.includes('OUTP ON'), 'generator edits sent', 3000);
-  for (const c of ['SOUR:FUNC SQUare', 'SOUR:FREQ 1000', 'SOUR:VOLT 2.5', 'OUTP ON']) assert.ok(d.written.includes(c), `sent ${c}`);
+  for (const c of ['SOUR:FUNC SQUare', 'SOUR:FREQ 1000', 'SOUR:VOLT 2.5', 'SOUR:VOLT:OFFS -1.2', 'OUTP ON']) assert.ok(d.written.includes(c), `sent ${c}`);
+  await until(() => d.written.filter((c) => c === 'SOUR:VOLT:OFFS?').length > 1, 'the offset read back');
+  await sleep(100);
+  assert.equal(get().gen.offset, -1.2, 'GENOFF: the offset read back');
+});
+
+// --- hantek2xx2-fw's own SYST:CAP?: connects, draws, sweeps Bode with no DEPTH list, and every control whose command
+// it doesn't list is off; RFAL is read as it is
+await session({ cap: HANTEK, sine: true }, async (d) => {
+  const c = get().caps;
+  assert.equal(get().link, 'connected', 'the 2D72 connects');
+  assert.equal(c.board, '2D72', 'its label');
+  assert.deepEqual(c.scope.slopes, ['POS', 'NEG', 'RFAL'], 'both edges offered');
+  assert.deepEqual(memDepths(c, get().scope.ch), [], 'no depth to pick');
+  assert.deepEqual(['TRIG:POS', 'TRIG:EDGE:NREJ', 'OUTP:STAR', 'SYST:DMM:HOLD:MODE', 'ACQ:ROLL', 'TIM:OFFS', 'SYST:REM', 'DISP:DATA?', 'TFORce', 'AUToscale']
+    .map((x) => !!cmdOff(c, x)), [true, true, true, true, false, false, false, false, false, false], 'off: what it lacks; on: what it lists');
+  await until(() => scopeData.frames.length === 2, 'two inputs drawn');
+  d.set[headerOf('TRIG:EDGE:SLOP')] = 'RFAL'; // set on the device
+  await until(() => get().scope.trig.slope === 'RFAL', 'RFAL read as it is, not as POS', 4000);
+  useDev.getState().patch('bode', { start: 1000, stop: 10_000, ppd: 1 });
+  const at = d.written.length;
+  await bodeSweep();
+  assert.equal(get().error, null, 'no sweep error');
+  assert.equal(get().bode.points.length, 2, 'two points');
+  assert.ok(!d.written.slice(at).some((x) => x.startsWith('ACQ:MDEP')), 'no depth sent: none listed');
+  assert.ok(d.written.slice(at).includes('TRIG:EDGE:SLOP RFAL'), 'the slope restored after the sweep as it was');
 });
 
 // --- Remote: a screenshot unlocks for the picture and locks again; closing the port unlocks
