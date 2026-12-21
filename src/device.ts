@@ -269,6 +269,7 @@ const DMM_FUNCS: { id: DmmFunc; label: string; short: string; base: string; dp?:
   { id: 'LOOP', label: N_('4-20 mA Loop'), short: '4-20', base: 'A' },
 ];
 export const funcInfo = (id: DmmFunc) => DMM_FUNCS.find((x) => x.id === id)!;
+export const DMM_FUNC_IDS = DMM_FUNCS.map((x) => x.id);
 
 export const HOLD_MODES = ['MAN', 'DEL', 'STAB', 'AUTO'] as const;
 export type HoldMode = (typeof HOLD_MODES)[number];

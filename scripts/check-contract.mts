@@ -1,0 +1,158 @@
+// A device on other firmware, described by its SYST:CAP? alone (COMMANDS.md): the panel connects to a fake that
+// answers exactly as COMMANDS.md says, reads captures in windows placed by each WAV:FRAM? header, never sends a line
+// the contract doesn't list for the reported fields, and refuses a device that doesn't describe itself.
+// Run: `npm run check`.
+import { assert, passed } from './assert.mts';
+import { readFileSync } from 'node:fs';
+import { sleep } from '../src/link.ts';
+import { connect, disconnect } from '../src/io/index.ts';
+import { scopeData } from '../src/io/scopeData.ts';
+import { useDev } from '../src/store.ts';
+import { contractCaps, contractCommands, headerOf } from '../src/caps/contract.ts';
+import { parseCaps } from '../src/caps/fields.ts';
+import { enc, fakePort, fakeSerial, until, type Answer } from './fake-device.mts';
+
+const get = useDev.getState;
+const IDN = 'ACME,SC2,1234,1.0.3';
+const FULL = 'MODEL=SC2X,CHAN=2,TIMEBASE=5e-9..50,VDIV=0.01..10,PROBE=1;10;100,COUP=DC;AC;GND,DEPTH=3072,ROLL=0.1,' +
+  'SLOPE=POS;NEG;RFAL,TRIG=NREJ;FORCE;PULS;RUNT;SLOP,DATA=WIN;MEAS;SHOT,SCOPE=AUTO;HPOS;HOFF;FCNT,' +
+  'DMMF=VDC;VAC;RES;CONT;DIOD;CAP;ADC;AAC;MVDC;MVAC;MADC;MAAC;TEMP,DMMX=RANG;HOLD;REL,MODE=1,' +
+  'GENF=SIN:1..1e6;SQU:1..1e6;TRI:1..1e5;RAMP:1..1e5,DUTY=1..99:1,GENLEV=0..5:0.1,GENOFF=-2.5..2.5:0.1,REM=1';
+const BASIC = 'CHAN=2,TIMEBASE=5e-9..50,VDIV=0.01..10,DATA=WIN';
+
+// --- COMMANDS.md lists every command a fully described device may hear
+{
+  const doc = readFileSync(new URL('../COMMANDS.md', import.meta.url), 'utf8').toUpperCase();
+  // A setting's query is its command with `?` ("Each has its query").
+  const listed = (c: string) => doc.includes(`\`${c.toUpperCase()}`) || (c.endsWith('?') && [' ', '`'].some((e) => doc.includes(`\`${c.slice(0, -1).toUpperCase()}${e}`)));
+  for (const c of contractCommands(parseCaps(FULL))) assert.ok(listed(c), `COMMANDS.md lists ${c}`);
+}
+
+// --- the record from the fields
+{
+  const c = contractCaps({ maker: 'ACME', model: 'SC2', fw: '1.0.3' }, FULL);
+  assert.equal(c.board, 'SC2X', 'MODEL is the label');
+  assert.deepEqual(c.scope.trigTypes, ['EDGE', 'PULS', 'RUNT', 'SLOP'], 'trigger types from TRIG');
+  assert.equal(c.scope.rollTb, 0.1, 'Roll from ROLL');
+  assert.deepEqual(c.scope.probes, [1, 10, 100], 'probes from PROBE');
+  assert.equal(c.scope.held, false, 'no held record');
+  assert.equal(c.session.both, false, 'MODE=1: one instrument at a time');
+  assert.equal(c.gen?.maxHz.SIN, 1e6, 'sine up to 1 MHz');
+  assert.equal(c.gen?.level, 'amp', 'GENLEV: a settable level');
+  const b = contractCaps({ maker: 'ACME', model: 'SC2', fw: '1.0.3' }, BASIC);
+  assert.equal(b.board, 'SC2', 'no MODEL: the *IDN? model');
+  assert.deepEqual(b.scope.probes, [1], 'no PROBE: 1X only');
+  assert.equal(b.gen, null, 'no GENF: no generator');
+  assert.equal(b.dmm, null, 'no DMMF: no meter');
+  assert.equal(b.session.both, true, 'no MODE: scope and meter at once');
+  assert.ok(!b.commands!.some((x) => /TIM:OFFS|TRIG:POS|SYST:REM|ACQ:/.test(x)), 'nothing optional it did not report');
+}
+
+// The fake: a capture of `record` samples per input `interval` apart, a 1 kHz square on CH1, a triangle on CH2,
+// triggered at its middle. Window, points and mode stay as sent. `grow`: the capture comes in parts.
+type Knobs = { cap: string; record: number; interval: number; triggered: boolean; grow: number; nanEvery: number };
+function contractDevice(k: Knobs) {
+  const allowed = new Set(contractCommands(parseCaps(k.cap)).map(headerOf));
+  const unlisted: string[] = [], errors: string[] = [];
+  const set: Record<string, string> = Object.fromEntries(Object.entries({
+    'CHAN<n>:DISP': '1', 'CHAN<n>:SCAL': '1', 'CHAN<n>:OFFS': '0', 'TIM:SCAL': '1e-4', 'TRIG:EDGE:SOUR': 'CHAN1',
+    'TRIG:EDGE:SLOP': 'POS', 'TRIG:EDGE:LEV': '0', 'TRIG:SWE': 'AUTO', 'SYST:MODE': 'SCOP', 'SYST:REM': '0', 'CHAN<n>:PROB': '1', 'TRIG:POS': '50',
+  }).map(([key, v]) => [headerOf(key), v])); // keyed as headerOf writes them
+  const w = { star: 1, stop: 3072, poin: 0, peak: false };
+  let seq = 1, samples = k.grow ? k.grow : k.record, reads = 0;
+  const value = (ch: number, i: number) => (ch === 0 ? (Math.floor((i * k.interval) / 5e-4) % 2 ? 200 : 56) : 56 + (i % 144));
+  function frame(): Answer {
+    if (k.nanEvery && ++reads % k.nanEvery === 0) return 'NAN';
+    const first = w.star - 1, end = Math.min(w.stop, samples);
+    if (first >= samples) return 'NAN';
+    const n = end - first, stride = w.poin && n > w.poin ? Math.ceil(n / w.poin) : 1, peak = w.peak;
+    const pts = Math.ceil(n / stride), trig = k.triggered ? Math.floor((k.record - 1) / 2) : 0;
+    const xorig = (first - trig) * k.interval;
+    const chans = [0, 1].filter((c) => set[`CHAN<N>:DISP#${c}`] !== '0');
+    const body: number[] = [];
+    const lines = [`${seq},${chans.length},${samples},${k.interval},${k.record}`];
+    for (const ch of chans) {
+      lines.push(`CHAN${ch + 1},0,${peak ? 1 : 0},${pts},1,${k.interval * stride},${xorig},0,0.04,0,128`);
+      for (let p = 0; p < pts; p++) {
+        const a = first + p * stride, b = Math.min(end, a + stride), v = Array.from({ length: b - a }, (_, j) => value(ch, a + j));
+        body.push(...(peak ? [Math.min(...v), Math.max(...v)] : [v[0]]));
+      }
+    }
+    if (k.grow && samples < k.record) samples = Math.min(k.record, samples + k.grow);
+    else { seq++; if (k.grow) samples = k.grow; }
+    const bytes = Uint8Array.from([...enc.encode(lines.join('\n') + '\n'), ...body]), len = String(bytes.length);
+    return Uint8Array.from([...enc.encode(`#${len.length}${len}`), ...bytes, 10]);
+  }
+  const port = fakePort((c) => {
+    const [h, arg = ''] = c.split(/ (.*)/), head = headerOf(c), ch = /^CHAN([12])/.exec(c)?.[1];
+    if (!allowed.has(head)) { unlisted.push(c); errors.push('-113,"Undefined header"'); return c.includes('?') ? 'NAN' : null; }
+    if (c === '*IDN?') return IDN;
+    if (c === 'SYST:CAP?') return k.cap;
+    if (c === 'SYST:ERR?') return errors.shift() ?? '0,"No error"';
+    if (c === '*CLS') { errors.length = 0; return null; }
+    if (c === 'WAV:FRAM?') return frame();
+    if (c === 'TRIG:STAT?') return k.triggered ? 'TD' : 'AUTO';
+    if (c === 'SYST:DMM:RES?') return `0,1.2345,0,0,0,2,1,0,0,${seq}`;
+    if (h === 'WAV:STAR') { w.star = +arg; return null; }
+    if (h === 'WAV:STOP') { w.stop = +arg; return null; }
+    if (h === 'WAV:POIN') { w.poin = +arg; return null; }
+    if (h === 'WAV:POIN:MODE') { w.peak = arg === 'PEAK'; return null; }
+    const key = head.replace(/\?$/, '') + (ch ? `#${+ch - 1}` : ''), base = head.replace(/\?$/, '');
+    if (c.includes('?')) return set[key] ?? set[base] ?? '0';
+    set[key] = arg;
+    return null;
+  });
+  return { ...port, unlisted };
+}
+
+async function session(k: Partial<Knobs>, run: (d: ReturnType<typeof contractDevice>) => Promise<void>) {
+  const d = contractDevice({ cap: FULL, record: 3072, interval: 1e-6, triggered: true, grow: 0, nanEvery: 0, ...k });
+  fakeSerial(d.port);
+  useDev.setState({ mode: 'scope', link: 'disconnected', error: null });
+  await connect();
+  try { await run(d); } finally { await disconnect(); }
+  assert.deepEqual(d.unlisted, [], 'the device heard nothing COMMANDS.md does not list for its fields');
+}
+
+// --- connect and read: the whole capture first, then the screen's window around the trigger
+await session({}, async (d) => {
+  assert.equal(get().link, 'connected', 'a described device connects');
+  assert.equal(get().caps.board, 'SC2X', 'its label');
+  await until(() => scopeData.frames.length === 2, 'two inputs drawn');
+  await sleep(200);
+  const stars = d.written.filter((c) => c.startsWith('WAV:STAR')).map((c) => +c.split(' ')[1]);
+  assert.equal(stars[0], 1, 'the first read starts at the first sample');
+  // 100 µs/div at 1 µs: 1000 samples on screen, the trigger (sample 1535) at its middle.
+  assert.ok(stars.includes(1036), `then the screen's window: STAR 1036 (${stars.join(' ')})`);
+  const f = scopeData.frames[0];
+  assert.equal(f.win?.interval, 1e-6, 'the interval from the header');
+  assert.equal(get().scopeStatus.srate, 1e6, 'the sample rate from the header');
+  assert.ok(f.volts.length <= 1024, 'no more points than asked');
+});
+
+// --- nothing new: NAN is not an error, the loop goes on
+await session({ nanEvery: 2 }, async () => {
+  const before = get().errors;
+  await until(() => scopeData.frames.length === 2, 'drawn between NAN replies');
+  await sleep(300);
+  assert.equal(get().errors, before, 'NAN from WAV:FRAM? counts no error');
+});
+
+// --- a capture that grows under one sequence: history keeps it once, whole
+await session({ cap: BASIC, grow: 1024, triggered: false }, async () => {
+  await until(() => scopeData.frames.length === 2, 'parts drawn');
+  await sleep(400);
+  assert.equal(get().link, 'connected', 'still connected');
+});
+
+// --- refusals: the port closes and the message names what is missing
+for (const [cap, says] of [['', 'SYST:CAP?'], ['CHAN=2,VDIV=0.01..10,DATA=WIN', 'TIMEBASE'], ['CHAN=2,TIMEBASE=1e-3..1,VDIV=1', 'DATA=WIN']] as const) {
+  const d = contractDevice({ cap: cap || 'X', record: 3072, interval: 1e-6, triggered: true, grow: 0, nanEvery: 0 });
+  fakeSerial(d.port);
+  useDev.setState({ link: 'disconnected', error: null });
+  await connect();
+  assert.equal(get().link, 'disconnected', `refused: ${says}`);
+  assert.ok(String(get().error ?? '').includes(says), `the message names ${says}: ${get().error}`);
+}
+
+passed('check-contract');

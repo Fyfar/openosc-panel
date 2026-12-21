@@ -178,7 +178,7 @@ FakeWS.meter = (cmd) => {
   if (cmd.startsWith('SYST:MODE ')) {
     if (meter.never) return null;
     meter.busyUntil = performance.now() + 200;
-    setTimeout(() => { meter.profile = cmd.endsWith('SCOPe') ? 'DS1052' : 'XDM1041'; }, 200);
+    setTimeout(() => { meter.profile = cmd.endsWith('SCOP') ? 'DS1052' : 'XDM1041'; }, 200);
     return null;
   }
   if (cmd.startsWith('*ESE ')) meter.ese = cmd.slice(5);

@@ -1,8 +1,11 @@
 // What the connected device can do, learned once on connect: the only device knowledge outside src/caps/.
-import type { Profile, Shape, TrigType } from '../device';
+import type { DmmFunc, Profile, Shape, TrigType } from '../device';
 import { t } from '../i18n';
 
 import { learnOpenosc, OPENOSC_CONNECT, openoscCaps, openoscProfile } from './openosc';
+import { contractProfile, learnContract } from './contract';
+
+export { allowOf, Refused } from './contract';
 
 // Before any connect: the views show what a ZT703S on unknown firmware offers.
 export const noDevice = () => openoscCaps('ZT703S', undefined);
@@ -17,11 +20,16 @@ export type Link = {
   identify(tries?: number): Promise<unknown>;
 };
 
-// Once per connect and reconnect, after *IDN?, before the panel opens.
-export const learnCaps = (link: Link, idn: { fw: string } | null) => learnOpenosc(link, idn?.fw);
+// Once per connect and reconnect, after *IDN?, before the panel opens: OpenOSC by its maker, any other device by
+// its SYST:CAP? alone (throws Refused when that doesn't describe a device the panel can drive).
+export function learnCaps(link: Link, idn: string): Promise<Caps> {
+  const [maker = '', model = '', , fw = ''] = idn.split(',').map((x) => x.trim());
+  return maker === 'OpenOSC' ? learnOpenosc(link, fw || undefined) : learnContract(link, { maker, model, fw });
+}
 
 // The profile the unprefixed commands follow, null when the reply names none. idn: an *IDN? reply already in hand.
-export const readProfile = (link: Link, c: Caps, idn?: string): Promise<Profile | null> => openoscProfile(link, c, idn);
+export const readProfile = (link: Link, c: Caps, idn?: string): Promise<Profile | null> =>
+  c.commands ? contractProfile(link, c) : openoscProfile(link, c, idn);
 
 // Trigger types beyond Edge (TRIG:MODE and its settings).
 export const qualTrig = (c: Caps) => c.scope.trigTypes.length > 1;
@@ -61,6 +69,7 @@ export type Caps = {
     interleave: boolean;
     interleaveNote: Msg;
     frames: boolean; // WAV:FRAM? both channels from one capture, WAV:POIN:MODE PEAK, WAV:MEAS?, MMEM
+    held: boolean; // the device keeps the record it sent for more reads (WAV:PRE?, WAV:DATA?, WAV:SEQ?, WAV:SNAP); false: every WAV:FRAM? stands alone, placed by its header
     preview: boolean; // WAV:VIEW?
     grouped: boolean; // ACQ:STAT? / ACQ:SETT?
     mean: boolean; // WAV:POIN:MODE MEAN, DISP:CONT REDUCTION
@@ -92,16 +101,19 @@ export type Caps = {
     valueText: boolean; // R and C with each value's own prefix
     loop: boolean; // CONF:LOOP
     warn: boolean; // SYST:DMM:CONT? WARN*
+    funcs: DmmFunc[]; // the functions it offers
   } | null;
   session: {
     oneSession: boolean; // a mode switch keeps the USB port (no re-enumeration)
     par: boolean; // SYST:PAR?
     prof: boolean; // SYST:PROF?
+    both: boolean; // scope and meter answer at once: no SYST:MODE, no profile to follow
   };
   decoder: { setup: boolean; protocols: string[]; irRc: boolean } | null;
   files: boolean; // MMEM: the meter's own files
   signal: boolean; // SYST:WIRE:RSSI?
   buzzer: boolean; // SYST:WIRE:BUZZ
   tone: boolean; // WAV:TONE?
+  commands: string[] | null; // all the device may hear (Link.allow, COMMANDS.md); null: OpenOSC, everything
   why: Partial<Record<Feature, Msg>>;
 };

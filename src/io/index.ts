@@ -3,7 +3,7 @@
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
 import { LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
-import { learnCaps, readProfile } from '../caps';
+import { allowOf, learnCaps, msgText, readProfile, Refused } from '../caps';
 import { modeOff } from '../caps/derive';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
@@ -124,12 +124,14 @@ async function openWireless(open: () => Promise<Transport>, probe = true) {
 
 async function handshake(probe: boolean) {
   const idn = await link.identify();
-  if (!idn) { await link.close(); throw new Error(t('No OpenOSC reply to *IDN?')); }
+  if (!idn) { await link.close(); throw new Error(t('No reply to *IDN?')); }
+  if (probe) await probeBoard(idn);
   link.onClose = onLinkClosed;
-  // par: read again before a switch that needs it (SYST:PAR?), never at connect.
+  link.allow = get().caps.commands ? allowOf(get().caps.commands!) : null;
+  // par: read again before a switch that needs it (SYST:PAR?), never at connect; a device serving scope and meter at
+  // once is always parallel.
   link.swapped = false;
-  set({ ...identity(idn), via: link.kind, par: false, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null });
-  if (probe) await probeBoard();
+  set({ ...identity(idn), via: link.kind, par: get().caps.session.both, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null });
   set({ profile: (await readProfile(link, get().caps, idn)) ?? 'DS1052' });
   await readSwap();
 }
@@ -145,8 +147,15 @@ function identity(idn: string) {
   return { idn: { model, serial, fw } };
 }
 
-async function probeBoard() {
-  set({ caps: await learnCaps(link, get().idn) });
+// A device the panel can't drive closes its port here, with the reason as the connect error.
+async function probeBoard(idn: string) {
+  try {
+    set({ caps: await learnCaps(link, idn) });
+  } catch (e) {
+    if (!(e instanceof Refused)) throw e;
+    await link.close();
+    throw new Error(msgText(e.why), { cause: e });
+  }
 }
 
 // The adapter asks (caps.firmwareAsk: too old or unreadable): the user decides before anything polls the meter.
@@ -180,6 +189,7 @@ async function pickPort() {
   const granted = skipGranted ? undefined : (await navigator.serial!.getPorts()).find(matches);
   if (granted) {
     try { await openPort(granted); return; } catch (e) {
+      if (e instanceof Error && e.cause instanceof Refused) throw e; // it answered: the device is the problem, not the port
       if (navigator.userActivation && !navigator.userActivation.isActive) {
         skipGranted = true;
         throw new Error(t('the remembered port did not answer ({error}). Click Connect again to pick a port', { error: errText(e) }), { cause: e });
@@ -206,6 +216,7 @@ export async function connect(kind: LinkKind = 'usb') {
     set({ link: 'disconnected' });
     const m = errText(e);
     if (/No port selected|cancelled the requestDevice/i.test(m)) return; // the user closed the browser's chooser
+    if (e instanceof Error && e.cause instanceof Refused) return fail(m); // the device itself, not the port
     if (kind !== 'usb' || skipGranted) return fail(t('Connect failed: {error}.', { error: m }));
     fail(t('Connect failed: {error}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.', { error: m }));
   }
@@ -349,7 +360,7 @@ async function switchProfile(want: Profile) {
   set({ link: 'switching' });
   const old = link.port;
   try {
-    await link.run([`SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`]);
+    await link.run([`SYST:MODE ${want === 'DS1052' ? 'SCOP' : 'DMM'}`]);
     if (reenumerates()) {
       // The reply is lost: the port drops ~0.12 s later and the device returns ~0.6 s after.
       for (const end = now() + 5000; !link.closed && now() < end && !gone();) await sleep(10);
@@ -448,7 +459,7 @@ export async function setMode(m: Mode) {
 // changes only the screen, no re-enumeration. Read just before a switch that would need the other profile.
 async function toProfile(want: Profile) {
   if (get().caps.session.par && want !== get().profile) set({ par: on(await link.q('SYST:PAR?').catch(() => '0')) });
-  if (get().par) await ctl([`SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`]);
+  if (get().par && !get().caps.session.both) await ctl([`SYST:MODE ${want === 'DS1052' ? 'SCOP' : 'DMM'}`]);
   else if (want !== get().profile) await switchProfile(want);
 }
 
@@ -529,7 +540,7 @@ export async function consoleSend(cmd: string) {
   // It may move WAV:SOUR/STAR/STOP/POIN under the frame reads: forgotten before the next batch runs.
   const run = (lines: string[], timeout?: number) => link.tx(async (r) => {
     try { return await r(lines, timeout); } finally { forgetWav(); }
-  });
+  }, true); // the user's own line reaches the device even where the contract doesn't list it
   try {
     if (cmd.includes('?')) {
       const [r] = await run([cmd], 10000);
