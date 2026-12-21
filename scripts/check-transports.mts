@@ -170,13 +170,15 @@ function fakeBle() {
 // `profile` flips 200 ms after SYST:MODE, *IDN? unanswered meanwhile. As on 0.22.20 over the module: the other
 // profile's queries answer NAN at once (the session is kept, nothing times out); SYST:, * and the generator
 // are answered in both.
-const meter = { profile: 'XDM1041', serial: 'TEST0001', busyUntil: 0, never: false, fw: '0.22.18', rssi: '-84,NAN,0', rssiAt: [] as number[], ese: '0' };
+const meter = { profile: 'XDM1041', serial: 'TEST0001', busyUntil: 0, never: false, refuse: 0, modes: 0, fw: '0.22.18', rssi: '-84,NAN,0', rssiAt: [] as number[], ese: '0' };
 const EITHER = /^(SYST:(?!DMM:)|\*|SOUR|OUTP)/;
 const DMM_Q = /^(DMM:|SYST:DMM:)/;
 const meterIdn = () => `OpenOSC,${meter.profile},${meter.serial},${meter.fw}`;
 FakeWS.meter = (cmd) => {
   if (cmd.startsWith('SYST:MODE ')) {
+    meter.modes++;
     if (meter.never) return null;
+    if (meter.refuse > 0) { meter.refuse--; return null; } // -221 while the meter chip restores its function
     meter.busyUntil = performance.now() + 200;
     setTimeout(() => { meter.profile = cmd.endsWith('SCOPe') ? 'DS1052' : 'XDM1041'; }, 200);
     return null;
@@ -216,6 +218,15 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   assert.equal(st().mode, 'dmm');
   meter.profile = 'DS1052';
   await until(() => st().link === 'connected' && st().profile === 'DS1052', 'DMM → Scope on the keys is followed', 5000);
+  assert.equal(FakeWS.opened, sockets, 'on the same socket');
+
+  // A switch refused once (0.23.31: -221 leaving the DMM while it restores its function): sent again, it goes.
+  setMode('dmm');
+  await until(() => st().link === 'connected' && st().profile === 'XDM1041', 'back to the DMM', 5000);
+  meter.refuse = 1;
+  meter.modes = 0;
+  await setMode('scope');
+  assert.deepEqual([st().link, st().profile, meter.modes], ['connected', 'DS1052', 2], 'a refused SYST:MODE is sent again');
   assert.equal(FakeWS.opened, sockets, 'on the same socket');
 
   // The module drops the socket: reopened by itself, 409 for a while first.
