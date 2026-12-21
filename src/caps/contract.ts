@@ -90,6 +90,7 @@ function genOf(f: Fields): Caps['gen'] {
     fixedNote: level ? null : msg(N_("This device's firmware reports no level setting for its generator.")),
     ack: false, settleS: 0, halvesScope: false, sineByAmp: null,
     ampMax: level ? { shapes: {}, rest: level.max } : null,
+    amp: level ? { min: level.min, step: level.step, note: msg(N_('Volts peak to peak, up to {cap} V.')) } : null,
     dacTopV: null, arb: null, arbNote: null,
   };
 }
@@ -97,7 +98,7 @@ function genOf(f: Fields): Caps['gen'] {
 function dmmOf(f: Fields): Caps['dmm'] {
   const funcs = words(f, 'DMMF', DMM_FUNC_IDS).filter((x) => x !== 'LOOP') as DmmFunc[];
   if (!funcs.length) return null;
-  return { counts: 0, prefix: false, nativeTc: false, valueText: false, loop: false, warn: false, funcs };
+  return { counts: Infinity /* not reported: no limit */, prefix: false, nativeTc: false, valueText: false, loop: false, warn: false, funcs };
 }
 
 // The time base Roll starts at, Infinity without Roll; X-Y and MATH stop below it.

@@ -90,6 +90,7 @@ export type Caps = {
     halvesScope: boolean; // output on the capture's bus: the scope's top rate halves while it plays (DAC shapes, AWG)
     sineByAmp: Steps | null; // the sine's top Hz by amplitude: [V, Hz] at or under that V
     ampMax: { shapes: Partial<Record<string, Steps>>; rest: number } | null; // 'amp' level: the top V, [Hz, V] under that Hz
+    amp: { min: number; step: number; note: Msg } | null; // 'amp' level: its lowest V, its step, the line under it ({cap}: the top)
     dacTopV: number | null; // 'dac' level: the output at code 4095, unloaded
     arb: { minPts: number; maxPts: number; maxRate: number } | null;
     arbNote: Msg | null;

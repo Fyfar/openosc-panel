@@ -1,5 +1,5 @@
 // Signal generator: settings diff (order matters, see genDiff) and readback.
-import { bodeTimebase, SHAPES, vdiv, widestShape, type GenFunc, type Shape } from '../device';
+import { ampDp, bodeTimebase, SHAPES, vdiv, widestShape, type GenFunc, type Shape } from '../device';
 import { need, type GenCaps } from '../caps';
 import { mathScaleNear } from '../frame';
 import type { State } from '../store';
@@ -50,7 +50,7 @@ export function genDiff(a: Gen, b: Gen, gen: GenCaps): string[] {
   const levels = gen.level === 'dac', amplitude = gen.level === 'amp';
   // ZT706S: the amplitude cap depends on shape and frequency, so a lower amplitude goes first
   // and a higher one last (the firmware refuses a combination over the cap with -221/-222).
-  const amp = amplitude && a.amp !== b.amp ? [`SOUR:VOLT ${b.amp.toFixed(1)}`] : [];
+  const amp = amplitude && a.amp !== b.amp ? [`SOUR:VOLT ${b.amp.toFixed(ampDp(gen))}`] : [];
   const rest = GEN_SETTERS.filter(([k, , only]) => a[k] !== b[k] && (!only || levels)).map(([, cmd]) => cmd(b));
   return [...(b.amp < a.amp ? amp : []), ...shapeAndFreq(a, b, gen), ...(b.amp > a.amp ? amp : []), ...rest];
 }

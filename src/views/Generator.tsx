@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ampLimit, angleWidth, genLabel, HALVED_NOTE, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, widthAngle, type ServoSpan, type Shape } from '../device';
+import { ampDp, ampLimit, angleWidth, genLabel, HALVED_NOTE, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, widthAngle, type ServoSpan, type Shape } from '../device';
 import { fixedLevelLabel, fixedLevelNote, genHalved, genSpec, levelPanel, shapeOff, useDevice, type Device } from './screens';
 import { clamp, fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { t } from '../i18n';
@@ -299,17 +299,17 @@ function OutputPanel({ g, dev, over, set }: { g: Gen; dev: Device; over: boolean
 
 // The 'amp' level (ZT706S module): 0.1 V steps, capped by shape and frequency (ampLimit).
 function AmplitudePanel({ g, set }: { g: Gen; set: SetGen }) {
-  const cap = ampLimit(genSpec(useDevice()), g.shape, g.freq);
+  const gen = genSpec(useDevice()), cap = ampLimit(gen, g.shape, g.freq), dp = ampDp(gen), a = gen.amp;
   return (
     <Panel title={t('Amplitude')}>
       <div className="space-y-3">
         <Slider
-          label={t('Amplitude')} value={Math.min(g.amp, cap)} min={0} max={cap} step={0.1} reset={null}
-          show={<span className={clsx(g.amp > cap && 'text-danger')}>{g.amp.toFixed(1)} V</span>} onChange={(a) => set({ amp: +a.toFixed(1) })}
+          label={t('Amplitude')} value={Math.min(g.amp, cap)} min={a?.min ?? 0} max={cap} step={a?.step ?? 0.1} reset={null}
+          show={<span className={clsx(g.amp > cap && 'text-danger')}>{g.amp.toFixed(dp)} V</span>} onChange={(v) => set({ amp: +v.toFixed(dp) })}
         />
         <p className="flex gap-1.5 text-[11px] text-muted">
           <Info size={13} className="shrink-0" />
-          {t('Nominal module amplitude, not measured. Up to {cap} V for this shape and frequency.', { cap: cap.toFixed(1) })}
+          {a && t(a.note.text, { cap: cap.toFixed(dp) })}
         </p>
       </div>
     </Panel>

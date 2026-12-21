@@ -1,8 +1,8 @@
 import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { dmmBase, dmmLabel, dmmScale, funcInfo, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
-import { deviceOf, dmmFormat, hasLoop, dmmNativeTc } from './screens';
+import { deviceOf, dmmFormat, dmmNativeTc, funcGroups, useDevice } from './screens';
 import { DB_TYPES, dbLevel, fmtCharge, fmtDuration, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
 import { stdDev } from '../stats';
@@ -19,8 +19,7 @@ import { Btn, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Stat, Toggle, useNo
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
 // the mA jack: mA DC → mA AC → 4-20 mA loop from 0.23.30). A group is one button: clicking it again steps on.
-const GROUPS: DmmFunc[][] = [['VDC', 'VAC'], ['RES'], ['CONT'], ['DIOD'], ['CAP'], ['ADC', 'AAC'], ['MVDC', 'MVAC'], ['TEMP'], ['MADC', 'MAAC']];
-const LOOP_GROUPS = GROUPS.map((g) => (g[0] === 'MADC' ? [...g, 'LOOP' as const] : g));
+const GROUPS: DmmFunc[][] = [['VDC', 'VAC'], ['RES'], ['CONT'], ['DIOD'], ['CAP'], ['ADC', 'AAC'], ['MVDC', 'MVAC'], ['TEMP'], ['MADC', 'MAAC', 'LOOP']];
 const after = (g: DmmFunc[], id: DmmFunc) => g[(g.indexOf(id) + 1) % g.length];
 
 const siLabel = (v: number, base: string) => {
@@ -369,7 +368,7 @@ function FunctionPanel() {
   const func = useDev((s) => shownFunc(s).func); // °C lights up for an app thermocouple type too
   const junctionNeeded = useDev((s) => s.junctionNeeded);
   const acv = useDev(acVolts);
-  const groups = useDev((s) => (hasLoop(deviceOf(s)) ? LOOP_GROUPS : GROUPS));
+  const dev = useDevice(), groups = useMemo(() => funcGroups(dev, GROUPS), [dev]);
   const zeroBased = useDev((s) => !!s.loopSet?.zeroBased);
   return (
     <Panel title={t('Function')}>

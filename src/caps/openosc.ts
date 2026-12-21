@@ -180,6 +180,7 @@ function genOf(model: Model, m: Board, fw: string | undefined): Caps['gen'] {
       },
       rest: 5,
     } : null,
+    amp: m.amplitude ? { min: 0, step: 0.1, note: msg(N_('Nominal module amplitude, not measured. Up to {cap} V for this shape and frequency.')) } : null,
     dacTopV: m.levels ? 2.6 : null, // ZT703S codes 0–4095 unloaded, owner bench 2026-12-13
     arb: fwHas(fw, 'v022') ? m.arb : null, // AWG over SCPI from the 0.22 level
     arbNote: module ? msg(N_('ZT706S: AWG has not run on hardware upstream yet; levels are nominal.')) : null,

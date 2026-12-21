@@ -97,4 +97,6 @@ export const bodeTime = (d: Device, plan: number[], via: LinkKind) => bodeEta(pl
 export const dmmFormat = (d: Device, func: DmmFunc | undefined) => dmmFormatter(!!d.dmm?.valueText, func);
 export const dmmNativeTc = (d: Device) => !!d.dmm?.nativeTc;
 export const hasLoop = (d: Device) => !!d.dmm?.loop;
+// The function buttons: each group with only the functions the device offers, empty groups dropped.
+export const funcGroups = (d: Device, groups: DmmFunc[][]) => groups.map((g) => g.filter((f) => !!d.dmm?.funcs.includes(f))).filter((g) => g.length);
 export const dmmCounts = (d: Device) => need(d, 'dmm').counts;

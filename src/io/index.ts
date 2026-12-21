@@ -459,7 +459,8 @@ export async function setMode(m: Mode) {
 // changes only the screen, no re-enumeration. Read just before a switch that would need the other profile.
 async function toProfile(want: Profile) {
   if (get().caps.session.par && want !== get().profile) set({ par: on(await link.q('SYST:PAR?').catch(() => '0')) });
-  if (get().par && !get().caps.session.both) await ctl([`SYST:MODE ${want === 'DS1052' ? 'SCOP' : 'DMM'}`]);
+  if (get().caps.session.both) return; // one session serves both instruments: nothing to switch
+  if (get().par) await ctl([`SYST:MODE ${want === 'DS1052' ? 'SCOP' : 'DMM'}`]);
   else if (want !== get().profile) await switchProfile(want);
 }
 

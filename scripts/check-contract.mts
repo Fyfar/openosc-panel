@@ -5,7 +5,7 @@
 import { assert, passed } from './assert.mts';
 import { readFileSync } from 'node:fs';
 import { sleep } from '../src/link.ts';
-import { connect, disconnect } from '../src/io/index.ts';
+import { connect, disconnect, setMode } from '../src/io/index.ts';
 import { scopeData } from '../src/io/scopeData.ts';
 import { useDev } from '../src/store.ts';
 import { contractCaps, contractCommands, headerOf } from '../src/caps/contract.ts';
@@ -50,7 +50,7 @@ const BASIC = 'CHAN=2,TIMEBASE=5e-9..50,VDIV=0.01..10,DATA=WIN';
 
 // The fake: a capture of `record` samples per input `interval` apart, a 1 kHz square on CH1, a triangle on CH2,
 // triggered at its middle. Window, points and mode stay as sent. `grow`: the capture comes in parts.
-type Knobs = { cap: string; record: number; interval: number; triggered: boolean; grow: number; nanEvery: number };
+type Knobs = { cap: string; record: number; interval: number; triggered: boolean; grow: number; nanEvery: number; dmmCode: number };
 function contractDevice(k: Knobs) {
   const allowed = new Set(contractCommands(parseCaps(k.cap)).map(headerOf));
   const unlisted: string[] = [], errors: string[] = [];
@@ -59,7 +59,7 @@ function contractDevice(k: Knobs) {
     'TRIG:EDGE:SLOP': 'POS', 'TRIG:EDGE:LEV': '0', 'TRIG:SWE': 'AUTO', 'SYST:MODE': 'SCOP', 'SYST:REM': '0', 'CHAN<n>:PROB': '1', 'TRIG:POS': '50',
   }).map(([key, v]) => [headerOf(key), v])); // keyed as headerOf writes them
   const w = { star: 1, stop: 3072, poin: 0, peak: false };
-  let seq = 1, samples = k.grow ? k.grow : k.record, reads = 0;
+  let dmmSeq = 0, seq = 1, samples = k.grow ? k.grow : k.record, reads = 0;
   const value = (ch: number, i: number) => (ch === 0 ? (Math.floor((i * k.interval) / 5e-4) % 2 ? 200 : 56) : 56 + (i % 144));
   function frame(): Answer {
     if (k.nanEvery && ++reads % k.nanEvery === 0) return 'NAN';
@@ -92,7 +92,7 @@ function contractDevice(k: Knobs) {
     if (c === '*CLS') { errors.length = 0; return null; }
     if (c === 'WAV:FRAM?') return frame();
     if (c === 'TRIG:STAT?') return k.triggered ? 'TD' : 'AUTO';
-    if (c === 'SYST:DMM:RES?') return `0,1.2345,0,0,0,2,1,0,0,${seq}`;
+    if (c === 'SYST:DMM:RES?') return `${k.dmmCode},1.2345,0,0,0,2,1,0,0,${++dmmSeq}`;
     if (h === 'WAV:STAR') { w.star = +arg; return null; }
     if (h === 'WAV:STOP') { w.stop = +arg; return null; }
     if (h === 'WAV:POIN') { w.poin = +arg; return null; }
@@ -106,7 +106,7 @@ function contractDevice(k: Knobs) {
 }
 
 async function session(k: Partial<Knobs>, run: (d: ReturnType<typeof contractDevice>) => Promise<void>) {
-  const d = contractDevice({ cap: FULL, record: 3072, interval: 1e-6, triggered: true, grow: 0, nanEvery: 0, ...k });
+  const d = contractDevice({ cap: FULL, record: 3072, interval: 1e-6, triggered: true, grow: 0, nanEvery: 0, dmmCode: 0, ...k });
   fakeSerial(d.port);
   useDev.setState({ mode: 'scope', link: 'disconnected', error: null });
   await connect();
@@ -145,9 +145,39 @@ await session({ cap: BASIC, grow: 1024, triggered: false }, async () => {
   assert.equal(get().link, 'connected', 'still connected');
 });
 
+// --- the meter, one instrument at a time (MODE=1): SYST:MODE DMM, then readings; the function from the reading's code
+await session({ dmmCode: 2 }, async (d) => {
+  await setMode('dmm');
+  await until(() => get().reading !== null, 'a reading', 4000);
+  assert.ok(d.written.includes('SYST:MODE DMM'), 'switched with SYST:MODE DMM');
+  assert.equal(get().profile, 'XDM1041', 'SYST:MODE? names the meter');
+  assert.equal(get().reading?.v, 1.2345, 'the reading');
+  await until(() => get().dmm.func === 'RES', 'resistance, from code 2', 3000);
+  await setMode('scope');
+  assert.ok(d.written.includes('SYST:MODE SCOP'), 'and back with SYST:MODE SCOP');
+});
+
+// --- the generator: shape, frequency, level in Vpp at GENLEV's step, the output
+await session({}, async (d) => {
+  await until(() => d.written.includes('SOUR:FUNC?'), 'the generator read at connect');
+  await sleep(300); // its reply applied, as before a user's edit
+  get().patch('gen', { shape: 'SQU', freq: 1000, amp: 2.5, out: true });
+  await until(() => d.written.includes('OUTP ON'), 'generator edits sent', 3000);
+  for (const c of ['SOUR:FUNC SQUare', 'SOUR:FREQ 1000', 'SOUR:VOLT 2.5', 'OUTP ON']) assert.ok(d.written.includes(c), `sent ${c}`);
+});
+
+// --- both at once (no MODE): no SYST:MODE ever
+await session({ cap: BASIC + ',DMMF=VDC;RES' }, async (d) => {
+  await setMode('dmm');
+  await until(() => get().reading !== null, 'a reading without a switch', 4000);
+  await setMode('scope');
+  assert.ok(!d.written.some((c) => c.startsWith('SYST:MODE')), 'no SYST:MODE');
+  assert.equal(get().link, 'connected', 'still connected, no switch tried');
+});
+
 // --- refusals: the port closes and the message names what is missing
 for (const [cap, says] of [['', 'SYST:CAP?'], ['CHAN=2,VDIV=0.01..10,DATA=WIN', 'TIMEBASE'], ['CHAN=2,TIMEBASE=1e-3..1,VDIV=1', 'DATA=WIN']] as const) {
-  const d = contractDevice({ cap: cap || 'X', record: 3072, interval: 1e-6, triggered: true, grow: 0, nanEvery: 0 });
+  const d = contractDevice({ cap: cap || 'X', record: 3072, interval: 1e-6, triggered: true, grow: 0, nanEvery: 0, dmmCode: 0 });
   fakeSerial(d.port);
   useDev.setState({ link: 'disconnected', error: null });
   await connect();
