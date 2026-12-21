@@ -10,7 +10,7 @@ import { connectTexts, msgText } from './caps';
 import * as io from './io';
 import { choicesAt, here, linksAt, onModule } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
-import { set, setWorkspace, THEMES, unsavedData, useDev } from './store';
+import { set, setWorkspace, THEMES, unsavedData, useDev, type State } from './store';
 import { boardLabel, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
 import { setTheme } from './theme';
 import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
@@ -127,6 +127,7 @@ function useHeaderFit(ref: RefObject<HTMLElement | null>) {
 function Header() {
   const { mode, remote, set, console: con } = useDev(useShallow((s) => ({ mode: s.mode, remote: s.remote, set: s.set, console: s.console })));
   const gen = useDev((s) => s.gen);
+  const genBusy = useDev(linkBusy);
   const ref = useRef<HTMLElement>(null);
   useHeaderFit(ref);
   const keys = remote ? t('Keys locked') : t('Keys unlocked');
@@ -143,7 +144,7 @@ function Header() {
       <RecButton />
 
       {gen.out && mode !== 'gen' && (
-        <button onClick={() => void io.setMode('gen')} className="flex items-center gap-1.5 rounded border border-success/40 px-2 py-0.5 font-mono text-xs text-success" title={`${t('Generator output is on')}: ${genSummary(gen)}`}>
+        <button onClick={() => void io.setMode('gen')} disabled={!!genBusy} className="flex items-center gap-1.5 rounded border border-success/40 px-2 py-0.5 font-mono text-xs text-success disabled:opacity-50" title={genBusy ?? `${t('Generator output is on')}: ${genSummary(gen)}`}>
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
           GEN<span className="group-data-[fit4]/hdr:hidden"> {genSummary(gen)}</span>
         </button>
@@ -167,13 +168,17 @@ function Header() {
   );
 }
 
+// While the link is switching or reconnecting setMode ignores a click: say why instead.
+const linkBusy = (s: State) => (s.link === 'reconnecting' ? t('Device link lost, reconnecting…') : s.link === 'switching' ? t('Switching instrument profile…') : null);
+
 function ModeTabs() {
   const { mode, lease } = useDev(useShallow((s) => ({ mode: s.mode, lease: s.lease })));
+  const busy = useDev(linkBusy);
   const dev = useDevice();
   return (
     <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label={t('Instrument')}>
       {TABS.map((tab) => {
-        const none = modeTabOff(dev, tab.id);
+        const none = busy ?? modeTabOff(dev, tab.id);
         return (
           <button
             key={tab.id}
