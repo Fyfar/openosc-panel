@@ -349,13 +349,14 @@ async function switchProfile(want: Profile) {
   set({ link: 'switching' });
   const old = link.port;
   try {
-    await link.run([`SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`]);
+    const line = `SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`;
+    await link.run([line]);
     if (reenumerates()) {
       // The reply is lost: the port drops ~0.12 s later and the device returns ~0.6 s after.
       for (const end = now() + 5000; !link.closed && now() < end && !gone();) await sleep(10);
       await link.close();
       await reopen(old, PROFILE_WAIT_MS, false, gone);
-    } else await waitProfile(want, gone);
+    } else await waitProfile(want, gone, line);
     if (gone()) return await link.close();
     set({ link: 'connected' });
   } catch (e) {
@@ -375,12 +376,17 @@ async function switchProfile(want: Profile) {
 // usb/instrument_usb.hpp profileChanged does nothing), so it switches in place, as over Wi-Fi.
 const reenumerates = () => link.kind === 'usb' && !get().caps.session.oneSession;
 
-async function waitProfile(want: Profile, gone: () => boolean) {
-  for (const end = now() + PROFILE_WAIT_MS; now() < end && !gone(); await sleep(80)) {
+// 0.23.31 refuses leaving the DMM (-221) while the meter chip restores its function after entering it (bench
+// 2026-12-21: 3 of 10 at 1.5–2.5 s; 100 ms later it goes): `line` is sent again every RESEND_MS until the profile
+// changes. Once switched, a repeat is a no-op (the screen is already that one).
+const RESEND_MS = 500;
+async function waitProfile(want: Profile, gone: () => boolean, line: string) {
+  for (let end = now() + PROFILE_WAIT_MS, resend = now() + RESEND_MS; now() < end && !gone(); await sleep(80)) {
     if (link.closed && link.kind !== 'usb') await reopenWireless(end - now(), false, gone); // USB: a ZT702S unplugged mid-switch fails below
     if (get().profile === want) return;
     const idn = await link.identify(1);
     if (idn && (await readProfile(link, get().caps, idn)) === want) return void set({ ...identity(idn), profile: want });
+    if (idn && now() >= resend) { resend = now() + RESEND_MS; await link.run([line]).catch(() => {}); }
   }
   if (!gone()) throw new Error(t('the meter did not switch profile'));
 }
