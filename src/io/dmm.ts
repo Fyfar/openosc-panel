@@ -107,7 +107,7 @@ async function readDmmCfg(coded?: DmmFunc) {
   if (confBusy || unsent()) return;
   const holdMode = HOLD_MODES.find((h) => hmode.toUpperCase().startsWith(h));
   const cj = num(cjun); // the stored manual junction; NAN (-230) when none is set
-  remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), ...meterType(v022, type), ...known({ auto, hold, rel }), cj: Number.isFinite(cj) ? cj : null }, true);
+  remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), ...meterType(v022, type), ...(link.allow ? known({ auto, hold, rel }) : { auto: on(auto), hold: on(hold), rel: on(rel) }), cj: Number.isFinite(cj) ? cj : null }, true);
   typeInUse(v022, f);
   await loopShown(f);
 }
@@ -200,7 +200,7 @@ async function take(p: Poll, f: string[]) {
   // meter's keys. Read the new ranges before the reading is used.
   // A device without FUNC? names its function only in the reading's code: the first one sets it too.
   const noFunc = !!link.allow && !link.allow('FUNC?');
-  if (p.func !== f[0] && (p.func !== undefined || noFunc)) await readDmmCfg(BY_ID[+f[0]]);
+  if (p.func !== f[0] && (p.func !== undefined || noFunc)) await readDmmCfg(noFunc ? BY_ID[+f[0]] : undefined);
   p.func = f[0];
   // The first reading after CONF is a settling placeholder (read 0 in 3 of 3 tests).
   if (discardNext) discardNext = false;

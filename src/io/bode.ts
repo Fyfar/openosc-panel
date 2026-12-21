@@ -11,7 +11,7 @@ import { ctl, errText, fail, get, link, nearest, num, on, onOff, serves, set } f
 import { filesIdle } from './files';
 import { readGen, SHAPE_CMD, toSine } from './gen';
 import { byKey, QUAL_Q, readScopeReplies, SETTINGS_Q, STATUS_Q } from './scopeSettings';
-import { fetchChannel, forgetWav, wavRun } from './scope';
+import { fetchChannel, fetchWhole, forgetWav, wavRun } from './scope';
 
 // The sweep's scope setup, whatever the scope was left at, and what each point sends. Everything these
 // touch (plus the CHANn:SCAL re-ranging) must be put back by scopeRestore: scripts/check-logic.mts checks it.
@@ -26,9 +26,20 @@ const vdivList = () => get().caps.scope.vdivMv;
 export const sweepScope = (qual: boolean) => [
   ...(qual ? ['TRIG:MODE EDGE'] : []),
   'CHAN1:DISP ON', 'CHAN2:DISP ON', 'CHAN1:COUP AC', 'CHAN2:COUP AC', 'CHAN1:OFFS 0', 'CHAN2:OFFS 0',
-  'ACQ:ROLL OFF', `ACQ:MDEP ${get().caps.scope.depths[0] / 2}`, 'TIM:OFFS 0',
+  'ACQ:ROLL OFF', ...sweepDepth(), 'TIM:OFFS 0',
   'TRIG:EDGE:SOUR CHAN1', 'TRIG:EDGE:SLOP POS', 'TRIG:EDGE:NREJ OFF', 'TRIG:EDGE:LEV 0', 'TRIG:SWE AUTO', 'RUN',
 ];
+// OpenOSC: ACQ:MDEP is samples per enabled channel. A device described by COMMANDS.md takes one value of its DEPTH
+// list, the samples of a record: its smallest.
+const sweepDepth = () => {
+  const { depths, held } = get().caps.scope;
+  return !depths.length ? [] : [`ACQ:MDEP ${held ? depths[0] / 2 : depths[0]}`];
+};
+const restoreDepth = (mdep: number, chans: number) => {
+  const { depths, held } = get().caps.scope;
+  return held ? nearest(MEM_DEPTHS, mdep * chans) / chans : depths.includes(mdep) ? mdep : null;
+};
+
 // The timebase only when it moves (1-2-5 steps: every few points). Each command is a device pass, ~24 ms
 // outside the held-frame window; a fresh record is waited for anyway (freshPair).
 export const pointCmds = (f: number, tb: number, lastTb?: number) => [`SOUR:FREQ ${+f.toPrecision(6)}`, ...(tb === lastTb ? [] : [`TIM:SCAL ${tb}`])];
@@ -50,7 +61,7 @@ export function scopeRestore(s: Saved): string[] {
   const chans = Math.max(1, +on(s.d1) + +on(s.d2));
   // ponytail: the two-channel MEM_DEPTHS even on a ZT702S after calibration (caps.scope.depths would change what it
   // sends); owner decides, then MEM_DEPTHS leaves device.ts.
-  const depth = n(s.mdep) === null ? [] : [`ACQ:MDEP ${nearest(MEM_DEPTHS, num(s.mdep) * chans) / chans}`];
+  const mdep = n(s.mdep) === null ? null : restoreDepth(num(s.mdep), chans), depth = mdep === null ? [] : [`ACQ:MDEP ${mdep}`];
   return [
     `CHAN1:DISP ${onOff(on(s.d1))}`, `CHAN2:DISP ${onOff(on(s.d2))}`, ...coup('CHAN1:COUP', s.c1), ...coup('CHAN2:COUP', s.c2),
     ...(n(s.roll) === null ? [] : [`ACQ:ROLL ${onOff(on(s.roll))}`]), ...depth,
@@ -200,6 +211,7 @@ const bodePts = () => (link.kind === 'usb' ? 0 : WIRELESS_BODE_PTS);
 // another record: CH1 again, until the budget (wireless: 4 s more for the module link's stalls).
 async function freshPair(recordMs: number) {
   const until = performance.now() + (link.kind === 'usb' ? 2000 : 6000) + 3 * recordMs;
+  if (!get().caps.scope.held) return freshCapture(until);
   const s0 = await seqAtLeast(until, 0);
   if (s0 === null || (await seqAtLeast(until, s0 + 1)) === null) return null;
   for (;;) {
@@ -211,6 +223,19 @@ async function freshPair(recordMs: number) {
     const c = await fetchChannel(1, bodePts(), Math.max(1500, until - performance.now()), true);
     if (a.seq === c.seq) return [a, c];
   }
+}
+
+// A device without a held record (COMMANDS.md): both inputs of one complete capture in one WAV:FRAM?, two sequences
+// past the first reply (the rule above: the next one can still have started under the previous setting).
+async function freshCapture(until: number): Promise<Frame[] | null> {
+  let s0: number | null = null;
+  while (performance.now() < until && sweeping()) {
+    const got = await untilRecord(until, (ms) => fetchWhole(bodePts(), ms));
+    if (!got) { await sleep(20); continue; } // NAN: nothing new yet
+    s0 ??= got.head.seq;
+    if (got.head.seq >= s0 + 2 && got.head.samples === got.head.record && got.frames.length === 2) return got.frames;
+  }
+  return null;
 }
 
 // One point. A channel that clips or is tiny is re-ranged and the point retried, up to a walk of the

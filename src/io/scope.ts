@@ -495,22 +495,38 @@ async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Fra
 const WHOLE_STOP = 16777216;
 async function fetchFramed(st: Live, pts: number, mode: PointMode): Promise<Frame[]> {
   const ask = framedAsk(st, pts, mode);
-  st.how = `FRAM ${pts} ${howOf(ask.mode)}/ch`;
-  const [r] = await wavRun([`WAV:STAR ${ask.first + 1}`, `WAV:STOP ${ask.stop}`, `WAV:POIN ${pts}`, ...modeCmd(ask.mode), 'WAV:FRAM?'], FRAMED_MS);
+  st.how = `FRAM ${ask.pts || 'all'} ${howOf(ask.mode)}/ch`;
+  const [r] = await wavRun([`WAV:STAR ${ask.first + 1}`, `WAV:STOP ${ask.stop}`, `WAV:POIN ${ask.pts}`, ...modeCmd(ask.mode), 'WAV:FRAM?'], FRAMED_MS);
   if (!r.bin) { await sleep(NOTHING_NEW_MS); return []; }
   const head = frameHead(r.bin), frames = parseFrame(r.bin, link.swapped);
   if (!(head.samples > 0 && head.interval > 0 && head.record >= head.samples)) throw new Error(t('WAV:FRAM? header lacks samples, interval and record (COMMANDS.md)'));
   if (!frames.length) return [];
   const win = placeFramed(st, head, frames[0].xorig - head.interval * ask.first, ask);
-  return frames.map((f) => ({ ...f, win }));
+  const got = frames.map((f) => ({ ...f, win }));
+  if (ask.fft) framedSpectrum(st, got, ask.fft);
+  return got;
 }
 
 // The screen's window of the last capture, or the whole capture while its geometry is not known.
+// With FFT on, every FFT_MS the window is the spectrum's in every sample: that one reply draws and feeds it.
 function framedAsk(st: Live, pts: number, mode: PointMode) {
   const g = st.geo?.key === geoKey() ? st.geo : null;
-  if (!g) return { first: 0, stop: WHOLE_STOP, end: Infinity, mode };
+  if (!g) return { first: 0, stop: WHOLE_STOP, end: Infinity, mode, pts, fft: 0 };
   const w = screenWindow(g.samples, g.interval, g.origin0, get().scope, heldZoom(get()));
-  return { first: w.first, stop: w.end, end: w.end, mode: bucketMode(mode, strideOf(w.end - w.first, pts)) };
+  if (get().fft && !get().xy && now() >= st.fftDue) {
+    const f = fftWindow({ ...w, interval: g.interval });
+    return { first: f.first, stop: f.end, end: f.end, mode: 'STR' as const, pts: 0, fft: w.end - w.first };
+  }
+  return { first: w.first, stop: w.end, end: w.end, mode: bucketMode(mode, strideOf(w.end - w.first, pts)), pts, fft: 0 };
+}
+
+// The spectrum from a framed reply in every sample; `screen` the screen window's samples.
+function framedSpectrum(st: Live, got: Frame[], screen: number) {
+  st.fftDue = now() + FFT_MS;
+  const f = got.find((x) => x.ch === get().fftSrc) ?? got[0];
+  if (!f?.scale) return;
+  const { yinc, zero, yref } = f.scale, code = (v: number) => Math.round(v / yinc + yref + zero);
+  scopeData.fft = { ...f, screen, clipped: f.volts.some((v) => code(v) <= 0 || code(v) >= 255) };
 }
 
 // The reply's capture becomes the geometry the next window is cut from.
@@ -522,6 +538,16 @@ function placeFramed(st: Live, head: ReturnType<typeof frameHead>, origin0: numb
   const screen = screenWindow(head.samples, head.interval, origin0, get().scope, heldZoom(get()));
   return { first: ask.first, end: Math.min(ask.end, head.samples), start: screen.start, len: screen.len, interval: head.interval };
 }
+// The whole capture in `pts` points a channel (0: every sample), every input on in one reply: a device without a
+// held record (COMMANDS.md) can't be asked for its channels one by one. Null: NAN, nothing new.
+export async function fetchWhole(pts: number, timeout: number, run?: Run) {
+  const [r] = await wavRun(['WAV:STAR 1', `WAV:STOP ${WHOLE_STOP}`, `WAV:POIN ${pts}`, ...modeCmd('STR'), 'WAV:FRAM?'], timeout, run);
+  if (!r.bin) return null;
+  const head = frameHead(r.bin), frames = parseFrame(r.bin, link.swapped);
+  const win = { first: 0, end: head.samples, start: 0, len: head.samples, interval: head.interval };
+  return { head, frames: frames.map((f) => ({ ...f, win })) };
+}
+
 // A reply starts within 1 s (COMMANDS.md); the timeout counts from the last byte received.
 const FRAMED_MS = 2500, NOTHING_NEW_MS = 20;
 
@@ -675,6 +701,7 @@ function spectrumDue(st: Live, live: Frame, win: RecordWindow) {
 async function readSpectrum(st: Live, got: Frame[]) {
   const { fft, fftSrc, xy } = get();
   if (!fft || xy) { scopeData.fft = null; return; }
+  if (!held()) return; // read with the trace (framedSpectrum)
   const live = got.find((f) => f.ch === fftSrc) ?? got[0];
   if (paused || !live?.win || !live.scale) return;
   const win = fftWindow(live.win);
@@ -738,6 +765,7 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
     const wasRunning = ['RUN', 'AUTO', 'TD', 'WAIT'].includes(stat.text ?? ''); // unknown: left as it is
     if (wasRunning) await run(['STOP'], 1500);
     try {
+      if (!held()) return (await fetchWhole(0, 30000, run))?.frames.filter((f) => chans.includes(f.ch)) ?? []; // stopped: the last capture again
       const got: Frame[] = [];
       for (const i of chans) got.push(await fetchChannel(i, 0, 30000, true, 'STR', run));
       if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error(t('channels came from different frames'));

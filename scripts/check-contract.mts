@@ -6,6 +6,8 @@ import { assert, passed } from './assert.mts';
 import { readFileSync } from 'node:fs';
 import { sleep } from '../src/link.ts';
 import { connect, disconnect, screenshot, setMode, setRemote } from '../src/io/index.ts';
+import { exportScope } from '../src/io/scope.ts';
+import { bodeSweep } from '../src/io/bode.ts';
 import { scopeData } from '../src/io/scopeData.ts';
 import { useDev } from '../src/store.ts';
 import { contractCaps, contractCommands, headerOf } from '../src/caps/contract.ts';
@@ -50,7 +52,7 @@ const BASIC = 'CHAN=2,TIMEBASE=5e-9..50,VDIV=0.01..10,DATA=WIN';
 
 // The fake: a capture of `record` samples per input `interval` apart, a 1 kHz square on CH1, a triangle on CH2,
 // triggered at its middle. Window, points and mode stay as sent. `grow`: the capture comes in parts.
-type Knobs = { cap: string; record: number; interval: number; triggered: boolean; grow: number; nanEvery: number; dmmCode: number };
+type Knobs = { cap: string; record: number; interval: number; triggered: boolean; grow: number; nanEvery: number; dmmCode: number; sine?: boolean };
 function contractDevice(k: Knobs) {
   const allowed = new Set(contractCommands(parseCaps(k.cap)).map(headerOf));
   const unlisted: string[] = [], errors: string[] = [];
@@ -60,7 +62,9 @@ function contractDevice(k: Knobs) {
   }).map(([key, v]) => [headerOf(key), v])); // keyed as headerOf writes them
   const w = { star: 1, stop: 3072, poin: 0, peak: false };
   let dmmSeq = 0, seq = 1, samples = k.grow ? k.grow : k.record, reads = 0;
-  const value = (ch: number, i: number) => (ch === 0 ? (Math.floor((i * k.interval) / 5e-4) % 2 ? 200 : 56) : 56 + (i % 144));
+  // sine: the generator's frequency, CH2 at half CH1's amplitude and 45° behind (Bode)
+  const sine = (ch: number, i: number) => 128 + (ch ? 25 : 50) * Math.sin(2 * Math.PI * +(set['SOUR:FREQ'] ?? 1000) * i * k.interval - (ch ? Math.PI / 4 : 0));
+  const value = (ch: number, i: number) => (k.sine ? Math.round(sine(ch, i)) : ch === 0 ? (Math.floor((i * k.interval) / 5e-4) % 2 ? 200 : 56) : 56 + (i % 144));
   function frame(): Answer {
     if (k.nanEvery && ++reads % k.nanEvery === 0) return 'NAN';
     const first = w.star - 1, end = Math.min(w.stop, samples);
@@ -159,6 +163,54 @@ await session({ dmmCode: 2 }, async (d) => {
   await until(() => get().dmm.func === 'RES', 'resistance, from code 2', 3000);
   await setMode('scope');
   assert.ok(d.written.includes('SYST:MODE SCOP'), 'and back with SYST:MODE SCOP');
+});
+
+// --- FFT: every 500 ms the trace read is the screen's window in every sample, and that reply is the spectrum
+await session({}, async (d) => {
+  await until(() => scopeData.frames.length === 2, 'two inputs drawn');
+  useDev.setState({ fft: true, fftSrc: 1 });
+  await until(() => scopeData.fft !== null, 'a spectrum', 3000);
+  const fft = scopeData.fft!;
+  assert.equal(fft.ch, 1, 'of the chosen input');
+  assert.equal(fft.screen, 1001, 'the screen window: 100 µs/div at 1 µs, both edges');
+  assert.equal(fft.volts.length, fft.screen, 'every sample of it');
+  assert.equal(fft.clipped, false, 'codes 56..199: not clipped');
+  assert.ok(d.written.includes('WAV:POIN 0'), 'asked with WAV:POIN 0');
+  assert.ok(!d.written.some((c) => /WAV:DATA\?|WAV:SEQ\?/.test(c)), 'no held-record queries');
+  useDev.setState({ fft: false });
+});
+
+// --- export: the whole capture, both inputs from one WAV:FRAM?
+{
+  const saved: string[] = [];
+  URL.createObjectURL = () => 'blob:0';
+  URL.revokeObjectURL = () => {};
+  (globalThis as { document?: unknown }).document = { createElement: () => ({ href: '', download: '', click(this: { download: string }) { saved.push(this.download); } }) };
+  await session({}, async (d) => {
+    await until(() => scopeData.frames.length === 2, 'two inputs drawn');
+    const at = d.written.length;
+    await exportScope('csv');
+    assert.equal(get().error, null, 'no export error');
+    assert.equal(saved.length, 1, 'a file');
+    const sent = d.written.slice(at), last = (h: string) => d.written.filter((c) => c.startsWith(h + ' ')).at(-1);
+    assert.equal(sent.filter((c) => c === 'WAV:FRAM?').length, 1, 'one capture read');
+    assert.deepEqual([last('WAV:STAR'), last('WAV:STOP'), last('WAV:POIN')], ['WAV:STAR 1', 'WAV:STOP 16777216', 'WAV:POIN 0'], 'the whole capture in every sample');
+  });
+  delete (globalThis as { document?: unknown }).document;
+}
+
+// --- Bode: both inputs of one complete capture in one WAV:FRAM?, two sequences past the first; depth from the list
+await session({ sine: true }, async (d) => {
+  await until(() => scopeData.frames.length === 2, 'two inputs drawn');
+  useDev.getState().patch('bode', { start: 1000, stop: 10_000, ppd: 2 }); // 1 k, 3.16 k, 10 k
+  const at = d.written.length;
+  await bodeSweep();
+  const b = get().bode, sent = d.written.slice(at);
+  assert.equal(get().error, null, 'no sweep error');
+  assert.equal(b.points.length, 3, `three points: ${JSON.stringify(b.points)}`);
+  for (const p of b.points) { assert.ok(Math.abs(p.db + 6.02) < 0.3, `gain ${p.db}`); assert.ok(Math.abs(p.ph + 45) < 3, `phase ${p.ph}`); }
+  assert.ok(sent.includes('ACQ:MDEP 3072'), 'a depth of its list');
+  assert.ok(!sent.some((c) => /WAV:(DATA|SEQ|PRE)\?/.test(c)), 'no held-record queries');
 });
 
 // --- the generator: shape, frequency, level in Vpp at GENLEV's step, the output

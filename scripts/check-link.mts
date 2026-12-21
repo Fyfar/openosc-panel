@@ -802,11 +802,11 @@ const CONNECT_0_21_19 = [
   // The panel's own profile switch (SYST:MODE) shares the wait for the new port, without "reconnecting".
   {
     let ports: SerialPort[] = [];
-    // Connected to a meter in the DMM profile whose SYST:MODE SCOP drops the port; the scope comes back 0.4 s later.
+    // Connected to a meter in the DMM profile whose SYST:MODE SCOPe drops the port; the scope comes back 0.4 s later.
     const connectSwitching = async () => {
       const scope = device('DS1052');
       const meter = fakePort((c) => {
-        if (c === 'SYST:MODE SCOP') setTimeout(() => { meter.drop(); setTimeout(() => ports.push(scope.port), 300); }, 100);
+        if (c === 'SYST:MODE SCOPe') setTimeout(() => { meter.drop(); setTimeout(() => ports.push(scope.port), 300); }, 100);
         return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
       });
       ports = fakeSerial(meter.port);
@@ -837,7 +837,7 @@ const CONNECT_0_21_19 = [
     const scope3 = device('DS1052');
     let gone = false, back = false;
     const meter3 = fakePort((c) => {
-      if (c === 'SYST:MODE SCOP') gone = true, setTimeout(() => { meter3.drop(); setTimeout(() => { back = true; }, 300); }, 100);
+      if (c === 'SYST:MODE SCOPe') gone = true, setTimeout(() => { meter3.drop(); setTimeout(() => { back = true; }, 300); }, 100);
       return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
     });
     let cur = meter3.port;
@@ -1066,14 +1066,14 @@ function parMeter(c: string, m: Par): Answer {
   await setMode('scope');
   assert.equal(useDev.getState().logging, false, 'PAR: Scope ends the log');
   await until(() => a.sent.includes('WAV:SEQ?'), 'PAR: the scope loop starts');
-  assert.ok(a.sent.includes('SYST:MODE SCOP') && a.drops === 0 && links.length === 0, 'Multimeter → Scope: screen only, no reconnect');
+  assert.ok(a.sent.includes('SYST:MODE SCOPe') && a.drops === 0 && links.length === 0, 'Multimeter → Scope: screen only, no reconnect');
   await disconnect();
 
   // DMM profile, PAR on: Bode runs over it, no reconnect.
   const b = parState('XDM1041', true);
   await start(b, 'dmm');
   await setMode('bode');
-  assert.ok(b.sent.includes('SYST:PAR?') && b.sent.includes('SYST:MODE SCOP') && b.drops === 0, 'Bode: screen only');
+  assert.ok(b.sent.includes('SYST:PAR?') && b.sent.includes('SYST:MODE SCOPe') && b.drops === 0, 'Bode: screen only');
   let leased = false;
   const unl = useDev.subscribe((s) => { if (s.lease === 'bode') leased = true; });
   const sweep = bodeSweep();

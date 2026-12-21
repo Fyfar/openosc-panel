@@ -124,7 +124,7 @@ async function openWireless(open: () => Promise<Transport>, probe = true) {
 
 async function handshake(probe: boolean) {
   const idn = await link.identify();
-  if (!idn) { await link.close(); throw new Error(t('No reply to *IDN?')); }
+  if (!idn) { await link.close(); throw new Error(t('No OpenOSC reply to *IDN?')); }
   if (probe) await probeBoard(idn);
   link.onClose = onLinkClosed;
   link.allow = get().caps.commands ? allowOf(get().caps.commands!) : null;
@@ -366,13 +366,16 @@ export async function disconnect() {
   set({ link: 'disconnected' });
 }
 
+// OpenOSC as always; COMMANDS.md lists the short form.
+const scopWord = () => (get().caps.commands ? 'SCOP' : 'SCOPe');
+
 async function switchProfile(want: Profile) {
   const mine = session, gone = () => session !== mine;
   switching = true;
   set({ link: 'switching' });
   const old = link.port;
   try {
-    await link.run([`SYST:MODE ${want === 'DS1052' ? 'SCOP' : 'DMM'}`]);
+    await link.run([`SYST:MODE ${want === 'DS1052' ? scopWord() : 'DMM'}`]);
     if (reenumerates()) {
       // The reply is lost: the port drops ~0.12 s later and the device returns ~0.6 s after.
       for (const end = now() + 5000; !link.closed && now() < end && !gone();) await sleep(10);
@@ -472,7 +475,7 @@ export async function setMode(m: Mode) {
 async function toProfile(want: Profile) {
   if (get().caps.session.par && want !== get().profile) set({ par: on(await link.q('SYST:PAR?').catch(() => '0')) });
   if (get().caps.session.both) return; // one session serves both instruments: nothing to switch
-  if (get().par) await ctl([`SYST:MODE ${want === 'DS1052' ? 'SCOP' : 'DMM'}`]);
+  if (get().par) await ctl([`SYST:MODE ${want === 'DS1052' ? scopWord() : 'DMM'}`]);
   else if (want !== get().profile) await switchProfile(want);
 }
 

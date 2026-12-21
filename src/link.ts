@@ -339,7 +339,7 @@ export class Link {
     for (let marked = false; ;) {
       const r = await this.next(Math.max(1, end - performance.now()));
       if (idn && r.text === mark) return idn;
-      idn = r.text && isIdn(r.text) && (!this.maker || r.text.startsWith(this.maker + ',')) ? r.text : null;
+      idn = r.text?.startsWith('OpenOSC') || (r.text && isIdn(r.text) && (!this.maker || r.text.startsWith(this.maker + ','))) ? r.text : null;
       if (!idn || marked) continue;
       marked = true;
       end = performance.now() + 1000;
