@@ -10,7 +10,7 @@ import { modeOff } from '../caps/derive';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
-import { blePipe, pickBle, wifiUrl, wsPipe } from '../transports';
+import { blePipe, knownBle, pickBle, wifiUrl, wsPipe } from '../transports';
 import { useDev, type State } from '../store';
 import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, looping, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
 import { flushDec, leaveDecoder } from './decoder';
@@ -238,7 +238,7 @@ async function opener(kind: 'wifi' | 'ble'): Promise<() => Promise<Transport>> {
     const typed = get().wsAddr, url = typed || wifiUrl();
     return () => wsPipe(url, !!typed);
   }
-  const device = await pickBle();
+  const device = (await knownBle()) ?? (await pickBle());
   return () => blePipe(device);
 }
 

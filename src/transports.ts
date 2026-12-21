@@ -124,7 +124,19 @@ const BLE_MIN_WRITE = 20; // the default ATT MTU (23) minus 3
 
 // Needs a user gesture; the device it returns can be reconnected later without one (blePipe).
 export const pickBle = () => navigator.bluetooth!.requestDevice({ filters: [{ services: [NUS] }] });
-
+// A scope the browser already allowed earlier: usable without the chooser (Chrome/Brave; not every browser has getDevices).
+// It must be seen advertising first, or connect() says "no longer in range"; if it is not heard within 3 s we give up.
+export async function knownBle(): Promise<BluetoothDevice | null> {
+  const list = await navigator.bluetooth?.getDevices?.().catch(() => []);
+  const device = list?.[0];
+  if (!device?.watchAdvertisements) return device ?? null;
+  const heard = new Promise<boolean>((done) => {
+    device.addEventListener('advertisementreceived', () => done(true), { once: true });
+    setTimeout(() => done(false), 3000);
+  });
+  await device.watchAdvertisements().catch(() => {});
+  return (await heard) ? device : null;
+}
 // The module notifies only on an encrypted, authenticated link: the browser asks for the PIN the meter shows.
 export async function blePipe(device: BluetoothDevice): Promise<Transport> {
   const gatt = device.gatt;
