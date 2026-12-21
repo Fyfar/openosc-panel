@@ -149,7 +149,6 @@ const scopeOf = (model: Model, m: Board, fw: string | undefined, has: Has): Caps
   interleave: m.interleave,
   interleaveNote: interleaveNote(model, m),
   frames: has('desktop'),
-  held: true,
   preview: has('v022'),
   grouped: has('v022'),
   mean: has('mean'),

@@ -15,7 +15,7 @@ import { clamp } from '../format';
 import { LIVE_PTS, heldZoom, nap, resetZoom, screenWindow } from './scopeZoom';
 import { captureOf, interleaveState, readScopeReplies, scopeDiff, settingsOf, sweepOf, type StatusReply } from './scopeSettings';
 import { clearHistory, keepRecord, mathOf, scopeData, traceKey } from './scopeData';
-import { frameHead, parseFrame, parsePre, toFrame } from './frameParse';
+import { adapter } from './adapter';
 
 type Scope = State['scope'];
 
@@ -23,7 +23,7 @@ type Scope = State['scope'];
 // 32K window, two-DAC clock bench 2026-11-30); 16384 took 73 ms.
 const XY_PTS = 8192;
 // A full-window read takes 44–115 ms; one per frame cut 26 fps to 8 (ZT703S, 0.21.14).
-const FFT_MS = 500;
+export const FFT_MS = 500;
 // ponytail: a longer screen window ("Higher sample rate" memory) uses its middle: all of 512K takes ~0.9 s a read.
 export const FFT_MAX = 65536;
 const MEAS_MS = 300;
@@ -53,13 +53,11 @@ const measMs = () => (wireless() ? WIRELESS_MEAS_MS : MEAS_MS);
 // per-channel path, whose waits end after 1 s, so a settings change never queues behind a record.
 const FRAME_MAX_MS = 1000;
 const desktop = () => get().caps.scope.frames;
-// The device keeps the record it sent for more reads (OpenOSC); false: each WAV:FRAM? stands alone (COMMANDS.md).
-const held = () => get().caps.scope.held;
+const dec = new TextDecoder();
 // Status (run state, sample rate, counters, Remote) every 500 ms. Settings as often while the device
 // keys work; under SYST:REM only the app changes them (MENU hold ends Remote, seen in the status), so
 // then once 1.3 s after an edit (remote() ignores the device for 1.2 s) and every 5 s as a safety net.
 const STATUS_MS = 500, SETTINGS_MS = 500, LOCKED_SETTINGS_MS = 5000, EDIT_READ_MS = 1300;
-const CONTRACT_WIRELESS_SETTINGS_MS = 2000; // COMMANDS.md: another firmware's settings every 2 s over Wi-Fi and Bluetooth
 const due = { status: 0, settings: 0 }; // 0 = read on the next loop pass
 let paused = 0;
 
@@ -124,7 +122,7 @@ function applyStatus(r: StatusReply, swe: string) {
   const st = get().scopeStatus;
   set({
     scopeStatus: {
-      stat: r.stat, srate: held() ? num(r.srate) : st.srate, // without ACQ:SRAT?: the frames' (showRecord)
+      stat: r.stat, srate: adapter ? st.srate : num(r.srate), // the adapter's: from its captures
       lastSweep: swe.startsWith('NORM') ? 'NORM' : swe.startsWith('AUTO') ? 'AUTO' : st.lastSweep,
       fcnt: [num(r.fc1), num(r.fc2)], qual: r.qual.split(',')[0],
       interleave: interleaveState(r.ist), capture: captureOf(r.prog, st.capture),
@@ -143,7 +141,7 @@ async function readDue(force = false, lease = false, ahead = 0) {
   const settings = force || t > due.settings;
   await readScope(force, settings, lease);
   due.status = now() + STATUS_MS;
-  if (settings) due.settings = now() + (get().remote ? LOCKED_SETTINGS_MS : !held() && wireless() ? CONTRACT_WIRELESS_SETTINGS_MS : SETTINGS_MS);
+  if (settings) due.settings = now() + (get().remote ? LOCKED_SETTINGS_MS : adapter?.settingsMs() ?? SETTINGS_MS);
 }
 
 // While a record is still filling, frame reads fail and readScope (which runs inside the
@@ -156,15 +154,74 @@ async function readWaiting() {
   set({ scopeStatus: { ...st, stat, lastSweep: sweep === 'SING' ? st.lastSweep : sweep, capture: captureOf(prog, st.capture) } });
 }
 
-const strideOf = (n: number, pts: number) => (pts && n > pts ? Math.ceil(n / pts) : 1); // the firmware's rounding
+// Preamble: format,type,points,count,xinc,xorigin,xref,yinc,zero code,128. Type 1 = PEAK
+// (min,max byte pairs, points = buckets), type 2 = MEAN (min, max, int16 mean). For the whole record (WAV:POIN 0) points = samples,
+// xinc = sample interval and xorigin = −interval·triggerIndex when triggered, else 0 (waveform.cpp).
+type Pre = { type: number; points: number; xinc: number; xorig: number; yinc: number; zero: number; yref: number };
+function parsePre(text: string): Pre {
+  const [, type, points, , xinc, xorig, , yinc, zero, yref] = text.split(',').map(Number);
+  if (!(points > 0 && xinc > 0)) throw new Error(`preamble "${text}"`);
+  return { type, points, xinc, xorig, yinc, zero, yref };
+}
+
+function toFrame(ch: 0 | 1, seq: number, p: Pre, b: Uint8Array): Frame {
+  const volt = (x: number) => (x - p.yref - p.zero) * p.yinc;
+  const head = { ch, seq, xinc: p.xinc, xorig: p.xorig, scale: { yinc: p.yinc, zero: p.zero, yref: p.yref } };
+  if (p.type !== 1 && p.type !== 2) {
+    // A plain loop: Float32Array.from(b, volt) takes 8 ms on a full 65 536-sample window, this 0.3 ms.
+    const volts = new Float32Array(b.length);
+    for (let i = 0; i < b.length; i++) volts[i] = volt(b[i]);
+    return { ...head, volts };
+  }
+  // Type 2 (MEAN): min, max, then the bucket's mean as a signed int16 LE in ADC codes × 256 (SCPI_DESKTOP.md).
+  const mean = p.type === 2, w = mean ? 4 : 2, n = Math.floor(b.length / w);
+  const lo = new Float32Array(n), hi = new Float32Array(n), volts = new Float32Array(n);
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  for (let i = 0; i < n; i++) {
+    lo[i] = volt(b[w * i]);
+    hi[i] = volt(b[w * i + 1]);
+    volts[i] = mean ? (dv.getInt16(w * i + 2, true) / 256 - p.zero) * p.yinc : (lo[i] + hi[i]) / 2;
+  }
+  return { ...head, volts, lo, hi, ...(mean ? { mean } : {}) };
+}
+
+// WAV:FRAM? payload: "seq,count\n", one "CHANn,<preamble of the points sent>\n" per channel, then
+// each channel's points in that order (SCPI_DESKTOP.md).
+export function parseFrame(bin: Uint8Array, swapped = false): Frame[] {
+  let at = 0;
+  const line = () => {
+    const i = bin.indexOf(0x0a, at);
+    if (i < 0) throw new Error(t('WAV:FRAM? header cut short'));
+    const text = dec.decode(bin.subarray(at, i));
+    at = i + 1;
+    return text;
+  };
+  const [seq, count] = line().split(',').map(Number);
+  const heads: { ch: 0 | 1; pre: Pre }[] = [];
+  for (let k = 0; k < count; k++) {
+    const text = line(), comma = text.indexOf(',');
+    const input = text.startsWith('CHAN2') ? 1 : 0;
+    heads.push({ ch: swapped ? (input ? 0 : 1) : input, pre: parsePre(text.slice(comma + 1)) }); // swapped: as the screen numbers it
+  }
+  return heads.map(({ ch, pre }) => {
+    const n = pre.points * (pre.type === 2 ? 4 : pre.type === 1 ? 2 : 1), bytes = bin.subarray(at, at + n);
+    if (bytes.length < n) throw new Error(t('WAV:FRAM? data cut short'));
+    at += n;
+    return toFrame(ch, seq, pre, bytes);
+  });
+}
+
+
+
+export const strideOf = (n: number, pts: number) => (pts && n > pts ? Math.ceil(n / pts) : 1); // the firmware's rounding
 
 // The points mode is a session setting: always state it (Bode and CSV need samples, not pairs). STR: every
 // stride-th sample; PEAK: min/max a bucket; MEAN: min/max and mean a bucket (FW.mean). Its preamble type is its index.
-type PointMode = 'STR' | 'PEAK' | 'MEAN';
+export type PointMode = 'STR' | 'PEAK' | 'MEAN';
 const MODES: PointMode[] = ['STR', 'PEAK', 'MEAN'];
-const modeCmd = (mode: PointMode) => (desktop() ? [`WAV:POIN:MODE ${mode}`] : []);
+export const modeCmd = (mode: PointMode) => (desktop() ? [`WAV:POIN:MODE ${mode}`] : []);
 // Only a decimated window has buckets; one sample a point is read as samples.
-const bucketMode = (mode: PointMode, stride: number) => (stride > 1 ? mode : 'STR');
+export const bucketMode = (mode: PointMode, stride: number) => (stride > 1 ? mode : 'STR');
 
 // Reads the whole-record preamble (WAV:POIN 0), cuts the screen window with WAV:STAR/STOP and fetches
 // at most `pts` points of it; `full` fetches the whole record (exports). `mode` PEAK/MEAN asks for buckets
@@ -192,7 +249,7 @@ export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = fals
 // Then the trigger index follows each frame.
 type Geo = { samples: number; interval: number; origin0: number; key: string; moved?: string }; // moved: trigKey() a misplaced record was seen under
 let lastRecord: Omit<Geo, 'key'> | null = null;
-function geoKey() {
+export function geoKey() {
   const { scope: s, scopeStatus: t } = get();
   return JSON.stringify([s.tb, s.mdepth, s.ch[0].on, s.ch[1].on, s.roll, s.interleave, s.trig.pos, t.srate]);
 }
@@ -341,12 +398,10 @@ async function measureLive(got: Frame[], readUnder: string) {
   scopeData.marks = marks;
 }
 
-type Live = {
+export type Live = {
   ready: boolean; lastSeq: number; seen: number; missed: number; winN: number; winT: number; viewN: number;
   geo: Geo | null; measDue: number; how: string; preview: boolean; fftCh: number; fftDue: number;
   decoder: boolean; // the last pass was the Decoder workspace's
-  head: { samples: number; record: number } | null; // the last framed reply's (held false)
-  doneSeq: number; // held false: the last capture taken whole into history and persistence
 };
 
 // Does this pass read anything from the record after the trace (readouts, status/settings, FFT window)?
@@ -371,7 +426,7 @@ export async function scopeLoop(id: number) {
   clearHistory();
   set({ decoder: null });
   forgetWav();
-  const st: Live = { ready: false, lastSeq: NaN, seen: 0, missed: 0, winN: 0, winT: now(), viewN: 0, geo: null, measDue: 0, how: '', preview: false, fftCh: -1, fftDue: 0, decoder: false, head: null, doneSeq: NaN };
+  const st: Live = { ready: false, lastSeq: NaN, seen: 0, missed: 0, winN: 0, winT: now(), viewN: 0, geo: null, measDue: 0, how: '', preview: false, fftCh: -1, fftDue: 0, decoder: false };
   try {
     while (alive(id)) {
       if (paused) { await sleep(50); continue; }
@@ -470,13 +525,13 @@ async function readHeld(st: Live, got: Frame[], complete: boolean, readUnder: st
 // read MEAN, which has the PEAK pairs too. X-Y and MATH pair samples of both channels, so they ask for samples
 // (STR): a bucket's CH1 and CH2 minima are different instants.
 const samples = () => get().xy || mathShown(get());
-const howOf = (mode: PointMode) => (mode === 'STR' ? 'pts' : mode.toLowerCase());
+export const howOf = (mode: PointMode) => (mode === 'STR' ? 'pts' : mode.toLowerCase());
 const traceMode = (): PointMode =>
   samples() ? 'STR' : get().scope.reduction !== 'PEAK' && get().caps.scope.mean ? 'MEAN' : 'PEAK';
 // `keep`: this pass reads from the record afterwards (readsDue), so it never takes the preview (0.22 level).
 async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Frame[]> {
   const mode = traceMode(), pts = mode === 'STR' ? xyPts() : livePts();
-  if (!held()) return fetchFramed(st, pts, mode);
+  if (adapter) return adapter.liveFrames(st, pts, mode);
   const key = geoKey(), g = frameGeo(st.geo, key); // the settings this pass reads under, before any edit lands mid-pass
   if (g) return fetchAcquisition(st, g, chans, keep, pts, mode);
   st.how = `${pts} ${desktop() ? howOf(mode) : 'pts'}/ch`;
@@ -487,74 +542,6 @@ async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Fra
   }
   st.geo = desktop() && lastRecord ? { ...lastRecord, key } : null;
   return got;
-}
-
-// A device that keeps no record (COMMANDS.md, "How the panel reads captures"): every WAV:FRAM? is placed by its own
-// header. The first read under new settings takes the whole capture in `pts` points; each later one the screen's
-// window of the capture the last reply described. NAN: nothing new yet, no error.
-const WHOLE_STOP = 16777216;
-async function fetchFramed(st: Live, pts: number, mode: PointMode): Promise<Frame[]> {
-  const ask = framedAsk(st, pts, mode);
-  st.how = `FRAM ${ask.pts || 'all'} ${howOf(ask.mode)}/ch`;
-  const [r] = await wavRun([`WAV:STAR ${ask.first + 1}`, `WAV:STOP ${ask.stop}`, `WAV:POIN ${ask.pts}`, ...modeCmd(ask.mode), 'WAV:FRAM?'], FRAMED_MS);
-  if (!r.bin) { await sleep(NOTHING_NEW_MS); return []; }
-  const head = frameHead(r.bin), frames = parseFrame(r.bin, link.swapped);
-  if (!(head.samples > 0 && head.interval > 0 && head.record >= head.samples)) throw new Error(t('WAV:FRAM? header lacks samples, interval and record (COMMANDS.md)'));
-  if (!frames.length) return [];
-  const win = placeFramed(st, head, frames[0].xorig - head.interval * ask.first, ask);
-  const got = frames.map((f) => ({ ...f, win }));
-  if (ask.fft) framedSpectrum(st, got, ask.fft);
-  return got;
-}
-
-// The screen's window of the last capture, or the whole capture while its geometry is not known.
-// With FFT on, every FFT_MS the window is the spectrum's in every sample: that one reply draws and feeds it.
-function framedAsk(st: Live, pts: number, mode: PointMode) {
-  const g = st.geo?.key === geoKey() ? st.geo : null;
-  if (!g) return { first: 0, stop: WHOLE_STOP, end: Infinity, mode, pts, fft: 0 };
-  const w = screenWindow(g.samples, g.interval, g.origin0, get().scope, heldZoom(get()));
-  if (get().fft && !get().xy && now() >= st.fftDue) {
-    const f = fftWindow({ ...w, interval: g.interval });
-    return { first: f.first, stop: f.end, end: f.end, mode: 'STR' as const, pts: 0, fft: w.end - w.first };
-  }
-  return { first: w.first, stop: w.end, end: w.end, mode: bucketMode(mode, strideOf(w.end - w.first, pts)), pts, fft: 0 };
-}
-
-// The spectrum from a framed reply in every sample; `screen` the screen window's samples.
-function framedSpectrum(st: Live, got: Frame[], screen: number) {
-  st.fftDue = now() + FFT_MS;
-  const f = got.find((x) => x.ch === get().fftSrc) ?? got[0];
-  if (!f?.scale) return;
-  const { yinc, zero, yref } = f.scale, code = (v: number) => Math.round(v / yinc + yref + zero);
-  scopeData.fft = { ...f, screen, clipped: f.volts.some((v) => code(v) <= 0 || code(v) >= 255) };
-}
-
-// The reply's capture becomes the geometry the next window is cut from.
-function placeFramed(st: Live, head: ReturnType<typeof frameHead>, origin0: number, ask: { first: number; end: number }): RecordWindow {
-  st.geo = { samples: head.samples, interval: head.interval, origin0, key: geoKey() };
-  st.head = head;
-  lastRecord = { samples: head.samples, interval: head.interval, origin0 };
-  showRate(head.interval);
-  const screen = screenWindow(head.samples, head.interval, origin0, get().scope, heldZoom(get()));
-  return { first: ask.first, end: Math.min(ask.end, head.samples), start: screen.start, len: screen.len, interval: head.interval };
-}
-// The whole capture in `pts` points a channel (0: every sample), every input on in one reply: a device without a
-// held record (COMMANDS.md) can't be asked for its channels one by one. Null: NAN, nothing new.
-export async function fetchWhole(pts: number, timeout: number, run?: Run) {
-  const [r] = await wavRun(['WAV:STAR 1', `WAV:STOP ${WHOLE_STOP}`, `WAV:POIN ${pts}`, ...modeCmd('STR'), 'WAV:FRAM?'], timeout, run);
-  if (!r.bin) return null;
-  const head = frameHead(r.bin), frames = parseFrame(r.bin, link.swapped);
-  const win = { first: 0, end: head.samples, start: 0, len: head.samples, interval: head.interval };
-  return { head, frames: frames.map((f) => ({ ...f, win })) };
-}
-
-// A reply starts within 1 s (COMMANDS.md); the timeout counts from the last byte received.
-const FRAMED_MS = 2500, NOTHING_NEW_MS = 20;
-
-// Without ACQ:SRAT? the sample rate is the frames' own.
-function showRate(interval: number) {
-  const st = get().scopeStatus, srate = 1 / interval;
-  if (st.srate !== srate) set({ scopeStatus: { ...st, srate } });
 }
 
 // Both channels of one acquisition: a preview (0.22, PEAK only: WAV:VIEW? has no mean; nothing is read after it)
@@ -599,17 +586,8 @@ function chooseAuto(got: Frame[], fresh: boolean) {
   }
 }
 
-// A new capture: a new sequence; without a held record, a capture whose reply has all its samples (a part of one
-// still being taken comes again, longer, under the same sequence).
-function freshOf(seq: number, st: Live) {
-  if (held()) return seq !== st.lastSeq;
-  if (!st.head || st.head.samples < st.head.record || seq === st.doneSeq) return false;
-  st.doneSeq = seq;
-  return true;
-}
-
 function publish(got: Frame[], st: Live) {
-  const seq = got[0].seq, rec = st.geo ?? lastRecord, fresh = freshOf(seq, st);
+  const seq = got[0].seq, rec = st.geo ?? lastRecord, fresh = adapter ? adapter.fresh(seq, st) : seq !== st.lastSeq;
   if (get().scope.reduction === 'AUTO') chooseAuto(got, fresh);
   persistRecord(got, fresh);
   if (get().zoom && get().zoom!.seq !== seq) resetZoom(); // a new record on the meter
@@ -680,7 +658,7 @@ async function readOverview(seq: number) {
 }
 
 // The middle FFT_MAX samples of a window (WIRELESS_FFT_MAX running over wireless), or all of it.
-function fftWindow(w: RecordWindow): RecordWindow {
+export function fftWindow(w: RecordWindow): RecordWindow {
   const max = running() ? WIRELESS_FFT_MAX : FFT_MAX;
   const first = w.first + (Math.max(0, w.end - w.first - max) >> 1);
   return { ...w, first, end: Math.min(w.end, first + max) };
@@ -701,7 +679,7 @@ function spectrumDue(st: Live, live: Frame, win: RecordWindow) {
 async function readSpectrum(st: Live, got: Frame[]) {
   const { fft, fftSrc, xy } = get();
   if (!fft || xy) { scopeData.fft = null; return; }
-  if (!held()) return; // read with the trace (framedSpectrum)
+  if (adapter) return; // read with the trace
   const live = got.find((f) => f.ch === fftSrc) ?? got[0];
   if (paused || !live?.win || !live.scale) return;
   const win = fftWindow(live.win);
@@ -765,7 +743,7 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
     const wasRunning = ['RUN', 'AUTO', 'TD', 'WAIT'].includes(stat.text ?? ''); // unknown: left as it is
     if (wasRunning) await run(['STOP'], 1500);
     try {
-      if (!held()) return (await fetchWhole(0, 30000, run))?.frames.filter((f) => chans.includes(f.ch)) ?? []; // stopped: the last capture again
+      if (adapter) return await adapter.wholeCapture(chans, run);
       const got: Frame[] = [];
       for (const i of chans) got.push(await fetchChannel(i, 0, 30000, true, 'STR', run));
       if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error(t('channels came from different frames'));

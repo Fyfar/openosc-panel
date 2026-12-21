@@ -2,6 +2,8 @@
 // SCPI sync subscription, and system commands. Instruments live in ./dmm ./scope ./gen ./bode,
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
+import { adapter, setAdapter } from './adapter';
+import { contractAdapter } from './contract';
 import { LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
 import { allowOf, learnCaps, msgText, readProfile, Refused } from '../caps';
 import { modeOff } from '../caps/derive';
@@ -127,7 +129,9 @@ async function handshake(probe: boolean) {
   if (!idn) { await link.close(); throw new Error(t('No OpenOSC reply to *IDN?')); }
   if (probe) await probeBoard(idn);
   link.onClose = onLinkClosed;
-  link.allow = get().caps.commands ? allowOf(get().caps.commands!) : null;
+  const commands = get().caps.commands;
+  link.allow = commands ? allowOf(commands) : null;
+  setAdapter(commands ? contractAdapter : null);
   // par: read again before a switch that needs it (SYST:PAR?), never at connect; a device serving scope and meter at
   // once is always parallel.
   link.swapped = false;
@@ -357,7 +361,8 @@ export async function disconnect() {
   const stopped = await Promise.race([stopLoop().then(() => true), sleep(DISCONNECT_WAIT_MS).then(() => false)]);
   if (stopped && (decoderShown() || leaveOwed) && get().link === 'connected') await leave(true);
   // Another firmware may keep its keys locked after the port closes (COMMANDS.md, Remote mode).
-  if (stopped && get().caps.commands && get().remote && get().link === 'connected') await Promise.race([ctl(['SYST:REM OFF']), sleep(DISCONNECT_WAIT_MS)]);
+  const last = adapter?.closeLines(get().remote) ?? [];
+  if (stopped && last.length && get().link === 'connected') await Promise.race([ctl(last), sleep(DISCONNECT_WAIT_MS)]);
   expectClose = true;
   await link.close();
   // Its onLinkClosed has run by now (close waits for the read loop); during a switch or reconnect it
@@ -367,7 +372,7 @@ export async function disconnect() {
 }
 
 // OpenOSC as always; COMMANDS.md lists the short form.
-const scopWord = () => (get().caps.commands ? 'SCOP' : 'SCOPe');
+const scopWord = () => adapter?.scopeWord ?? 'SCOPe';
 
 async function switchProfile(want: Profile) {
   const mine = session, gone = () => session !== mine;
@@ -541,8 +546,7 @@ export async function setRemote(v: boolean) {
 export async function screenshot(): Promise<Blob | null> {
   try {
     // Another firmware may stop drawing under Remote: off for the picture, then back on (COMMANDS.md, Remote mode).
-    const rem = !!get().caps.commands && get().remote;
-    const [r] = await link.run([...(rem ? ['SYST:REM OFF'] : []), 'DISP:DATA?', ...(rem ? ['SYST:REM ON'] : [])], 10000);
+    const [r] = await link.run(adapter?.shotLines(get().remote) ?? ['DISP:DATA?'], 10000);
     if (!r.bin) { fail(t('Screenshot: {text}', { text: r.text ?? '' })); return null; }
     return new Blob([r.bin as BlobPart], { type: 'image/bmp' });
   } catch (e) {

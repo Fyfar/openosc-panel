@@ -69,7 +69,6 @@ export type Caps = {
     interleave: boolean;
     interleaveNote: Msg;
     frames: boolean; // WAV:FRAM? both channels from one capture, WAV:POIN:MODE PEAK, WAV:MEAS?, MMEM
-    held: boolean; // the device keeps the record it sent for more reads (WAV:PRE?, WAV:DATA?, WAV:SEQ?, WAV:SNAP); false: every WAV:FRAM? stands alone, placed by its header
     preview: boolean; // WAV:VIEW?
     grouped: boolean; // ACQ:STAT? / ACQ:SETT?
     mean: boolean; // WAV:POIN:MODE MEAN, DISP:CONT REDUCTION

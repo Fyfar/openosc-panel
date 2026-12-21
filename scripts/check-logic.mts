@@ -15,8 +15,7 @@ import { NO_SAVED, parseSaved, refFromCsv, savedJson, type BodeSaved } from '../
 import { clearBodeRef, keepBodeRef, loadBodeSaved, restoreLast } from '../src/bodeSaved.ts';
 import { refsFromCsv, scopeCsv } from '../src/scopeCsv.ts';
 import { loadRefCsv, scopeData } from '../src/io/scopeData.ts';
-import { parseMeas } from '../src/io/scope.ts';
-import { parseFrame } from '../src/io/frameParse.ts';
+import { parseFrame, parseMeas } from '../src/io/scope.ts';
 import { scopeDiff, trigDiff } from '../src/io/scopeSettings.ts';
 import { screenWindow } from '../src/io/scopeZoom.ts';
 import { genRestore, parseTone, pointCmds, frameSpan, rerange, scopeRestore, sweepScope, toneSpans } from '../src/io/bode.ts';

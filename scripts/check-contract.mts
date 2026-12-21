@@ -37,7 +37,6 @@ const BASIC = 'CHAN=2,TIMEBASE=5e-9..50,VDIV=0.01..10,DATA=WIN';
   assert.deepEqual(c.scope.trigTypes, ['EDGE', 'PULS', 'RUNT', 'SLOP'], 'trigger types from TRIG');
   assert.equal(c.scope.rollTb, 0.1, 'Roll from ROLL');
   assert.deepEqual(c.scope.probes, [1, 10, 100], 'probes from PROBE');
-  assert.equal(c.scope.held, false, 'no held record');
   assert.equal(c.session.both, false, 'MODE=1: one instrument at a time');
   assert.equal(c.gen?.maxHz.SIN, 1e6, 'sine up to 1 MHz');
   assert.equal(c.gen?.level, 'amp', 'GENLEV: a settable level');

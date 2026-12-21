@@ -1,4 +1,5 @@
 // Multimeter: config read/write, reading poll loop and parsing. The logging rules are in ../dmmlog.
+import { adapter } from './adapter';
 import { HOLD_MODES, LINK_LABEL, type DmmFunc, type VoltWarn } from '../device';
 import { clearLog, dmmCsvParts, logReading, measuredAs, nativeTc, recChanged, shownFunc } from '../dmmlog';
 import { TEST_CSV_HEADER, testCsvLine, testReading } from '../dmmtest';
@@ -89,7 +90,7 @@ function funcFromDevice(s: string, ranges: number[]): DmmFunc | null {
   return map[f] ?? null;
 }
 
-// coded: the function of the latest reading's code, for a device that doesn't answer FUNC? (COMMANDS.md).
+// coded: the function of the latest reading's code, from an adapter's device (no FUNC?).
 async function readDmmCfg(coded?: DmmFunc) {
   // FUNC2 FREQ: SYST:DMM:RES? reports the secondary (AC Hz) only after it; the flag is off at boot.
   // *CLS: CJUN? queues -230 when no junction is stored; don't leave it for the console to report.
@@ -107,14 +108,10 @@ async function readDmmCfg(coded?: DmmFunc) {
   if (confBusy || unsent()) return;
   const holdMode = HOLD_MODES.find((h) => hmode.toUpperCase().startsWith(h));
   const cj = num(cjun); // the stored manual junction; NAN (-230) when none is set
-  remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), ...meterType(v022, type), ...(link.allow ? known({ auto, hold, rel }) : { auto: on(auto), hold: on(hold), rel: on(rel) }), cj: Number.isFinite(cj) ? cj : null }, true);
+  remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), ...meterType(v022, type), ...(adapter?.dmmFlags({ auto, hold, rel }) ?? { auto: on(auto), hold: on(hold), rel: on(rel) }), cj: Number.isFinite(cj) ? cj : null }, true);
   typeInUse(v022, f);
   await loopShown(f);
 }
-
-// On/off settings the device answered; one it doesn't know (NAN) keeps its value.
-const known = (r: Record<'auto' | 'hold' | 'rel', string>) =>
-  Object.fromEntries(Object.entries(r).filter(([, v]) => v !== 'NAN').map(([k, v]) => [k, on(v)])) as Partial<Record<'auto' | 'hold' | 'rel', boolean>>;
 
 // The meter's Voltage warning (Measurement menu): WARNING answers `1,"On"`, the thresholds whole volts.
 const WARN_Q = ['SYST:DMM:CONT? WARNING', 'SYST:DMM:CONT? WARNDC', 'SYST:DMM:CONT? WARNAC'];
@@ -198,9 +195,7 @@ async function take(p: Poll, f: string[]) {
   p.n++;
   // FUNC? says VOLT for V and mV alike (CURR for A and mA): the reading's id shows a change on the
   // meter's keys. Read the new ranges before the reading is used.
-  // A device without FUNC? names its function only in the reading's code: the first one sets it too.
-  const noFunc = !!link.allow && !link.allow('FUNC?');
-  if (p.func !== f[0] && (p.func !== undefined || noFunc)) await readDmmCfg(noFunc ? BY_ID[+f[0]] : undefined);
+  if (p.func !== f[0] && (p.func !== undefined || adapter)) await readDmmCfg(adapter ? BY_ID[+f[0]] : undefined); // an adapter's: also its first
   p.func = f[0];
   // The first reading after CONF is a settling placeholder (read 0 in 3 of 3 tests).
   if (discardNext) discardNext = false;
