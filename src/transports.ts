@@ -40,6 +40,16 @@ export const choicesAt = (p: Place): LinkKind[] => {
   return links.includes('wifi') ? links : [...links, 'wifi'];
 };
 
+// A typed WebSocket address (`ws://host:port[/path]`), null when it isn't one. From an https page the browser
+// connects only to this computer (localhost, 127.0.0.1, [::1]); other hosts work from an http page.
+export function wsAddress(text: string, secure = false): string | null {
+  let u: URL;
+  try { u = new URL(text.trim()); } catch { return null; }
+  if (u.protocol !== 'ws:' || !u.port) return null;
+  return secure && !isLoopback(u.hostname) ? null : u.href;
+}
+const isLoopback = (host: string) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
+
 // The module serves the page and the socket on one host; `npm run dev` proxies /scpi to a module.
 export const wifiUrl = () => (DEV ? `ws://${location.host}/scpi` : `ws://${location.hostname}:5026/scpi`);
 

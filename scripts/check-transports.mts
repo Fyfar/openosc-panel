@@ -3,7 +3,7 @@
 import { assert, passed } from './assert.mts';
 import { Link, sleep } from '../src/link.ts';
 import { SIGNAL_NONE } from '../src/device.ts';
-import { blePipe, choicesAt, linksAt, type Place, wsPipe } from '../src/transports.ts';
+import { blePipe, choicesAt, linksAt, type Place, wsAddress, wsPipe } from '../src/transports.ts';
 import { link } from '../src/io/core.ts';
 import { connect, disconnect, setMode } from '../src/io/index.ts';
 import { useDev } from '../src/store.ts';
@@ -276,5 +276,14 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   assert.deepEqual([meter.rssiAt.length, st().signal.dbm], [0, null], 'below the 0.23 level: never read');
   await disconnect();
 }
+
+// A typed address (another firmware's simulator): ws:// with a port; from an https page only this computer.
+assert.equal(wsAddress(' ws://localhost:5026 '), 'ws://localhost:5026/', 'trimmed, normalized');
+assert.equal(wsAddress('ws://192.168.1.9:5026/scpi'), 'ws://192.168.1.9:5026/scpi', 'a LAN host from an http page');
+assert.equal(wsAddress('ws://192.168.1.9:5026', true), null, 'not from an https page');
+assert.equal(wsAddress('ws://127.0.0.1:5026', true), 'ws://127.0.0.1:5026/', 'loopback from https');
+assert.equal(wsAddress('ws://[::1]:5026', true), 'ws://[::1]:5026/', 'IPv6 loopback from https');
+for (const bad of ['ws://localhost', 'wss://localhost:1', 'http://localhost:5026', 'localhost:5026', 'ws://'])
+  assert.equal(wsAddress(bad), null, `refused: ${bad}`);
 
 passed('check-transports');

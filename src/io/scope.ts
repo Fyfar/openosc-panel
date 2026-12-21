@@ -15,6 +15,7 @@ import { clamp } from '../format';
 import { LIVE_PTS, heldZoom, nap, resetZoom, screenWindow } from './scopeZoom';
 import { captureOf, interleaveState, readScopeReplies, scopeDiff, settingsOf, sweepOf, type StatusReply } from './scopeSettings';
 import { clearHistory, keepRecord, mathOf, scopeData, traceKey } from './scopeData';
+import { frameHead, parseFrame, parsePre, toFrame } from './frameParse';
 
 type Scope = State['scope'];
 
@@ -54,11 +55,11 @@ const FRAME_MAX_MS = 1000;
 const desktop = () => get().caps.scope.frames;
 // The device keeps the record it sent for more reads (OpenOSC); false: each WAV:FRAM? stands alone (COMMANDS.md).
 const held = () => get().caps.scope.held;
-const dec = new TextDecoder();
 // Status (run state, sample rate, counters, Remote) every 500 ms. Settings as often while the device
 // keys work; under SYST:REM only the app changes them (MENU hold ends Remote, seen in the status), so
 // then once 1.3 s after an edit (remote() ignores the device for 1.2 s) and every 5 s as a safety net.
 const STATUS_MS = 500, SETTINGS_MS = 500, LOCKED_SETTINGS_MS = 5000, EDIT_READ_MS = 1300;
+const CONTRACT_WIRELESS_SETTINGS_MS = 2000; // COMMANDS.md: another firmware's settings every 2 s over Wi-Fi and Bluetooth
 const due = { status: 0, settings: 0 }; // 0 = read on the next loop pass
 let paused = 0;
 
@@ -142,7 +143,7 @@ async function readDue(force = false, lease = false, ahead = 0) {
   const settings = force || t > due.settings;
   await readScope(force, settings, lease);
   due.status = now() + STATUS_MS;
-  if (settings) due.settings = now() + (get().remote ? LOCKED_SETTINGS_MS : SETTINGS_MS);
+  if (settings) due.settings = now() + (get().remote ? LOCKED_SETTINGS_MS : !held() && wireless() ? CONTRACT_WIRELESS_SETTINGS_MS : SETTINGS_MS);
 }
 
 // While a record is still filling, frame reads fail and readScope (which runs inside the
@@ -154,72 +155,6 @@ async function readWaiting() {
   if (swe !== 'NAN') remote('scope', { sweep });
   set({ scopeStatus: { ...st, stat, lastSweep: sweep === 'SING' ? st.lastSweep : sweep, capture: captureOf(prog, st.capture) } });
 }
-
-// Preamble: format,type,points,count,xinc,xorigin,xref,yinc,zero code,128. Type 1 = PEAK
-// (min,max byte pairs, points = buckets), type 2 = MEAN (min, max, int16 mean). For the whole record (WAV:POIN 0) points = samples,
-// xinc = sample interval and xorigin = −interval·triggerIndex when triggered, else 0 (waveform.cpp).
-type Pre = { type: number; points: number; xinc: number; xorig: number; yinc: number; zero: number; yref: number };
-function parsePre(text: string): Pre {
-  const [, type, points, , xinc, xorig, , yinc, zero, yref] = text.split(',').map(Number);
-  if (!(points > 0 && xinc > 0)) throw new Error(`preamble "${text}"`);
-  return { type, points, xinc, xorig, yinc, zero, yref };
-}
-
-function toFrame(ch: 0 | 1, seq: number, p: Pre, b: Uint8Array): Frame {
-  const volt = (x: number) => (x - p.yref - p.zero) * p.yinc;
-  const head = { ch, seq, xinc: p.xinc, xorig: p.xorig, scale: { yinc: p.yinc, zero: p.zero, yref: p.yref } };
-  if (p.type !== 1 && p.type !== 2) {
-    // A plain loop: Float32Array.from(b, volt) takes 8 ms on a full 65 536-sample window, this 0.3 ms.
-    const volts = new Float32Array(b.length);
-    for (let i = 0; i < b.length; i++) volts[i] = volt(b[i]);
-    return { ...head, volts };
-  }
-  // Type 2 (MEAN): min, max, then the bucket's mean as a signed int16 LE in ADC codes × 256 (SCPI_DESKTOP.md).
-  const mean = p.type === 2, w = mean ? 4 : 2, n = Math.floor(b.length / w);
-  const lo = new Float32Array(n), hi = new Float32Array(n), volts = new Float32Array(n);
-  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  for (let i = 0; i < n; i++) {
-    lo[i] = volt(b[w * i]);
-    hi[i] = volt(b[w * i + 1]);
-    volts[i] = mean ? (dv.getInt16(w * i + 2, true) / 256 - p.zero) * p.yinc : (lo[i] + hi[i]) / 2;
-  }
-  return { ...head, volts, lo, hi, ...(mean ? { mean } : {}) };
-}
-
-// The first line of a WAV:FRAM? block: `seq,count`, and from a device described by COMMANDS.md also the capture's
-// samples so far, its sample interval and its complete length (NaN when absent).
-export function frameHead(bin: Uint8Array) {
-  const i = bin.indexOf(0x0a), [seq, , samples, interval, record] = dec.decode(bin.subarray(0, i < 0 ? 0 : i)).split(',').map(Number);
-  return { seq, samples, interval, record };
-}
-
-// WAV:FRAM? payload: "seq,count\n", one "CHANn,<preamble of the points sent>\n" per channel, then
-// each channel's points in that order (SCPI_DESKTOP.md).
-export function parseFrame(bin: Uint8Array, swapped = false): Frame[] {
-  let at = 0;
-  const line = () => {
-    const i = bin.indexOf(0x0a, at);
-    if (i < 0) throw new Error(t('WAV:FRAM? header cut short'));
-    const text = dec.decode(bin.subarray(at, i));
-    at = i + 1;
-    return text;
-  };
-  const [seq, count] = line().split(',').map(Number);
-  const heads: { ch: 0 | 1; pre: Pre }[] = [];
-  for (let k = 0; k < count; k++) {
-    const text = line(), comma = text.indexOf(',');
-    const input = text.startsWith('CHAN2') ? 1 : 0;
-    heads.push({ ch: swapped ? (input ? 0 : 1) : input, pre: parsePre(text.slice(comma + 1)) }); // swapped: as the screen numbers it
-  }
-  return heads.map(({ ch, pre }) => {
-    const n = pre.points * (pre.type === 2 ? 4 : pre.type === 1 ? 2 : 1), bytes = bin.subarray(at, at + n);
-    if (bytes.length < n) throw new Error(t('WAV:FRAM? data cut short'));
-    at += n;
-    return toFrame(ch, seq, pre, bytes);
-  });
-}
-
-
 
 const strideOf = (n: number, pts: number) => (pts && n > pts ? Math.ceil(n / pts) : 1); // the firmware's rounding
 
@@ -559,31 +494,41 @@ async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Fra
 // window of the capture the last reply described. NAN: nothing new yet, no error.
 const WHOLE_STOP = 16777216;
 async function fetchFramed(st: Live, pts: number, mode: PointMode): Promise<Frame[]> {
-  const s = get().scope, zoom = heldZoom(get()), key = geoKey(), g = st.geo?.key === key ? st.geo : null;
-  const w = g ? screenWindow(g.samples, g.interval, g.origin0, s, zoom) : null;
-  const first = w?.first ?? 0, m = w ? bucketMode(mode, strideOf(w.end - w.first, pts)) : mode;
-  st.how = `FRAM ${pts} ${howOf(m)}/ch`;
-  const [r] = await wavRun([`WAV:STAR ${first + 1}`, `WAV:STOP ${w?.end ?? WHOLE_STOP}`, `WAV:POIN ${pts}`, ...modeCmd(m), 'WAV:FRAM?'], FRAMED_MS);
+  const ask = framedAsk(st, pts, mode);
+  st.how = `FRAM ${pts} ${howOf(ask.mode)}/ch`;
+  const [r] = await wavRun([`WAV:STAR ${ask.first + 1}`, `WAV:STOP ${ask.stop}`, `WAV:POIN ${pts}`, ...modeCmd(ask.mode), 'WAV:FRAM?'], FRAMED_MS);
   if (!r.bin) { await sleep(NOTHING_NEW_MS); return []; }
   const head = frameHead(r.bin), frames = parseFrame(r.bin, link.swapped);
   if (!(head.samples > 0 && head.interval > 0 && head.record >= head.samples)) throw new Error(t('WAV:FRAM? header lacks samples, interval and record (COMMANDS.md)'));
   if (!frames.length) return [];
-  const origin0 = frames[0].xorig - head.interval * first;
-  st.geo = { samples: head.samples, interval: head.interval, origin0, key };
-  st.head = head;
-  showRecord(head.samples, head.interval);
-  const screen = screenWindow(head.samples, head.interval, origin0, s, zoom);
-  const win = { first, end: Math.min(w?.end ?? head.samples, head.samples), start: screen.start, len: screen.len, interval: head.interval };
+  const win = placeFramed(st, head, frames[0].xorig - head.interval * ask.first, ask);
   return frames.map((f) => ({ ...f, win }));
+}
+
+// The screen's window of the last capture, or the whole capture while its geometry is not known.
+function framedAsk(st: Live, pts: number, mode: PointMode) {
+  const g = st.geo?.key === geoKey() ? st.geo : null;
+  if (!g) return { first: 0, stop: WHOLE_STOP, end: Infinity, mode };
+  const w = screenWindow(g.samples, g.interval, g.origin0, get().scope, heldZoom(get()));
+  return { first: w.first, stop: w.end, end: w.end, mode: bucketMode(mode, strideOf(w.end - w.first, pts)) };
+}
+
+// The reply's capture becomes the geometry the next window is cut from.
+function placeFramed(st: Live, head: ReturnType<typeof frameHead>, origin0: number, ask: { first: number; end: number }): RecordWindow {
+  st.geo = { samples: head.samples, interval: head.interval, origin0, key: geoKey() };
+  st.head = head;
+  lastRecord = { samples: head.samples, interval: head.interval, origin0 };
+  showRate(head.interval);
+  const screen = screenWindow(head.samples, head.interval, origin0, get().scope, heldZoom(get()));
+  return { first: ask.first, end: Math.min(ask.end, head.samples), start: screen.start, len: screen.len, interval: head.interval };
 }
 // A reply starts within 1 s (COMMANDS.md); the timeout counts from the last byte received.
 const FRAMED_MS = 2500, NOTHING_NEW_MS = 20;
 
 // Without ACQ:SRAT? the sample rate is the frames' own.
-function showRecord(samples: number, interval: number) {
+function showRate(interval: number) {
   const st = get().scopeStatus, srate = 1 / interval;
   if (st.srate !== srate) set({ scopeStatus: { ...st, srate } });
-  lastRecord = { samples, interval, origin0: 0 };
 }
 
 // Both channels of one acquisition: a preview (0.22, PEAK only: WAV:VIEW? has no mean; nothing is read after it)

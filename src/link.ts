@@ -377,7 +377,7 @@ export class Link {
 
 // `<maker>,<model>,<serial>,<version>`: four fields, the maker a word. A leftover reply of another query (numbers,
 // `KEY=value` fields, an error) is none.
-export const isIdn = (r: string) => /^[A-Za-z][^,=]*,[^,=]*,[^,=]*,[^,=]*$/.test(r.trim());
+const isIdn = (r: string) => /^[A-Za-z][^,=]*,[^,=]*,[^,=]*,[^,=]*$/.test(r.trim());
 
 export const matches = (p: SerialPort) => {
   const i = p.getInfo();

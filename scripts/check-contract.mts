@@ -5,7 +5,7 @@
 import { assert, passed } from './assert.mts';
 import { readFileSync } from 'node:fs';
 import { sleep } from '../src/link.ts';
-import { connect, disconnect, setMode } from '../src/io/index.ts';
+import { connect, disconnect, screenshot, setMode, setRemote } from '../src/io/index.ts';
 import { scopeData } from '../src/io/scopeData.ts';
 import { useDev } from '../src/store.ts';
 import { contractCaps, contractCommands, headerOf } from '../src/caps/contract.ts';
@@ -80,9 +80,12 @@ function contractDevice(k: Knobs) {
     }
     if (k.grow && samples < k.record) samples = Math.min(k.record, samples + k.grow);
     else { seq++; if (k.grow) samples = k.grow; }
-    const bytes = Uint8Array.from([...enc.encode(lines.join('\n') + '\n'), ...body]), len = String(bytes.length);
-    return Uint8Array.from([...enc.encode(`#${len.length}${len}`), ...bytes, 10]);
+    return block(Uint8Array.from([...enc.encode(lines.join('\n') + '\n'), ...body]));
   }
+  const block = (bytes: Uint8Array) => {
+    const len = String(bytes.length);
+    return Uint8Array.from([...enc.encode(`#${len.length}${len}`), ...bytes, 10]);
+  };
   const port = fakePort((c) => {
     const [h, arg = ''] = c.split(/ (.*)/), head = headerOf(c), ch = /^CHAN([12])/.exec(c)?.[1];
     if (!allowed.has(head)) { unlisted.push(c); errors.push('-113,"Undefined header"'); return c.includes('?') ? 'NAN' : null; }
@@ -91,6 +94,7 @@ function contractDevice(k: Knobs) {
     if (c === 'SYST:ERR?') return errors.shift() ?? '0,"No error"';
     if (c === '*CLS') { errors.length = 0; return null; }
     if (c === 'WAV:FRAM?') return frame();
+    if (c === 'DISP:DATA?') return block(enc.encode('BM fake'));
     if (c === 'TRIG:STAT?') return k.triggered ? 'TD' : 'AUTO';
     if (c === 'SYST:DMM:RES?') return `${k.dmmCode},1.2345,0,0,0,2,1,0,0,${++dmmSeq}`;
     if (h === 'WAV:STAR') { w.star = +arg; return null; }
@@ -165,6 +169,20 @@ await session({}, async (d) => {
   await until(() => d.written.includes('OUTP ON'), 'generator edits sent', 3000);
   for (const c of ['SOUR:FUNC SQUare', 'SOUR:FREQ 1000', 'SOUR:VOLT 2.5', 'OUTP ON']) assert.ok(d.written.includes(c), `sent ${c}`);
 });
+
+// --- Remote: a screenshot unlocks for the picture and locks again; closing the port unlocks
+{
+  let d!: ReturnType<typeof contractDevice>;
+  await session({}, async (dev) => {
+    d = dev;
+    await setRemote(true);
+    await until(() => get().remote, 'Remote on');
+    const at = d.written.length;
+    assert.ok(await screenshot(), 'a picture');
+    assert.deepEqual(d.written.slice(at).filter((c) => /REM|DISP/.test(c)), ['SYST:REM OFF', 'DISP:DATA?', 'SYST:REM ON'], 'unlocked for it, then locked');
+  });
+  assert.equal(d.written.filter((c) => c.startsWith('SYST:REM ')).at(-1), 'SYST:REM OFF', 'keys unlocked before the port closed');
+}
 
 // --- both at once (no MODE): no SYST:MODE ever
 await session({ cap: BASIC + ',DMMF=VDC;RES' }, async (d) => {

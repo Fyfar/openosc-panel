@@ -3,7 +3,7 @@
 import { DMM_FUNC_IDS, TRIG_TYPES, type DmmFunc, type Profile, type Shape } from '../device';
 import { N_ } from '../i18n';
 import { nums, parseCaps, words, type Fields } from './fields';
-import type { Caps, Link, Msg } from '.';
+import type { Caps, GenCaps, Link, Msg } from '.';
 
 const msg = (text: string, values?: Msg['values']): Msg => ({ text, values });
 const NOT_REPORTED = msg(N_("Not reported by this device's firmware"));
@@ -108,20 +108,28 @@ function rollOf(f: Fields) {
 }
 
 // idnModel: the model field of *IDN?, the label without MODEL. maker/version: the firmware label.
-export function contractCaps(idn: { maker: string; model: string; fw: string }, reply: string): Caps {
+// The fields the panel can't work without; refused with the first one missing.
+function required(reply: string) {
   const f = parseCaps(reply);
   if (!reply.includes('=')) throw refuse(N_("This device's firmware doesn't describe itself (SYST:CAP?). The panel works with firmware that follows its device contract: COMMANDS.md."));
   if (!f.CHAN) throw refuse(N_('Its SYST:CAP? reply reports no oscilloscope (CHAN). The panel needs one for now: COMMANDS.md.'));
   const channels = Number(f.CHAN[0]) as 1 | 2, timebases = nums(f, 'TIMEBASE'), vdiv = nums(f, 'VDIV');
   const missing = channels !== 1 && channels !== 2 ? 'CHAN' : !timebases.length ? 'TIMEBASE' : !vdiv.length ? 'VDIV' : !f.DATA?.includes('WIN') ? 'DATA=WIN' : null;
   if (missing) throw refuse(N_('Its SYST:CAP? reply has no valid {field}, which the panel needs: COMMANDS.md.'), { field: missing });
-  const rollTb = rollOf(f), trig = words(f, 'TRIG', ['PULS', 'RUNT', 'SLOP'] as const);
-  const why: Caps['why'] = {};
+  return { f, channels, timebases, vdiv };
+}
+
+function whyOf(channels: number, trig: unknown[], gen: GenCaps | null): Caps['why'] {
+  const why: Caps['why'] = { files: NOT_REPORTED, cal: NOT_REPORTED, arb: NOT_REPORTED, decoderSetup: NOT_REPORTED };
   if (channels === 1) why.ch2 = msg(N_('This device has one input'));
   if (!trig.length) why.qualTrig = NOT_REPORTED;
-  why.files = why.cal = why.arb = why.decoderSetup = NOT_REPORTED;
-  const gen = genOf(f);
   if (gen && !gen.maxHz.SIN) why.shapes = NOT_REPORTED;
+  return why;
+}
+
+export function contractCaps(idn: { maker: string; model: string; fw: string }, reply: string): Caps {
+  const { f, channels, timebases, vdiv } = required(reply);
+  const rollTb = rollOf(f), trig = words(f, 'TRIG', ['PULS', 'RUNT', 'SLOP'] as const), gen = genOf(f);
   return {
     board: f.MODEL?.join(';') ?? idn.model,
     firmware: `${idn.maker} ${idn.fw}`,
@@ -142,7 +150,7 @@ export function contractCaps(idn: { maker: string; model: string; fw: string }, 
     decoder: null,
     files: false, signal: false, buzzer: false, tone: false,
     commands: contractCommands(f),
-    why,
+    why: whyOf(channels, trig, gen),
   };
 }
 

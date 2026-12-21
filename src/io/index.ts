@@ -185,8 +185,11 @@ function onLinkClosed() {
 
 // A remembered port that opens but stays silent takes ~15 s to give up on. By then the click's
 // user activation (~5 s) is gone and requestPort() would throw, so ask for a second click.
+// "Show all serial ports": the browser's list without OpenOSC's USB ID filter, asked every time (another device's
+// port may be granted too).
 async function pickPort() {
-  const granted = skipGranted ? undefined : (await navigator.serial!.getPorts()).find(matches);
+  const all = get().allPorts;
+  const granted = skipGranted || all ? undefined : (await navigator.serial!.getPorts()).find(matches);
   if (granted) {
     try { await openPort(granted); return; } catch (e) {
       if (e instanceof Error && e.cause instanceof Refused) throw e; // it answered: the device is the problem, not the port
@@ -196,7 +199,7 @@ async function pickPort() {
       }
     }
   }
-  await openPort(await navigator.serial!.requestPort({ filters: [{ usbVendorId: VID }] }));
+  await openPort(await navigator.serial!.requestPort(all ? {} : { filters: [{ usbVendorId: VID }] }));
 }
 
 export async function connect(kind: LinkKind = 'usb') {
@@ -225,7 +228,7 @@ export async function connect(kind: LinkKind = 'usb') {
 // Bluetooth asks for the device once (needs the click); the returned opener reconnects to it without asking.
 async function opener(kind: 'wifi' | 'ble'): Promise<() => Promise<Transport>> {
   if (kind === 'wifi') {
-    const url = wifiUrl();
+    const url = get().wsAddr || wifiUrl();
     return () => wsPipe(url);
   }
   const device = await pickBle();
@@ -286,7 +289,7 @@ async function reconnect() {
 async function reopen(old: SerialPort | null, ms: number, probe: boolean, gone: () => boolean, fits = () => true) {
   const skip = new Set<SerialPort>();
   for (const end = now() + ms; now() < end && !gone();) {
-    const ports = (await navigator.serial!.getPorts()).filter((x) => matches(x) && !skip.has(x));
+    const ports = (await navigator.serial!.getPorts()).filter((x) => sameUsb(x, old) && !skip.has(x));
     const p = ports.find((x) => x !== old) ?? ports.find((x) => x === old);
     if (!p) { await sleep(30); continue; }
     if (p !== old) skip.add(p);
@@ -296,6 +299,13 @@ async function reopen(old: SerialPort | null, ms: number, probe: boolean, gone: 
     await link.close();
   }
   throw new Error(gone() ? 'disconnected' : t('device did not come back'));
+}
+
+// A port of the device that dropped: OpenOSC's USB ID, or with "Show all serial ports" the dropped port's own.
+function sameUsb(p: SerialPort, old: SerialPort | null) {
+  if (!get().allPorts || !old) return matches(p);
+  const a = p.getInfo(), b = old.getInfo();
+  return a.usbVendorId === b.usbVendorId && a.usbProductId === b.usbProductId;
 }
 
 // Wi-Fi / Bluetooth: the same module again, no chooser. A refused or failed open (Wi-Fi: 409 until the module
@@ -346,6 +356,8 @@ export async function disconnect() {
   if (get().lease === 'cal') await Promise.race([calEnd(), sleep(DISCONNECT_WAIT_MS)]); // cancel a run before the port goes
   const stopped = await Promise.race([stopLoop().then(() => true), sleep(DISCONNECT_WAIT_MS).then(() => false)]);
   if (stopped && (decoderShown() || leaveOwed) && get().link === 'connected') await leave(true);
+  // Another firmware may keep its keys locked after the port closes (COMMANDS.md, Remote mode).
+  if (stopped && get().caps.commands && get().remote && get().link === 'connected') await Promise.race([ctl(['SYST:REM OFF']), sleep(DISCONNECT_WAIT_MS)]);
   expectClose = true;
   await link.close();
   // Its onLinkClosed has run by now (close waits for the read loop); during a switch or reconnect it
@@ -525,7 +537,9 @@ export async function setRemote(v: boolean) {
 
 export async function screenshot(): Promise<Blob | null> {
   try {
-    const [r] = await link.run(['DISP:DATA?'], 10000);
+    // Another firmware may stop drawing under Remote: off for the picture, then back on (COMMANDS.md, Remote mode).
+    const rem = !!get().caps.commands && get().remote;
+    const [r] = await link.run([...(rem ? ['SYST:REM OFF'] : []), 'DISP:DATA?', ...(rem ? ['SYST:REM ON'] : [])], 10000);
     if (!r.bin) { fail(t('Screenshot: {text}', { text: r.text ?? '' })); return null; }
     return new Blob([r.bin as BlobPart], { type: 'image/bmp' });
   } catch (e) {

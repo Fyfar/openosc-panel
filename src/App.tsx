@@ -8,12 +8,12 @@ import { useShallow } from 'zustand/react/shallow';
 import { genSummary, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import { connectTexts, msgText } from './caps';
 import * as io from './io';
-import { choicesAt, here, linksAt, onModule } from './transports';
+import { choicesAt, here, linksAt, onModule, wsAddress } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
 import { set, setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { boardLabel, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
 import { setTheme } from './theme';
-import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
+import { Btn, Menu, MenuItem, Modal, Seg, Toggle } from './ui';
 import { FilesDialog } from './views/Files';
 import { CalDialog } from './views/ScopeCal';
 import version from '../VERSION?raw';
@@ -431,7 +431,9 @@ function ConnectScreen() {
   const links = linksAt(place);
   const choices = choicesAt(place);
   const [kind, setKind] = useState<LinkKind | undefined>(choices[0]);
-  const away = kind === 'wifi' && !links.includes('wifi'); // Wi-Fi only from the module's page
+  const wsAddr = useDev((s) => s.wsAddr);
+  // Wi-Fi only from the module's page, or at a typed address (another firmware's simulator or device)
+  const away = kind === 'wifi' && !links.includes('wifi') && !wsAddr;
   const Icon = kind && LINK_ICON[kind];
   return (
     <div className="flex min-h-dvh items-center justify-center p-4">
@@ -455,6 +457,7 @@ function ConnectScreen() {
             />
           )}
           {kind && <Checklist kind={kind} away={away} />}
+          {kind && <OtherDevices kind={kind} secure={place.secure} />}
           {kind === 'usb' && (
             <div className="mt-4 flex gap-3 rounded-md border border-amber/40 bg-amber/10 p-3 text-sm text-amber">
               <ShieldAlert size={18} className="shrink-0" />
@@ -476,6 +479,30 @@ function ConnectScreen() {
         </div>
       </div>
     </div>
+  );
+}
+
+// Firmware other than OpenOSC (COMMANDS.md): its serial port has another USB ID, its socket another address.
+function OtherDevices({ kind, secure }: { kind: LinkKind; secure: boolean }) {
+  const allPorts = useDev((s) => s.allPorts), wsAddr = useDev((s) => s.wsAddr);
+  const [text, setText] = useState(wsAddr);
+  const bad = text.trim() !== '' && !wsAddress(text, secure);
+  if (kind === 'usb') return <div className="mt-3"><Toggle label={t('Show all serial ports (other firmware)')} on={allPorts} onChange={(v) => set({ allPorts: v })} /></div>;
+  if (kind !== 'wifi') return null;
+  return (
+    <label className="mt-3 block space-y-1 text-xs">
+      <span className="text-muted">{t('Other address (other firmware), e.g. ws://localhost:5026')}</span>
+      <input
+        value={text}
+        placeholder="ws://host:port"
+        onChange={(e) => {
+          setText(e.target.value);
+          set({ wsAddr: wsAddress(e.target.value, secure) ?? '' }); // a half-typed address is no address
+        }}
+        className={clsx('w-full rounded-md border bg-canvas px-2 py-1.5 font-mono text-sm', bad ? 'border-danger' : 'border-border')}
+      />
+      {bad && <span className="text-danger">{secure ? t('From this page only an address on this computer works (ws://localhost:port).') : t('Not a ws://host:port address.')}</span>}
+    </label>
   );
 }
 

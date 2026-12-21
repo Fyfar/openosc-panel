@@ -120,6 +120,10 @@ export type State = {
   // DMM readout's dB level in AC V/mV (panel-computed, kept) and dB rel's reference in volts (session only).
   dmmDb: DbType;
   dmmFont: DmmFont;
+  // Connect card: offer every serial port, not only OpenOSC's USB ID (other firmware has none of its own); a typed
+  // WebSocket address (a firmware's simulator), '' for the Wireless Module's own.
+  allPorts: boolean;
+  wsAddr: string;
   dmmDbRef: number | null;
   trendY: TrendY | null;
   fft: boolean;
@@ -268,6 +272,8 @@ export const useDev = create<State>((set) => ({
   trendWin: 60,
   dmmDb: 'dBm50',
   dmmFont: 'MONO',
+  allPorts: false,
+  wsAddr: '',
   dmmDbRef: null,
   trendY: null,
   fft: false,
