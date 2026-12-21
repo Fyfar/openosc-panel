@@ -142,7 +142,7 @@ ignores `format`, `count` and `xref`: send `0`, `1`, `0` or anything else.
 | `type` | `0`: one unsigned byte per point. `1`: two unsigned bytes per point, the minimum then the maximum of the samples it covers |
 | `points` | points of this input, up to 65536; the panel reads a longer capture in several windows |
 | `xinc` | seconds between points: `interval` × the samples a point covers |
-| `xorigin` | seconds from the trigger to the window's first sample, negative before the trigger. Not triggered (Auto without a trigger, Roll): seconds from the capture's first sample, `(WAV:STAR − 1) × interval`. A trigger on the capture's first sample counts as no trigger |
+| `xorigin` | seconds from the trigger to the window's first sample: negative when the window starts before the trigger, positive when the trigger is before it, even before the capture's first sample (`TIM:OFFS` far left). Not triggered (Auto without a trigger, Roll): seconds from the capture's first sample, `(WAV:STAR − 1) × interval`. A trigger on the capture's first sample counts as no trigger |
 | `yinc`, `yorigin`, `yref` | a byte `b` is `(b − yref − yorigin) × yinc` volts at the probe tip |
 
 - `sequence` doesn't change while the device is stopped.
@@ -171,12 +171,12 @@ CHAN2,0,0,4,1,1e-6,-1e-6,0,0.04,0,128
 
 1. **First read**, after connecting and after a change of time base, depth, inputs or Roll: `WAV:STAR 1`,
    `WAV:STOP 16777216`, `WAV:POIN <n>`, `WAV:POIN:MODE PEAK`, `WAV:FRAM?`. That is the whole capture in `n` points.
-   Its header gives `samples`, `interval` and `record`, and `xorigin` gives where the trigger is.
+   Its header gives `samples`, `interval` and `record`.
 2. **Each next read** sets the window to the part of the capture the screen shows and asks `WAV:FRAM?`. The
-   panel places the window from the last reply: around the trigger that `xorigin` gives; without a trigger, the
-   newest samples in Roll, else the place a trigger would have. A device puts its trigger at sample
-   `floor((record − 1) × TRIG:POS / 100) + 1` with `HPOS`, at `floor((record − 1) / 2) + 1` without it; with
-   `HOFF`, `TIM:OFFS / interval` samples earlier (rounded).
+   panel places the window from the last header and its settings, not from `xorigin`: in Roll the newest samples;
+   otherwise around sample `floor((record − 1) × TRIG:POS / 100) + 1` with `HPOS`, `floor((record − 1) / 2) + 1`
+   without it. With `HOFF` the device moves its trigger `TIM:OFFS / interval` samples earlier (rounded) and the
+   window stays. `xorigin` gives only the time axis.
 3. Points an input, `n`:
    - running trace: 1024 over USB, 320 over Wi-Fi, 512 over Bluetooth (`PEAK`, `STR` when the window has no more
      samples than `n`); stopped: 1024 on every link, read again about 4 times a second;
@@ -319,8 +319,8 @@ On when `REM=1`.
 | `SYST:REM?` | `1` or `0` |
 
 While it is on, the device may stop drawing traces on its own screen. A key the device keeps for ending it may turn
-it off; the panel reads `SYST:REM?` with the settings and shows it, without turning it back on. Closing the port
-doesn't have to end it: the panel turns it off itself.
+it off; the panel reads `SYST:REM?` with the status and shows it, without turning it back on. Closing the port
+doesn't have to end it: the panel turns off a lock it set itself, and leaves one set on the device's keys.
 
 Before a screenshot (`DISP:DATA?`) the panel sends `SYST:REM OFF` and then `DISP:DATA?` at once, without waiting:
 the picture must already show the newest capture, without a remote-mode message. After it the panel sends `SYST:REM ON` again
@@ -340,7 +340,9 @@ Not in this version.
   16777216; how the panel reads captures; Bluetooth LE transport, link speeds, polled queries answer at once;
   `WAV:MEAS?` measures the last `WAV:FRAM?`; screenshot size and timing, screenshot under remote mode; settings read
   every 2 s over wireless; a WebSocket off this computer counts as Wi-Fi; `TIM:OFFS` moves the trigger within the
-  capture; 8 s, not 10 s, after a multimeter `CONF:`, `AUTO`, `RANGe`.
+  capture; 8 s, not 10 s, after a multimeter `CONF:`, `AUTO`, `RANGe`. Later: the panel places the window by
+  `record`, `TRIG:POS` and Roll, not by `xorigin`, which may be positive with the trigger before the capture; the
+  panel turns off only a remote lock it set.
 - **2026-12-20:** a capture may grow under one sequence; `xorigin` `0` also in Roll and Auto without a trigger;
   values outside the lists allowed; 10 s after a multimeter `CONF:`, `AUTO`, `RANGe`; `SYST:MODE?` may answer
   another word; new `SLOPE`, `HOFF`, `GENOFF`, `REM`.
