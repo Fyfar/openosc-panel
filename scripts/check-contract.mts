@@ -37,18 +37,24 @@ const HANTEK = 'MODEL=2D72,FW=0.1.0,CHAN=2,GEN=AWG,DATA=WIN;SHOT;MEAS;WAVE;ENV;F
   assert.deepEqual([0.1, 0.25, 0.025, 1, 0.5].map((x) => ampDp(g(x))), [1, 2, 3, 0, 1], 'decimals of the step');
 }
 
-// --- a meter without a range list (DMMX lacks RANG): the reading's own size gives the prefix and decimals, noise around
-// zero keeps the function's unit; a list, and a function with fixed decimals, stand as before
+// --- a meter without a range list (DMMX lacks RANG): the reading's own size gives the prefix, 3 significant digits, noise
+// around zero keeps the function's unit; a list, and a function with fixed decimals, stand as before
 {
+  const scaleOf = (func: DmmFunc, v: number | null, ranges: number[] = []) => dmmScale(func, dmmRangeMax(func, ranges, 0, v), false, !ranges.length);
   const shown = (func: DmmFunc, v: number | null, ranges: number[] = []) => {
-    const sc = dmmScale(func, dmmRangeMax(func, ranges, 0, v));
+    const sc = scaleOf(func, v, ranges);
     return `${((v ?? 0) / sc.div).toFixed(sc.dp)} ${sc.unit}`;
   };
-  assert.deepEqual([shown('CAP', 1e-7), shown('CAP', 4.7e-6), shown('CAP', 0)], ['100.0 nF', '4.700 µF', '0.000 nF'], 'capacitance');
-  assert.deepEqual([shown('RES', 470), shown('RES', 1000), shown('RES', 47000), shown('RES', 4.7e6)], ['470.00 Ω', '1.0000 kΩ', '47.000 kΩ', '4.7000 MΩ'], 'resistance');
-  assert.deepEqual([shown('VDC', -12.3), shown('VDC', 1e-4), shown('VDC', null)], ['-12.300 V', '0.0001 V', '0.0000 V'], 'volts, never under V');
-  assert.deepEqual([shown('MVDC', 0.0123), shown('MADC', 0.005), shown('MVDC', 1e-6)], ['12.300 mV', '5.0000 mA', '0.0010 mV'], 'mV and mA');
+  assert.deepEqual([shown('CAP', 5e-8), shown('CAP', 1e-7), shown('CAP', 4.7e-6), shown('CAP', 0)], ['50.0 nF', '100 nF', '4.70 µF', '0.000 nF'], 'capacitance');
+  assert.deepEqual([shown('RES', 470), shown('RES', 1000), shown('RES', 5020), shown('RES', 47000), shown('RES', 4.7e6)], ['470 Ω', '1.00 kΩ', '5.02 kΩ', '47.0 kΩ', '4.70 MΩ'], 'resistance');
+  assert.deepEqual([shown('RES', 999.4), shown('RES', 999.7), shown('RES', 9.996), shown('CAP', 9.997e-7)], ['999 Ω', '1.00 kΩ', '10.0 Ω', '1.00 µF'], 'the prefix is of the rounded reading');
+  assert.deepEqual([shown('VDC', 3.3), shown('VDC', -12.3), shown('VDC', 0.05), shown('VDC', 1e-4), shown('VDC', null)], ['3.30 V', '-12.3 V', '0.050 V', '0.000 V', '0.000 V'], 'volts, never under V');
+  assert.deepEqual([shown('MVDC', 0.0123), shown('MADC', 0.005), shown('MVDC', 1e-6)], ['12.3 mV', '5.00 mA', '0.001 mV'], 'mV and mA');
   assert.deepEqual([shown('RES', 47000, [250]), shown('DIOD', 0.6)], ['47000.00 Ω', '0.600 V'], 'a range list and fixed decimals');
+  // The step is a 4-digit display's, so the Test workspace's band of 20 steps stays within 2 %.
+  for (const [func, v, lsd] of [['RES', 1000, 1], ['RES', 5020, 1], ['CAP', 1e-7, 1e-10], ['VDC', 3.3, 1e-3], ['VDC', 0.05, 1e-3]] as const) {
+    assert.ok(Math.abs(scaleOf(func, v).lsd / lsd - 1) < 1e-9, `the step at ${v} (${func})`);
+  }
 }
 
 // --- COMMANDS.md lists every command a fully described device may hear
@@ -228,7 +234,8 @@ await session({ cap: HANTEK, dmmCode: 5, dmmValue: 1e-7 }, async () => {
   startDmmLog();
   await until(() => dmmRec.length > 0, 'recorded', 3000);
   const { recorded } = get();
-  assert.equal(dmmScale(recorded!.func, recorded!.rangeMax).unit, 'nF', 'the recording in nF');
+  const sc = dmmScale(recorded!.func, recorded!.rangeMax, recorded!.fahrenheit, recorded!.bySize);
+  assert.deepEqual([sc.unit, sc.dp], ['nF', 0], 'the recording in nF, 3 digits');
   stopDmmLog();
 });
 

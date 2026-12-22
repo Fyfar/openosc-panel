@@ -169,7 +169,7 @@ export type State = {
   previewRev: number; // moves on every change of the armed preview (dmmlog.ts `dmmPreview`)
   recRev: number; // moves on every change of the recording (dmmlog.ts `dmmRec`, kept out of the store)
   dstats: DmmStats; // of every recorded reading; `n` is the recording's count
-  recorded: { func: DmmFunc; fahrenheit: boolean; rangeMax?: number; tc?: TcType } | null; // what the recording holds (no `tc`: type K)
+  recorded: { func: DmmFunc; fahrenheit: boolean; rangeMax?: number; bySize?: true; tc?: TcType } | null; // what the recording holds (no `tc`: type K; `bySize`: no range list, see dmmScale)
   // A recording found in storage at page load, not restored or discarded yet (io/saved.ts).
   savedOffer: { func: DmmFunc; fahrenheit: boolean; tc?: TcType; valid: number; last: number; known: boolean } | null;
   saveState: { kind: 'idle' } | { kind: 'saved'; at: number } | { kind: 'off'; why: SaveOff };

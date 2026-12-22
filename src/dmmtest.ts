@@ -162,7 +162,7 @@ export function testReading(id: DmmFunc, v: number | null, range: number) {
     return setPhase('none');
   }
   const row = v === null ? null : rowFor(func, v, s.test.refs[func], refMax(func, s.ranges));
-  const lsd = dmmScale(func, dmmRangeMax(func, s.ranges, range > 0 ? range - 1 : s.dmm.range, v)).lsd;
+  const lsd = dmmScale(func, dmmRangeMax(func, s.ranges, range > 0 ? range - 1 : s.dmm.range, v), false, !s.ranges.length).lsd;
   const step = track(tracked, func, v, lsd, row !== null);
   tracked = step.t;
   setPhase(v === null || noPart(func, v) ? 'none' : step.stable ? 'stable' : 'settling');

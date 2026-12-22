@@ -74,13 +74,13 @@ function record({ func, tc }: { func: DmmFunc; tc: TcType | null }, v: number | 
   // This reading's own range (the store's is from the previous poll): one stale coarse LSD would
   // coarsen the histogram for the whole recording.
   const rangeMax = dmmRangeMax(func, ranges, range > 0 ? range - 1 : dmm.range, v);
-  const these: NonNullable<State['recorded']> = { func, fahrenheit, rangeMax, ...(tc ? { tc } : {}) };
+  const these: NonNullable<State['recorded']> = { func, fahrenheit, rangeMax, ...(ranges.length ? {} : { bySize: true }), ...(tc ? { tc } : {}) };
   if (v === null) {
     set({ recorded: recorded ?? these });
     return breakLine();
   }
   dmmRec.push(Date.now() / 1000, v, joins);
-  set({ ...recChanged(), recorded: these, dstats: addStat(dstats, v, dmmScale(func, rangeMax).lsd) });
+  set({ ...recChanged(), recorded: these, dstats: addStat(dstats, v, dmmScale(func, rangeMax, false, !ranges.length).lsd) });
   if (atLimit(get())) stopDmmLog();
 }
 

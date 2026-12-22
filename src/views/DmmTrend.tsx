@@ -59,7 +59,7 @@ export function Trend({ sc }: { sc: Scale }) {
   // Rebuilt only when the axis format or the theme changes: `sc` is a new object on every reading.
   const opts = useMemo(
     () => ({ ...trendOpts(kind, sc, manual, hdp, zoomable, lineHooks(gaps, levels, setZoom)), legend: legendIn(legend) }),
-    [kind, sc.unit, sc.div, sc.dp, sc.lsd, manual, hdp, theme, zoomable, setZoom, levels],
+    [kind, sc.unit, sc.div, sc.dp, sc.lsd, sc.lsdDp, manual, hdp, theme, zoomable, setZoom, levels],
   );
   const data = useMemo<uPlot.AlignedData>(
     () => (kind === 'hist' ? histData(bins) : lineData(trace, preview, end)),
@@ -394,7 +394,7 @@ function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: YRange | null, hdp:
     },
     axes: [
       { ...axis(), space: 70, incrs: TIME_INCRS, values: TIME_FMT },
-      { ...axis(), size: 70, values: (_u, t) => t.map((v) => (v == null ? '' : (v / sc.div).toFixed(sc.dp))) },
+      { ...axis(), size: 70, values: (_u, t) => t.map((v) => (v == null ? '' : (v / sc.div).toFixed(sc.lsdDp))) },
     ],
     series: [
       { label: t('Time'), value: legendValue((t) => CLOCK(new Date(t * 1000))) },
@@ -407,7 +407,7 @@ function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: YRange | null, hdp:
 // Typed in the display unit; an unparseable value, or one onCommit refuses (returning why), snaps back
 // to the current one with a note. The field shows rounded text, so left untouched it commits nothing.
 export function YInput({ label, v, sc, onCommit, disabled }: { label: string; v: number; sc: Scale; onCommit: (x: number) => string | null; disabled?: boolean }) {
-  const shown = (v / sc.div).toFixed(sc.dp);
+  const shown = (v / sc.div).toFixed(sc.lsdDp);
   const [note, setNote] = useState<string | null>(null);
   return (
     <label className="flex items-center gap-2 text-xs">
@@ -415,7 +415,7 @@ export function YInput({ label, v, sc, onCommit, disabled }: { label: string; v:
       <input
         key={shown}
         type="number"
-        step={10 ** -sc.dp}
+        step={10 ** -sc.lsdDp}
         defaultValue={shown}
         disabled={disabled}
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}

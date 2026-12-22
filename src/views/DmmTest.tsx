@@ -65,10 +65,11 @@ function Verdict({ func, entry: { ref, band } }: { func: TestFunc; entry: Entry 
   const reading = useDev(liveReading);
   const phase = useDev((s) => s.test.phase);
   const rangeMax = useDev((s) => dmmRangeMax(func, s.ranges, s.dmm.range, liveReading(s)?.v ?? null));
+  const bySize = useDev((s) => !s.ranges.length);
   const format = useDev((s) => dmmFormat(deviceOf(s), func));
   const v = reading?.v ?? null;
   const judged = phase === 'stable' ? judgedOf(v, ref, band) : null;
-  const shown = v === null ? null : format(v, dmmScale(func, rangeMax));
+  const shown = v === null ? null : format(v, dmmScale(func, rangeMax, false, bySize));
   return (
     <Panel title={dmmLabel(func)}>
       <div className="flex flex-col items-center gap-2 py-4">
