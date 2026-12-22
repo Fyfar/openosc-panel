@@ -8,11 +8,10 @@ import type { Frame } from '../frame';
 import { fmtVolt } from '../format';
 import { t } from '../i18n';
 import { sleep } from '../link';
-import { putScopeBack, readSaved, scopeRestore, seqAtLeast, untilRecord, type Saved } from './bode';
-import { ctl, errText, fail, get, link, num, on, set, slowLink } from './core';
+import { putScopeBack, readSaved, scopeRestore, seqAtLeast, untilRecord, wait, type Saved } from './bode';
+import { ctl, errText, fail, get, link, num, on, set } from './core';
 import { fetchChannel, forgetWav } from './scope';
 
-const wait = () => (slowLink() ? 8000 : 3000);
 const POLL_MS = 250;
 const READ_PTS = 4096; // samples a channel for a mean: a quick read over Bluetooth, noise still < 0.1 % of a span
 let remoteWas = false;

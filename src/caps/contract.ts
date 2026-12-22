@@ -55,9 +55,15 @@ export function contractCommands(f: Fields): string[] {
 // A line's header as the allow list writes it: the first word, either input as CHAN<n>, in capitals.
 export const headerOf = (line: string) => line.trim().split(/\s/, 1)[0].replace(/^CHAN[12]:/i, 'CHAN<n>:').toUpperCase();
 
+// One filter per capabilities record: Link.allow and the views' cmdOff share it.
+const allowed = new WeakMap<string[], (line: string) => boolean>();
 export function allowOf(commands: string[]): (line: string) => boolean {
-  const ok = new Set(commands.map(headerOf));
-  return (line) => ok.has(headerOf(line));
+  let f = allowed.get(commands);
+  if (!f) {
+    const ok = new Set(commands.map(headerOf));
+    allowed.set(commands, (f = (line) => ok.has(headerOf(line))));
+  }
+  return f;
 }
 
 // `<min>..<max>:<step>`.
@@ -70,8 +76,7 @@ function range(v: string | undefined): { min: number; max: number; step: number 
 
 const GEN_SHAPES: Shape[] = ['SIN', 'SQU', 'TRI', 'RAMP'];
 
-// GENF `<shape>:<min Hz>..<max Hz>` items.
-// GENF: each shape's top frequency, and the lowest any of them takes.
+// GENF `<shape>:<min Hz>..<max Hz>` items: each shape's top frequency, and the lowest any of them takes.
 function shapesOf(f: Fields) {
   const maxHz: Record<Shape, number> = { SIN: 0, SQU: 0, TRI: 0, HALF: 0, POS: 0, RAMP: 0 };
   let minHz = Infinity;
@@ -113,7 +118,6 @@ function rollOf(f: Fields) {
   return Number.isFinite(roll) && roll > 0 ? roll : Infinity;
 }
 
-// idnModel: the model field of *IDN?, the label without MODEL. maker/version: the firmware label.
 // The fields the panel can't work without; refused with the first one missing.
 function required(reply: string) {
   const f = parseCaps(reply);

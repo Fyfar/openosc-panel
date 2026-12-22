@@ -137,8 +137,7 @@ async function handshake(probe: boolean) {
   // par: read again before a switch that needs it (SYST:PAR?), never at connect; a device serving scope and meter at
   // once is always parallel.
   link.swapped = false;
-  set({ ...identity(idn), via: link.kind, par: get().caps.session.both, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null });
-  set({ devShows: null });
+  set({ ...identity(idn), via: link.kind, par: get().caps.session.both, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null, devShows: null });
   set({ profile: (await readProfile(link, get().caps, idn, shows)) ?? 'DS1052' });
   await readSwap();
 }
@@ -213,6 +212,7 @@ export async function connect(kind: LinkKind = 'usb') {
   if (kind === 'usb' && !navigator.serial) return fail(t('Web Serial is not available in this browser. Use Chrome, Edge or Firefox 151+.'));
   set({ link: 'connecting', error: null });
   wireless = null;
+  ownLock = false; // a lock this panel set on an earlier device is not this one's
   try {
     if (kind === 'usb') await pickPort();
     else {

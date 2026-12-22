@@ -136,7 +136,7 @@ const ours = () => link.opens === opened && !link.closed;
 // after a drop the sweep takes the new connection, sends its setup again and goes on.
 const POINT_TRIES = 3;
 const lost = (e: unknown) => /^(timeout|disconnected|not connected)$/.test(errText(e));
-const wait = () => (slowLink() ? 8000 : 3000);
+export const wait = () => (slowLink() ? 8000 : 3000);
 
 // One of the sweep's command batches: a refusal throws `what` and the device's error, a lost reply as itself.
 async function send(cmds: string[], what: string) {
