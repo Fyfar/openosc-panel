@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { dmmBase, dmmLabel, dmmScale, funcInfo, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
+import { dmmBase, dmmLabel, dmmRangeMax, dmmScale, funcInfo, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
 import { cmdOff, deviceOf, dmmFormat, dmmNativeTc, funcGroups, useDevice } from './screens';
 import { DB_TYPES, dbLevel, fmtCharge, fmtDuration, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
@@ -29,9 +29,10 @@ const siLabel = (v: number, base: string) => {
 
 export function Dmm() {
   const func = useDev((s) => (shownFunc(s).tc ? 'TEMP' : s.dmm.func)); // what the readout is in
-  const rangeMax = useDev((s) => s.ranges[s.dmm.range]);
+  const rangeMax = useDev((s) => dmmRangeMax(func, s.ranges, s.dmm.range, liveReading(s)?.v ?? null));
   const fahrenheit = useDev((s) => s.fahrenheit);
-  const sc = dmmScale(func, rangeMax, fahrenheit);
+  const bySize = useDev((s) => !s.ranges.length);
+  const sc = dmmScale(func, rangeMax, fahrenheit, bySize);
   const recordedSc = useRecordedScale(sc);
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
@@ -336,7 +337,7 @@ function readoutText(reading: State['reading'], sc: Scale, format: DmmFormat): {
 // Chart and statistics are in the recording's unit and decimals, whatever the meter measures now.
 function useRecordedScale(live: Scale): Scale {
   const recorded = useDev((s) => s.recorded);
-  return recorded ? dmmScale(recorded.func, recorded.rangeMax, recorded.fahrenheit) : live;
+  return recorded ? dmmScale(recorded.func, recorded.rangeMax, recorded.fahrenheit, recorded.bySize) : live;
 }
 
 // The meter counts charge on DC current only (A and mA inputs, the 4-20 mA loop too).

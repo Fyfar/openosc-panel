@@ -144,7 +144,7 @@ const scopeOf = (model: Model, m: Board, fw: string | undefined, has: Has): Caps
   xyMaxTb: 100e-3, // firmware trace_move.hpp MaximumTimebaseNs: Roll starts above
   vdivMv: VDIV_MV,
   probes: probesFor(fw),
-  depths: m.depths, depthShared: true, slopes: ['POS', 'NEG'],
+  depths: m.depths, depthShared: true, coups: ['DC', 'AC'], slopes: ['POS', 'NEG'],
   trigTypes: has('qualTrig') ? TRIG_TYPES.map((x) => x.id) : ['EDGE'],
   interleave: m.interleave,
   interleaveNote: interleaveNote(model, m),

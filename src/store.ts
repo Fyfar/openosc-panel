@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { SIGNAL_NONE, WORKSPACES, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Profile, type GenFunc, type Signal, type Slope, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
+import { SIGNAL_NONE, WORKSPACES, type Persist, type ServoSpan, type Coupling, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Profile, type GenFunc, type Signal, type Slope, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
 import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
 import { emptyStats, type DmmStats } from './stats';
 import { IMP_R, type BodePt } from './bodeMath';
@@ -36,7 +36,7 @@ type LinkState = 'disconnected' | 'connecting' | 'connected' | 'switching' | 're
 
 // offsetDiv: where the meter draws the channel. shiftDiv: the part of it that is the meter's own Display → Position,
 // which CHAN:OFFS neither reports nor sets (CHAN:OFFS = offsetDiv − shiftDiv).
-export type Channel = { on: boolean; coup: 'DC' | 'AC'; probe: number; vdivMv: number; offsetDiv: number; shiftDiv: number };
+export type Channel = { on: boolean; coup: Coupling; probe: number; vdivMv: number; offsetDiv: number; shiftDiv: number };
 type Sweep = 'AUTO' | 'NORM' | 'SING';
 // slope: also the qualified types' polarity (one firmware field). level: Edge and Pulse; lvLow/lvHigh:
 // the Runt and Rise/fall band (volts); tLow/tUpp: time limits (seconds).
@@ -169,7 +169,7 @@ export type State = {
   previewRev: number; // moves on every change of the armed preview (dmmlog.ts `dmmPreview`)
   recRev: number; // moves on every change of the recording (dmmlog.ts `dmmRec`, kept out of the store)
   dstats: DmmStats; // of every recorded reading; `n` is the recording's count
-  recorded: { func: DmmFunc; fahrenheit: boolean; rangeMax?: number; tc?: TcType } | null; // what the recording holds (no `tc`: type K)
+  recorded: { func: DmmFunc; fahrenheit: boolean; rangeMax?: number; bySize?: true; tc?: TcType } | null; // what the recording holds (no `tc`: type K; `bySize`: no range list, see dmmScale)
   // A recording found in storage at page load, not restored or discarded yet (io/saved.ts).
   savedOffer: { func: DmmFunc; fahrenheit: boolean; tc?: TcType; valid: number; last: number; known: boolean } | null;
   saveState: { kind: 'idle' } | { kind: 'saved'; at: number } | { kind: 'off'; why: SaveOff };

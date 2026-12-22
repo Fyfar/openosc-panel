@@ -131,6 +131,8 @@ export type TrigWhen = 'ANY' | 'LESS' | 'GRE' | 'INS' | 'OUTS';
 // Runt and Rise/fall trigger on a band (TRIG:LEV:LOW/HIGH), the others on TRIG:EDGE:LEV.
 export const isBand = (x: TrigType) => x === 'RUNT' || x === 'SLOP';
 export const TRIG_TIME = { min: 1e-9, max: 1 }; // TRIG:TIME:LOW/UPP, seconds (TriggerSettings)
+export type Coupling = 'DC' | 'AC' | 'GND';
+export const coupOf = (r: string): Coupling => (['AC', 'GND'] as const).find((c) => r.toUpperCase() === c) ?? 'DC';
 // The band level a Runt or Rise/fall trigger decides on (firmware docs/SCOPE_TRIGGERS.md): a positive runt
 // its low, a negative one its high; a rise its high, a fall its low.
 // RFAL: both edges (contract SLOPE), Edge only.
@@ -338,10 +340,33 @@ export const dmmBase = (func: DmmFunc, fahrenheit: boolean) => (fahrenheit && fu
 export const dmmFormatter = (valueText: boolean, func: DmmFunc | undefined): DmmFormat =>
   (func === 'RES' || func === 'CAP') && valueText ? dmmValueText : dmmRangeText;
 
-// A reading's unit and decimals: the function's fixed layout, else its active range's.
-export function dmmScale(func: DmmFunc, rangeMax?: number, fahrenheit = false) {
+// A reading's unit and decimals: the function's fixed layout, else its active range's, or with `bySize` (the meter
+// gave no range list) those of the size `dmmRangeMax` found. `lsd` is the step the statistics, the trend and the Test
+// workspace count in, `lsdDp` its decimals: finer than `dp` only by size.
+export function dmmScale(func: DmmFunc, rangeMax?: number, fahrenheit = false, bySize = false) {
   const base = dmmBase(func, fahrenheit), { dp } = funcInfo(func);
-  return dp === undefined ? scaleFor(rangeMax ?? 1, base) : { div: 1, unit: base, dp, lsd: 10 ** -dp };
+  if (dp !== undefined) return { div: 1, unit: base, dp, lsd: 10 ** -dp, lsdDp: dp };
+  return bySize ? scaleBySize(rangeMax ?? 0, leastSize(func), base) : scaleFor(rangeMax ?? 1, base);
+}
+
+// The function's own unit, which a reading's prefix never goes under: noise around zero stays in V, mV or nF.
+const leastSize = (func: DmmFunc) => (func === 'CAP' ? 1e-9 : /^M[VA]/.test(func) ? 1e-3 : 1);
+
+// The range a reading is shown in: the meter's own (`range` from 0), or without a range list (contract DMMX lacks RANG)
+// the reading's size, as the power of ten of its first digit once rounded to 3; under the function's unit, a tenth of it.
+export function dmmRangeMax(func: DmmFunc, ranges: readonly number[], range: number, v: number | null): number | undefined {
+  if (ranges.length || funcInfo(func).dp !== undefined) return ranges[range];
+  const least = leastSize(func), size = Math.abs(+(v ?? 0).toPrecision(3));
+  return size < least * (1 - 1e-9) ? least / 10 : 10 ** Math.floor(Math.log10(size) + 1e-9);
+}
+
+// 3 significant digits, 3 decimals under the function's unit: a meter of 2000 counts or more shows as many. The step is
+// that of a 4-digit display, which the Test workspace's stable band is tuned for (20 steps of 3 digits: up to 20 %).
+function scaleBySize(size: number, least: number, base: string) {
+  const top = Math.max(size, least) * (1 + 1e-9);
+  const [div, p] = PREFIX.find(([d]) => top >= d) ?? PREFIX.at(-1)!;
+  const lsdDp = 3 - Math.floor(Math.log10(top / div));
+  return { div, unit: p + base, dp: size < least * (1 - 1e-9) ? lsdDp : lsdDp - 1, lsd: div * 10 ** -lsdDp, lsdDp };
 }
 
 // DMM display prefix and decimals from a range's maximum.
@@ -351,5 +376,5 @@ export function scaleFor(ref: number, base: string) {
   const [div, p] = PREFIX.find(([d]) => r / d >= 1 && !(r === 1000 && d > 1)) ?? PREFIX.at(-1)!;
   const digits = base === 'F' ? 4 : DIGITS; // capacitance ranges are 4-digit (9.999 nF … 99.99 mF) on both models
   const dp = ONE_DECIMAL.includes(r) ? 1 : Math.max(0, digits - 1 - Math.floor(Math.log10(r / div) + 1e-9));
-  return { div, unit: p + base, dp, lsd: div * 10 ** -dp };
+  return { div, unit: p + base, dp, lsd: div * 10 ** -dp, lsdDp: dp };
 }

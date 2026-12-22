@@ -1,6 +1,6 @@
 // DMM logging rules, apart from SCPI: which function the panel shows, which readings join the
 // recording, and the start/stop trigger. io/dmm.ts parses each reading and hands it to logReading.
-import { dmmBase, dmmLabel, dmmScale, type DmmFunc } from './device';
+import { dmmBase, dmmLabel, dmmRangeMax, dmmScale, type DmmFunc } from './device';
 import { addStat } from './stats';
 import { Recording, REC_MAX } from './recording';
 import { NO_TRIG, set, useDev, type Cond, type State, type Trig } from './store';
@@ -73,14 +73,14 @@ function record({ func, tc }: { func: DmmFunc; tc: TcType | null }, v: number | 
   if (!logMatches(recorded, func, fahrenheit, tc)) return stopDmmLog();
   // This reading's own range (the store's is from the previous poll): one stale coarse LSD would
   // coarsen the histogram for the whole recording.
-  const rangeMax = ranges[range > 0 ? range - 1 : dmm.range];
-  const these: NonNullable<State['recorded']> = { func, fahrenheit, rangeMax, ...(tc ? { tc } : {}) };
+  const rangeMax = dmmRangeMax(func, ranges, range > 0 ? range - 1 : dmm.range, v);
+  const these: NonNullable<State['recorded']> = { func, fahrenheit, rangeMax, ...(ranges.length ? {} : { bySize: true }), ...(tc ? { tc } : {}) };
   if (v === null) {
     set({ recorded: recorded ?? these });
     return breakLine();
   }
   dmmRec.push(Date.now() / 1000, v, joins);
-  set({ ...recChanged(), recorded: these, dstats: addStat(dstats, v, dmmScale(func, rangeMax).lsd) });
+  set({ ...recChanged(), recorded: these, dstats: addStat(dstats, v, dmmScale(func, rangeMax, false, !ranges.length).lsd) });
   if (atLimit(get())) stopDmmLog();
 }
 
