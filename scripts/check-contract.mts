@@ -6,7 +6,8 @@ import { assert, passed } from './assert.mts';
 import { readFileSync } from 'node:fs';
 import { sleep } from '../src/link.ts';
 import { link, slowLink } from '../src/io/core.ts';
-import { ampDp } from '../src/device.ts';
+import { ampDp, dmmRangeMax, dmmScale, type DmmFunc } from '../src/device.ts';
+import { dmmRec, startDmmLog, stopDmmLog } from '../src/dmmlog.ts';
 import { connect, disconnect, screenshot, setMode, setRemote } from '../src/io/index.ts';
 import { exportScope } from '../src/io/scope.ts';
 import { bodeSweep } from '../src/io/bode.ts';
@@ -36,6 +37,20 @@ const HANTEK = 'MODEL=2D72,FW=0.1.0,CHAN=2,GEN=AWG,DATA=WIN;SHOT;MEAS;WAVE;ENV;F
   assert.deepEqual([0.1, 0.25, 0.025, 1, 0.5].map((x) => ampDp(g(x))), [1, 2, 3, 0, 1], 'decimals of the step');
 }
 
+// --- a meter without a range list (DMMX lacks RANG): the reading's own size gives the prefix and decimals, noise around
+// zero keeps the function's unit; a list, and a function with fixed decimals, stand as before
+{
+  const shown = (func: DmmFunc, v: number | null, ranges: number[] = []) => {
+    const sc = dmmScale(func, dmmRangeMax(func, ranges, 0, v));
+    return `${((v ?? 0) / sc.div).toFixed(sc.dp)} ${sc.unit}`;
+  };
+  assert.deepEqual([shown('CAP', 1e-7), shown('CAP', 4.7e-6), shown('CAP', 0)], ['100.0 nF', '4.700 µF', '0.000 nF'], 'capacitance');
+  assert.deepEqual([shown('RES', 470), shown('RES', 1000), shown('RES', 47000), shown('RES', 4.7e6)], ['470.00 Ω', '1.0000 kΩ', '47.000 kΩ', '4.7000 MΩ'], 'resistance');
+  assert.deepEqual([shown('VDC', -12.3), shown('VDC', 1e-4), shown('VDC', null)], ['-12.300 V', '0.0001 V', '0.0000 V'], 'volts, never under V');
+  assert.deepEqual([shown('MVDC', 0.0123), shown('MADC', 0.005), shown('MVDC', 1e-6)], ['12.300 mV', '5.0000 mA', '0.0010 mV'], 'mV and mA');
+  assert.deepEqual([shown('RES', 47000, [250]), shown('DIOD', 0.6)], ['47000.00 Ω', '0.600 V'], 'a range list and fixed decimals');
+}
+
 // --- COMMANDS.md lists every command a fully described device may hear
 {
   const doc = readFileSync(new URL('../COMMANDS.md', import.meta.url), 'utf8').toUpperCase();
@@ -51,12 +66,14 @@ const HANTEK = 'MODEL=2D72,FW=0.1.0,CHAN=2,GEN=AWG,DATA=WIN;SHOT;MEAS;WAVE;ENV;F
   assert.deepEqual(c.scope.trigTypes, ['EDGE', 'PULS', 'RUNT', 'SLOP'], 'trigger types from TRIG');
   assert.equal(c.scope.rollTb, 0.1, 'Roll from ROLL');
   assert.deepEqual(c.scope.probes, [1, 10, 100], 'probes from PROBE');
+  assert.deepEqual(c.scope.coups, ['DC', 'AC', 'GND'], 'couplings from COUP');
   assert.equal(c.session.both, false, 'MODE=1: one instrument at a time');
   assert.equal(c.gen?.maxHz.SIN, 1e6, 'sine up to 1 MHz');
   assert.equal(c.gen?.level, 'amp', 'GENLEV: a settable level');
   const b = contractCaps({ maker: 'ACME', model: 'SC2', fw: '1.0.3' }, BASIC);
   assert.equal(b.board, 'SC2', 'no MODEL: the *IDN? model');
   assert.deepEqual(b.scope.probes, [1], 'no PROBE: 1X only');
+  assert.deepEqual(b.scope.coups, ['DC'], 'no COUP: DC only');
   assert.equal(b.gen, null, 'no GENF: no generator');
   assert.equal(b.dmm, null, 'no DMMF: no meter');
   assert.equal(b.session.both, true, 'no MODE: scope and meter at once');
@@ -65,7 +82,7 @@ const HANTEK = 'MODEL=2D72,FW=0.1.0,CHAN=2,GEN=AWG,DATA=WIN;SHOT;MEAS;WAVE;ENV;F
 
 // The fake: a capture of `record` samples per input `interval` apart, a 1 kHz square on CH1, a triangle on CH2,
 // triggered at its middle. Window, points and mode stay as sent. `grow`: the capture comes in parts.
-type Knobs = { cap: string; record: number; interval: number; triggered: boolean; grow: number; nanEvery: number; dmmCode: number; sine?: boolean; trigAt?: number }; // trigAt: the trigger's sample (TIM:OFFS moved it, or before 0)
+type Knobs = { cap: string; record: number; interval: number; triggered: boolean; grow: number; nanEvery: number; dmmCode: number; dmmValue?: number; sine?: boolean; trigAt?: number }; // trigAt: the trigger's sample (TIM:OFFS moved it, or before 0)
 function contractDevice(k: Knobs) {
   const allowed = new Set(contractCommands(parseCaps(k.cap)).map(headerOf));
   const unlisted: string[] = [], errors: string[] = [];
@@ -113,7 +130,7 @@ function contractDevice(k: Knobs) {
     if (c === 'WAV:FRAM?') return frame();
     if (c === 'DISP:DATA?') return block(enc.encode('BM fake'));
     if (c === 'TRIG:STAT?') return k.triggered ? 'TD' : 'AUTO';
-    if (c === 'SYST:DMM:RES?') return `${k.dmmCode},1.2345,0,0,0,2,1,0,0,${++dmmSeq}`;
+    if (c === 'SYST:DMM:RES?') return `${k.dmmCode},${k.dmmValue ?? 1.2345},0,0,0,${k.cap.includes('RANG') ? 2 : 0},1,0,0,${++dmmSeq}`;
     if (h === 'WAV:STAR') { w.star = +arg; return null; }
     if (h === 'WAV:STOP') { w.stop = +arg; return null; }
     if (h === 'WAV:POIN') { w.poin = +arg; return null; }
@@ -201,6 +218,18 @@ await session({ dmmCode: 2 }, async (d) => {
   await until(() => get().dmm.func === 'RES', 'resistance, from code 2', 3000);
   await setMode('scope');
   assert.ok(d.written.includes('SYST:MODE SCOP'), 'and back with SYST:MODE SCOP');
+});
+
+// --- no RANG: a recording takes its unit from the readings (100 nF), and no range is offered
+await session({ cap: HANTEK, dmmCode: 5, dmmValue: 1e-7 }, async () => {
+  await setMode('dmm');
+  await until(() => get().dmm.func === 'CAP' && get().reading !== null, 'capacitance, from code 5', 4000);
+  assert.deepEqual(get().ranges, [], 'no range list');
+  startDmmLog();
+  await until(() => dmmRec.length > 0, 'recorded', 3000);
+  const { recorded } = get();
+  assert.equal(dmmScale(recorded!.func, recorded!.rangeMax).unit, 'nF', 'the recording in nF');
+  stopDmmLog();
 });
 
 // --- other firmware only when asked for: without "Show all serial ports" another maker's *IDN? is no answer
@@ -297,6 +326,12 @@ await session({ cap: HANTEK, sine: true }, async (d) => {
   assert.deepEqual(['TRIG:POS', 'TRIG:EDGE:NREJ', 'OUTP:STAR', 'SYST:DMM:HOLD:MODE', 'ACQ:ROLL', 'TIM:OFFS', 'SYST:REM', 'DISP:DATA?', 'TFORce', 'AUToscale']
     .map((x) => !!cmdOff(c, x)), [true, true, true, true, false, false, false, false, false, false], 'off: what it lacks; on: what it lists');
   await until(() => scopeData.frames.length === 2, 'two inputs drawn');
+  d.set[`${headerOf('CHAN1:COUP')}#1`] = 'GND';
+  await until(() => get().scope.ch[1].coup === 'GND', 'GND set on the device is read as GND', 3000);
+  assert.equal(get().scope.ch[0].coup, 'DC', 'the other input stays DC');
+  const [c1, c2] = get().scope.ch;
+  get().patch('scope', { ch: [{ ...c1, coup: 'GND' }, c2] });
+  await until(() => d.written.includes('CHAN1:COUP GND'), 'GND picked in the panel is sent', 3000);
   d.set[headerOf('TRIG:EDGE:SLOP')] = 'RFAL'; // set on the device
   await until(() => get().scope.trig.slope === 'RFAL', 'RFAL read as it is, not as POS', 4000);
   useDev.getState().patch('bode', { start: 1000, stop: 10_000, ppd: 1 });

@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { dmmBase, dmmLabel, dmmScale, funcInfo, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
+import { dmmBase, dmmLabel, dmmRangeMax, dmmScale, funcInfo, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
 import { cmdOff, deviceOf, dmmFormat, dmmNativeTc, funcGroups, useDevice } from './screens';
 import { DB_TYPES, dbLevel, fmtCharge, fmtDuration, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
@@ -29,7 +29,7 @@ const siLabel = (v: number, base: string) => {
 
 export function Dmm() {
   const func = useDev((s) => (shownFunc(s).tc ? 'TEMP' : s.dmm.func)); // what the readout is in
-  const rangeMax = useDev((s) => s.ranges[s.dmm.range]);
+  const rangeMax = useDev((s) => dmmRangeMax(func, s.ranges, s.dmm.range, liveReading(s)?.v ?? null));
   const fahrenheit = useDev((s) => s.fahrenheit);
   const sc = dmmScale(func, rangeMax, fahrenheit);
   const recordedSc = useRecordedScale(sc);

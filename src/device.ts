@@ -131,6 +131,8 @@ export type TrigWhen = 'ANY' | 'LESS' | 'GRE' | 'INS' | 'OUTS';
 // Runt and Rise/fall trigger on a band (TRIG:LEV:LOW/HIGH), the others on TRIG:EDGE:LEV.
 export const isBand = (x: TrigType) => x === 'RUNT' || x === 'SLOP';
 export const TRIG_TIME = { min: 1e-9, max: 1 }; // TRIG:TIME:LOW/UPP, seconds (TriggerSettings)
+export type Coupling = 'DC' | 'AC' | 'GND';
+export const coupOf = (r: string): Coupling => (['AC', 'GND'] as const).find((c) => r.toUpperCase() === c) ?? 'DC';
 // The band level a Runt or Rise/fall trigger decides on (firmware docs/SCOPE_TRIGGERS.md): a positive runt
 // its low, a negative one its high; a rise its high, a fall its low.
 // RFAL: both edges (contract SLOPE), Edge only.
@@ -342,6 +344,15 @@ export const dmmFormatter = (valueText: boolean, func: DmmFunc | undefined): Dmm
 export function dmmScale(func: DmmFunc, rangeMax?: number, fahrenheit = false) {
   const base = dmmBase(func, fahrenheit), { dp } = funcInfo(func);
   return dp === undefined ? scaleFor(rangeMax ?? 1, base) : { div: 1, unit: base, dp, lsd: 10 ** -dp };
+}
+
+// The range a reading is shown in: the meter's own (`range` from 0), or without a range list (contract DMMX lacks RANG)
+// one of the reading's size, never under the function's own unit: noise around zero stays in V, mV or nF.
+export function dmmRangeMax(func: DmmFunc, ranges: readonly number[], range: number, v: number | null): number | undefined {
+  if (ranges.length || funcInfo(func).dp !== undefined) return ranges[range];
+  const least = func === 'CAP' ? 1e-9 : /^M[VA]/.test(func) ? 1e-3 : 1;
+  const size = v ? 10 ** Math.floor(Math.log10(Math.abs(v)) + 1e-9) : 0;
+  return 2 * Math.max(least, size); // 2: clear of scaleFor's own cases (1000 V, 250 MΩ)
 }
 
 // DMM display prefix and decimals from a range's maximum.

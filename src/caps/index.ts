@@ -1,5 +1,5 @@
 // What the connected device can do, learned once on connect: the only device knowledge outside src/caps/.
-import type { DmmFunc, Profile, Shape, Slope, TrigType } from '../device';
+import type { Coupling, DmmFunc, Profile, Shape, Slope, TrigType } from '../device';
 import { t } from '../i18n';
 
 import { learnOpenosc, OPENOSC_CONNECT, openoscCaps, openoscProfile } from './openosc';
@@ -68,6 +68,7 @@ export type Caps = {
     depths: number[]; // ACQ:MDEP choices
     depthShared: boolean; // a depth is the whole budget, two inputs on share it (OpenOSC); false: samples a record
     trigTypes: Exclude<TrigType, 'VID'>[];
+    coups: Coupling[]; // CHAN<n>:COUP choices
     slopes: Slope[]; // Edge slope choices
     interleave: boolean;
     interleaveNote: Msg;
