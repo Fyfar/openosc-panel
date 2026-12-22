@@ -21,7 +21,7 @@ const dec = new TextDecoder();
 // The first line of a WAV:FRAM? block: `sequence,inputs,samples,interval,record`.
 function frameHead(bin: Uint8Array) {
   const i = bin.indexOf(0x0a), [seq, , samples, interval, record] = dec.decode(bin.subarray(0, i < 0 ? 0 : i)).split(',').map(Number);
-  return { seq, samples, interval, record };
+  return { seq, samples, interval, record, trig: NaN };
 }
 
 // The last reply's header and the last capture taken whole, for the live loop `st` they were read in.
@@ -41,6 +41,7 @@ async function liveFrames(st: Live, pts: number, mode: PointMode): Promise<Frame
   const head = frameHead(r.bin), frames = parseFrame(r.bin, link.swapped);
   if (!(head.samples > 0 && head.interval > 0 && head.record >= head.samples)) throw new Error(t('WAV:FRAM? header lacks samples, interval and record (COMMANDS.md)'));
   if (!frames.length) return [];
+  head.trig = Math.round(ask.first - frames[0].xorig / head.interval); // 0: no trigger (COMMANDS.md xorigin)
   const win = place(st, head, ask);
   const got = frames.map((f) => ({ ...f, win }));
   if (!ask.fft) return got;
@@ -80,12 +81,14 @@ function place(st: Live, head: Head, ask: { first: number; end: number }): Recor
   return { first: ask.first, end: Math.min(ask.end, head.samples), start: screen.start, len: screen.len, interval: head.interval };
 }
 
-// Where the screen sits in a capture (COMMANDS.md, How the panel reads captures): in Roll the newest samples; else
-// around the record's trigger place, floor((record − 1) × TRIG:POS) with HPOS, its middle without. TIM:OFFS moves the
-// trigger within the capture, not the screen, so xorigin (time only) is not used here: it may even be past 0.
+// Where the screen sits in a capture (COMMANDS.md, How the panel reads captures): in Roll the newest samples; with a
+// trigger, at TRIG:POS (HPOS, else the middle) around the trigger from xorigin plus TIM:OFFS (HOFF), wherever the
+// firmware keeps it, even before the first sample; without one, at TRIG:POS of the record.
 function screenOf(head: Head) {
   const s = get().scope, pos = link.allow?.('TRIG:POS 50') ? s.trig.pos : 50, len = (10 * s.tb) / head.interval;
-  const at = isRolling(s, get().caps.scope.rollTb) ? head.samples - len * (1 - pos / 100) : Math.floor(((head.record - 1) * pos) / 100);
+  const hoff = link.allow?.('TIM:OFFS 0') ? s.hoff / head.interval : 0, triggered = Number.isFinite(head.trig) && head.trig !== 0;
+  const at = isRolling(s, get().caps.scope.rollTb) ? head.samples - len * (1 - pos / 100)
+    : triggered ? head.trig + hoff : Math.floor(((head.record - 1) * pos) / 100);
   return screenWindow(head.samples, head.interval, -Math.max(1, at) * head.interval, { tb: s.tb, trig: { pos } }, heldZoom(get()));
 }
 

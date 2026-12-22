@@ -153,14 +153,20 @@ await session({}, async (d) => {
   assert.ok(f.volts.length <= 1024, 'no more points than asked');
 });
 
-// --- the window is the record's place, not the trigger's: TIM:OFFS moves the trigger within the capture (1535 − 500),
-// or before its first sample (xorigin past 0); 100 µs/div at 1 µs stays STAR 1036 either way
-for (const trigAt of [1035, -200])
+// --- the window: the trigger (from xorigin) plus TIM:OFFS at the screen's centre, wherever the firmware put the trigger
+// (COMMANDS.md step 2). 100 µs/div at 1 µs: 1000 samples, STAR = centre − 500 + 1.
+for (const [what, trigAt, hoff, star] of [
+  ['a device that moves its trigger by TIM:OFFS (+500 µs)', 1035, 5e-4, 1036],
+  ['a trigger kept in the middle, TIM:OFFS +500 µs', 1535, 5e-4, 1536],
+  ['a trigger early in the capture (slow time bases), TIM:OFFS 0', 632, 0, 133],
+  ['a trigger before the first sample, TIM:OFFS +1 ms', -200, 1e-3, 301],
+] as const)
   await session({ trigAt }, async (d) => {
     await until(() => scopeData.frames.length === 2, 'two inputs drawn');
-    await sleep(300);
-    const stars = d.written.filter((c) => c.startsWith('WAV:STAR')).map((c) => +c.split(' ')[1]);
-    assert.equal(stars.at(-1), 1036, `trigger at ${trigAt}: the record's middle (${stars.join(' ')})`);
+    get().patch('scope', { hoff });
+    // ±1: screenWindow floors a float length (10 × tb / interval), as for OpenOSC; the rules differ by hundreds
+    const near = () => d.written.some((c) => c.startsWith('WAV:STAR ') && Math.abs(+c.split(' ')[1] - star) <= 1);
+    await until(near, `${what}: STAR ${star} (${d.written.filter((c) => c.startsWith('WAV:STAR')).slice(-3).join(' ')})`, 3000);
   });
 
 // --- Roll: the newest samples (100 ms/div at 1 ms: 1000 of 3072, STAR 2073)

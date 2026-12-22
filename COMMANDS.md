@@ -173,10 +173,11 @@ CHAN2,0,0,4,1,1e-6,-1e-6,0,0.04,0,128
    `WAV:STOP 16777216`, `WAV:POIN <n>`, `WAV:POIN:MODE PEAK`, `WAV:FRAM?`. That is the whole capture in `n` points.
    Its header gives `samples`, `interval` and `record`.
 2. **Each next read** sets the window to the part of the capture the screen shows and asks `WAV:FRAM?`. The
-   panel places the window from the last header and its settings, not from `xorigin`: in Roll the newest samples;
-   otherwise around sample `floor((record − 1) × TRIG:POS / 100) + 1` with `HPOS`, `floor((record − 1) / 2) + 1`
-   without it. With `HOFF` the device moves its trigger `TIM:OFFS / interval` samples earlier (rounded) and the
-   window stays. `xorigin` gives only the time axis.
+   panel places the window from the last reply: in Roll the newest samples. With a trigger, the trigger's sample
+   comes from `xorigin`, and the screen's centre is that sample plus `TIM:OFFS / interval` with `HOFF`; with `HPOS`
+   the trigger sits at `TRIG:POS` of the screen instead of its centre. The firmware may keep its trigger anywhere
+   in the capture, even before its first sample. Without a trigger, around sample
+   `floor((record − 1) × TRIG:POS / 100) + 1` with `HPOS`, `floor((record − 1) / 2) + 1` without it.
 3. Points an input, `n`:
    - running trace: 1024 over USB, 320 over Wi-Fi, 512 over Bluetooth (`PEAK`, `STR` when the window has no more
      samples than `n`); stopped: 1024 on every link, read again about 4 times a second;
@@ -225,7 +226,7 @@ and the panel waits while bytes keep coming. Keep it under 300 kB: over Wi-Fi th
 | | `PULS`, `RUNT`, `SLOP` | `TRIG:MODE EDGE` / `PULS` / `RUNT` / `SLOP` and `TRIG:WHEN`, `TRIG:TIME:LOW`, `TRIG:TIME:UPP`, `TRIG:LEV:LOW`, `TRIG:LEV:HIGH`, each with its query |
 | `SCOPE` | `AUTO` | `AUToscale`, then `*OPC?` answers `1` when done, within 60 s |
 | | `HPOS` | `TRIG:POS <percent>`, `TRIG:POS?`: where the trigger sits in the record, 0 to 100 |
-| | `HOFF` | `TIM:OFFS <s>`, `TIM:OFFS?`: the time at the screen centre from the trigger; positive moves the trigger left. The device moves the trigger within the capture to match; `xorigin` stays counted from the trigger |
+| | `HOFF` | `TIM:OFFS <s>`, `TIM:OFFS?`: the time at the screen centre from the trigger; positive moves the trigger left. The device may keep its trigger anywhere in the capture; `xorigin` stays counted from the trigger |
 | | `FCNT` | `CHAN<n>:FCNT?`: the input's last counted frequency in Hz, at once; `NAN` before the first |
 
 ## Multimeter
@@ -332,6 +333,8 @@ Not in this version.
 
 ## Changes
 
+- **2026-12-22:** the panel places a triggered window from `xorigin` plus `TIM:OFFS`, so a firmware may keep its
+  trigger anywhere in the capture; `TIM:OFFS` no longer has to move the trigger within it.
 - **2026-12-21:** `WIN` required; the `WAV:FRAM?` header adds `samples`, `interval` and `record`; `xorigin` without a
   trigger counts from the capture's first sample; preamble `format`, `count`, `xref` ignored; `WAV:FRAM?` answers
   within 1 s, more `samples` even outside the window, else `NAN` with no error; header adds `record`; a full Roll
