@@ -133,7 +133,10 @@ export const isBand = (x: TrigType) => x === 'RUNT' || x === 'SLOP';
 export const TRIG_TIME = { min: 1e-9, max: 1 }; // TRIG:TIME:LOW/UPP, seconds (TriggerSettings)
 // The band level a Runt or Rise/fall trigger decides on (firmware docs/SCOPE_TRIGGERS.md): a positive runt
 // its low, a negative one its high; a rise its high, a fall its low.
-export const decidesHigh = (x: { type: TrigType; slope: 'POS' | 'NEG' }) => (x.type === 'SLOP') === (x.slope === 'POS');
+// RFAL: both edges (contract SLOPE), Edge only.
+export type Slope = 'POS' | 'NEG' | 'RFAL';
+export const slopeOf = (r: string): Slope => (['NEG', 'RFAL'] as const).find((s) => r.toUpperCase().startsWith(s)) ?? 'POS';
+export const decidesHigh = (x: { type: TrigType; slope: Slope }) => (x.type === 'SLOP') === (x.slope === 'POS');
 
 // RC servo tester: a 50 Hz square, pulse width in µs, duty = width ÷ 20 ms. The firmware keeps duty in 0.1 %
 // steps (permille), so widths move in 20 µs. Angle spans: standard 1.0–2.0 ms, wide 0.5–2.5 ms (SG90-type).
@@ -172,6 +175,10 @@ const INTERLEAVE_BLOCKERS: [number, string][] = [
 export const interleaveBlockers = (bits: number) => INTERLEAVE_BLOCKERS.filter(([b]) => bits & b).map(([, name]) => name);
 
 // The highest amplitude (V) for a shape at a frequency: the device's bands, each up to (not at) its Hz.
+// Decimals of a level shown or sent in `step`s (0.25 → 2).
+export const stepDp = (step: number) => (String(step).split('.')[1] ?? '').length;
+export const ampDp = (gen: GenCaps) => stepDp(gen.amp?.step ?? 0.1);
+
 export function ampLimit(gen: GenCaps, shape: GenFunc, hz: number): number {
   const a = gen.ampMax;
   if (!a) return Infinity;
@@ -269,6 +276,7 @@ const DMM_FUNCS: { id: DmmFunc; label: string; short: string; base: string; dp?:
   { id: 'LOOP', label: N_('4-20 mA Loop'), short: '4-20', base: 'A' },
 ];
 export const funcInfo = (id: DmmFunc) => DMM_FUNCS.find((x) => x.id === id)!;
+export const DMM_FUNC_IDS = DMM_FUNCS.map((x) => x.id);
 
 export const HOLD_MODES = ['MAN', 'DEL', 'STAB', 'AUTO'] as const;
 export type HoldMode = (typeof HOLD_MODES)[number];

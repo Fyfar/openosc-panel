@@ -10,11 +10,12 @@ import { addRecord, clearPersistence } from '../persist';
 import { sigrokSession } from '../srzip';
 import { mathShown, type State } from '../store';
 import { enterDecoder, readDecoder } from './decoder';
-import { alive, ctl, download, downloadCsv, errText, fail, get, link, now, num, on, remote, set } from './core';
+import { alive, ctl, download, downloadCsv, errText, fail, get, link, now, num, slowLink, on, remote, set } from './core';
 import { clamp } from '../format';
 import { LIVE_PTS, heldZoom, nap, resetZoom, screenWindow } from './scopeZoom';
 import { captureOf, interleaveState, readScopeReplies, scopeDiff, settingsOf, sweepOf, type StatusReply } from './scopeSettings';
 import { clearHistory, keepRecord, mathOf, scopeData, traceKey } from './scopeData';
+import { adapter } from './adapter';
 
 type Scope = State['scope'];
 
@@ -22,7 +23,7 @@ type Scope = State['scope'];
 // 32K window, two-DAC clock bench 2026-11-30); 16384 took 73 ms.
 const XY_PTS = 8192;
 // A full-window read takes 44–115 ms; one per frame cut 26 fps to 8 (ZT703S, 0.21.14).
-const FFT_MS = 500;
+export const FFT_MS = 500;
 // ponytail: a longer screen window ("Higher sample rate" memory) uses its middle: all of 512K takes ~0.9 s a read.
 export const FFT_MAX = 65536;
 const MEAS_MS = 300;
@@ -42,7 +43,7 @@ const MEAS_MS = 300;
 //   3.2 fps, 2048 → 11.6, 1024 → 20.5 queued). A figure with many periods on screen gets visibly polygonal.
 const WIRELESS_PTS = 320, BLE_PTS = 512, WIRELESS_VIEWS = 3, WIRELESS_MEAS_MS = 500, WIRELESS_XY_PTS = 1024;
 export const WIRELESS_FFT_MAX = 8192;
-const wireless = () => link.kind !== 'usb';
+const wireless = slowLink;
 const running = () => wireless() && get().scopeStatus.stat !== 'STOP';
 const livePts = () => (!running() ? LIVE_PTS : link.kind === 'ble' ? BLE_PTS : WIRELESS_PTS);
 const xyPts = () => (running() ? WIRELESS_XY_PTS : XY_PTS);
@@ -121,7 +122,7 @@ function applyStatus(r: StatusReply, swe: string) {
   const st = get().scopeStatus;
   set({
     scopeStatus: {
-      stat: r.stat, srate: num(r.srate),
+      stat: r.stat, srate: adapter ? st.srate : num(r.srate), // the adapter's: from its captures
       lastSweep: swe.startsWith('NORM') ? 'NORM' : swe.startsWith('AUTO') ? 'AUTO' : st.lastSweep,
       fcnt: [num(r.fc1), num(r.fc2)], qual: r.qual.split(',')[0],
       interleave: interleaveState(r.ist), capture: captureOf(r.prog, st.capture),
@@ -140,7 +141,7 @@ async function readDue(force = false, lease = false, ahead = 0) {
   const settings = force || t > due.settings;
   await readScope(force, settings, lease);
   due.status = now() + STATUS_MS;
-  if (settings) due.settings = now() + (get().remote ? LOCKED_SETTINGS_MS : SETTINGS_MS);
+  if (settings) due.settings = now() + (get().remote ? LOCKED_SETTINGS_MS : adapter?.settingsMs() ?? SETTINGS_MS);
 }
 
 // While a record is still filling, frame reads fail and readScope (which runs inside the
@@ -212,15 +213,15 @@ export function parseFrame(bin: Uint8Array, swapped = false): Frame[] {
 
 
 
-const strideOf = (n: number, pts: number) => (pts && n > pts ? Math.ceil(n / pts) : 1); // the firmware's rounding
+export const strideOf = (n: number, pts: number) => (pts && n > pts ? Math.ceil(n / pts) : 1); // the firmware's rounding
 
 // The points mode is a session setting: always state it (Bode and CSV need samples, not pairs). STR: every
 // stride-th sample; PEAK: min/max a bucket; MEAN: min/max and mean a bucket (FW.mean). Its preamble type is its index.
-type PointMode = 'STR' | 'PEAK' | 'MEAN';
+export type PointMode = 'STR' | 'PEAK' | 'MEAN';
 const MODES: PointMode[] = ['STR', 'PEAK', 'MEAN'];
-const modeCmd = (mode: PointMode) => (desktop() ? [`WAV:POIN:MODE ${mode}`] : []);
+export const modeCmd = (mode: PointMode) => (desktop() ? [`WAV:POIN:MODE ${mode}`] : []);
 // Only a decimated window has buckets; one sample a point is read as samples.
-const bucketMode = (mode: PointMode, stride: number) => (stride > 1 ? mode : 'STR');
+export const bucketMode = (mode: PointMode, stride: number) => (stride > 1 ? mode : 'STR');
 
 // Reads the whole-record preamble (WAV:POIN 0), cuts the screen window with WAV:STAR/STOP and fetches
 // at most `pts` points of it; `full` fetches the whole record (exports). `mode` PEAK/MEAN asks for buckets
@@ -248,7 +249,7 @@ export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = fals
 // Then the trigger index follows each frame.
 type Geo = { samples: number; interval: number; origin0: number; key: string; moved?: string }; // moved: trigKey() a misplaced record was seen under
 let lastRecord: Omit<Geo, 'key'> | null = null;
-function geoKey() {
+export function geoKey() {
   const { scope: s, scopeStatus: t } = get();
   return JSON.stringify([s.tb, s.mdepth, s.ch[0].on, s.ch[1].on, s.roll, s.interleave, s.trig.pos, t.srate]);
 }
@@ -397,7 +398,7 @@ async function measureLive(got: Frame[], readUnder: string) {
   scopeData.marks = marks;
 }
 
-type Live = {
+export type Live = {
   ready: boolean; lastSeq: number; seen: number; missed: number; winN: number; winT: number; viewN: number;
   geo: Geo | null; measDue: number; how: string; preview: boolean; fftCh: number; fftDue: number;
   decoder: boolean; // the last pass was the Decoder workspace's
@@ -524,12 +525,13 @@ async function readHeld(st: Live, got: Frame[], complete: boolean, readUnder: st
 // read MEAN, which has the PEAK pairs too. X-Y and MATH pair samples of both channels, so they ask for samples
 // (STR): a bucket's CH1 and CH2 minima are different instants.
 const samples = () => get().xy || mathShown(get());
-const howOf = (mode: PointMode) => (mode === 'STR' ? 'pts' : mode.toLowerCase());
+export const howOf = (mode: PointMode) => (mode === 'STR' ? 'pts' : mode.toLowerCase());
 const traceMode = (): PointMode =>
   samples() ? 'STR' : get().scope.reduction !== 'PEAK' && get().caps.scope.mean ? 'MEAN' : 'PEAK';
 // `keep`: this pass reads from the record afterwards (readsDue), so it never takes the preview (0.22 level).
 async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Frame[]> {
   const mode = traceMode(), pts = mode === 'STR' ? xyPts() : livePts();
+  if (adapter) return adapter.liveFrames(st, pts, mode);
   const key = geoKey(), g = frameGeo(st.geo, key); // the settings this pass reads under, before any edit lands mid-pass
   if (g) return fetchAcquisition(st, g, chans, keep, pts, mode);
   st.how = `${pts} ${desktop() ? howOf(mode) : 'pts'}/ch`;
@@ -585,12 +587,12 @@ function chooseAuto(got: Frame[], fresh: boolean) {
 }
 
 function publish(got: Frame[], st: Live) {
-  const seq = got[0].seq, rec = st.geo ?? lastRecord;
-  if (get().scope.reduction === 'AUTO') chooseAuto(got, seq !== st.lastSeq);
-  persistRecord(got, seq !== st.lastSeq);
+  const seq = got[0].seq, rec = st.geo ?? lastRecord, fresh = adapter ? adapter.fresh(seq, st) : seq !== st.lastSeq;
+  if (get().scope.reduction === 'AUTO') chooseAuto(got, fresh);
+  persistRecord(got, fresh);
   if (get().zoom && get().zoom!.seq !== seq) resetZoom(); // a new record on the meter
   scopeData.record = rec && { samples: rec.samples, interval: rec.interval, origin0: rec.origin0, seq };
-  keepRecord(got, seq !== st.lastSeq);
+  keepRecord(got, fresh);
   scopeData.frames = got;
   scopeData.math = mathOf(got);
   scopeData.version++;
@@ -656,7 +658,7 @@ async function readOverview(seq: number) {
 }
 
 // The middle FFT_MAX samples of a window (WIRELESS_FFT_MAX running over wireless), or all of it.
-function fftWindow(w: RecordWindow): RecordWindow {
+export function fftWindow(w: RecordWindow): RecordWindow {
   const max = running() ? WIRELESS_FFT_MAX : FFT_MAX;
   const first = w.first + (Math.max(0, w.end - w.first - max) >> 1);
   return { ...w, first, end: Math.min(w.end, first + max) };
@@ -677,6 +679,7 @@ function spectrumDue(st: Live, live: Frame, win: RecordWindow) {
 async function readSpectrum(st: Live, got: Frame[]) {
   const { fft, fftSrc, xy } = get();
   if (!fft || xy) { scopeData.fft = null; return; }
+  if (adapter) return; // read with the trace
   const live = got.find((f) => f.ch === fftSrc) ?? got[0];
   if (paused || !live?.win || !live.scale) return;
   const win = fftWindow(live.win);
@@ -740,6 +743,7 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
     const wasRunning = ['RUN', 'AUTO', 'TD', 'WAIT'].includes(stat.text ?? ''); // unknown: left as it is
     if (wasRunning) await run(['STOP'], 1500);
     try {
+      if (adapter) return await adapter.wholeCapture(chans, run);
       const got: Frame[] = [];
       for (const i of chans) got.push(await fetchChannel(i, 0, 30000, true, 'STR', run));
       if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error(t('channels came from different frames'));

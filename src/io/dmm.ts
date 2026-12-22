@@ -1,4 +1,5 @@
 // Multimeter: config read/write, reading poll loop and parsing. The logging rules are in ../dmmlog.
+import { adapter } from './adapter';
 import { HOLD_MODES, LINK_LABEL, type DmmFunc, type VoltWarn } from '../device';
 import { clearLog, dmmCsvParts, logReading, measuredAs, nativeTc, recChanged, shownFunc } from '../dmmlog';
 import { TEST_CSV_HEADER, testCsvLine, testReading } from '../dmmtest';
@@ -89,13 +90,14 @@ function funcFromDevice(s: string, ranges: number[]): DmmFunc | null {
   return map[f] ?? null;
 }
 
-async function readDmmCfg() {
+// coded: the function of the latest reading's code, from an adapter's device (no FUNC?).
+async function readDmmCfg(coded?: DmmFunc) {
   // FUNC2 FREQ: SYST:DMM:RES? reports the secondary (AC Hz) only after it; the flag is off at boot.
   // *CLS: CJUN? queues -230 when no junction is stored; don't leave it for the console to report.
   const v022 = dmmCaps().nativeTc;
   const [func, list, auto, hold, rel, hmode, cjun, unit, type] = await link.texts(toMeter(['FUNC2 FREQ', 'FUNC?', 'SYST:DMM:RANG:LIST?', 'AUTO?', 'SYST:DMM:HOLD?', 'SYST:DMM:REL?', 'SYST:DMM:HOLD:MODE?', 'SYST:DMM:TEMP:CJUN?', UNIT_Q, ...(v022 ? [TYPE_Q] : []), '*CLS']));
   const ranges = list.split(',').slice(1).map(Number).filter(Number.isFinite);
-  const f = funcFromDevice(func, ranges);
+  const f = funcFromDevice(func, ranges) ?? coded ?? null;
   const fahrenheit = unit === 'F';
   const temp = f !== null && measuredAs(f, get().tc, v022).func === 'TEMP';
   if ((func !== lastFunc && lastFunc) || (temp && fahrenheit !== get().fahrenheit)) clearReading();
@@ -106,7 +108,7 @@ async function readDmmCfg() {
   if (confBusy || unsent()) return;
   const holdMode = HOLD_MODES.find((h) => hmode.toUpperCase().startsWith(h));
   const cj = num(cjun); // the stored manual junction; NAN (-230) when none is set
-  remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), ...meterType(v022, type), auto: on(auto), hold: on(hold), rel: on(rel), cj: Number.isFinite(cj) ? cj : null }, true);
+  remote('dmm', { ...(f ? { func: f } : {}), ...(holdMode ? { holdMode } : {}), ...meterType(v022, type), ...(adapter?.dmmFlags({ auto, hold, rel }) ?? { auto: on(auto), hold: on(hold), rel: on(rel) }), cj: Number.isFinite(cj) ? cj : null }, true);
   typeInUse(v022, f);
   await loopShown(f);
 }
@@ -193,7 +195,7 @@ async function take(p: Poll, f: string[]) {
   p.n++;
   // FUNC? says VOLT for V and mV alike (CURR for A and mA): the reading's id shows a change on the
   // meter's keys. Read the new ranges before the reading is used.
-  if (p.func !== undefined && p.func !== f[0]) await readDmmCfg();
+  if (p.func !== f[0] && (p.func !== undefined || adapter)) await readDmmCfg(adapter ? BY_ID[+f[0]] : undefined); // an adapter's: also its first
   p.func = f[0];
   // The first reading after CONF is a settling placeholder (read 0 in 3 of 3 tests).
   if (discardNext) discardNext = false;

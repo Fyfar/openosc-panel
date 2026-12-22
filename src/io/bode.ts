@@ -1,17 +1,18 @@
 // Bode: host-side sweep. Generator sine → DUT; CH1 = DUT input, CH2 = DUT output.
 import { bodeKey } from '../bodeRefs';
 import { t } from '../i18n';
-import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, MEM_DEPTHS, reconnectMs, TRIG_READ_TYPES } from '../device';
+import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, MEM_DEPTHS, reconnectMs, slopeOf, TRIG_READ_TYPES } from '../device';
 import { need, qualTrig, type GenCaps } from '../caps';
 import { bodeTone } from '../bodeMath';
 import { extent, type Frame } from '../frame';
 import { sleep } from '../link';
 import type { State } from '../store';
-import { ctl, errText, fail, get, link, nearest, num, on, onOff, serves, set } from './core';
+import { ctl, errText, fail, get, link, nearest, num, on, onOff, serves, set, slowLink } from './core';
 import { filesIdle } from './files';
 import { readGen, SHAPE_CMD, toSine } from './gen';
 import { byKey, QUAL_Q, readScopeReplies, SETTINGS_Q, STATUS_Q } from './scopeSettings';
 import { fetchChannel, forgetWav, wavRun } from './scope';
+import { adapter } from './adapter';
 
 // The sweep's scope setup, whatever the scope was left at, and what each point sends. Everything these
 // touch (plus the CHANn:SCAL re-ranging) must be put back by scopeRestore: scripts/check-logic.mts checks it.
@@ -26,7 +27,7 @@ const vdivList = () => get().caps.scope.vdivMv;
 export const sweepScope = (qual: boolean) => [
   ...(qual ? ['TRIG:MODE EDGE'] : []),
   'CHAN1:DISP ON', 'CHAN2:DISP ON', 'CHAN1:COUP AC', 'CHAN2:COUP AC', 'CHAN1:OFFS 0', 'CHAN2:OFFS 0',
-  'ACQ:ROLL OFF', `ACQ:MDEP ${get().caps.scope.depths[0] / 2}`, 'TIM:OFFS 0',
+  'ACQ:ROLL OFF', ...(adapter?.sweepDepth(get().caps.scope.depths) ?? [`ACQ:MDEP ${get().caps.scope.depths[0] / 2}`]), 'TIM:OFFS 0',
   'TRIG:EDGE:SOUR CHAN1', 'TRIG:EDGE:SLOP POS', 'TRIG:EDGE:NREJ OFF', 'TRIG:EDGE:LEV 0', 'TRIG:SWE AUTO', 'RUN',
 ];
 // The timebase only when it moves (1-2-5 steps: every few points). Each command is a device pass, ~24 ms
@@ -50,14 +51,15 @@ export function scopeRestore(s: Saved): string[] {
   const chans = Math.max(1, +on(s.d1) + +on(s.d2));
   // ponytail: the two-channel MEM_DEPTHS even on a ZT702S after calibration (caps.scope.depths would change what it
   // sends); owner decides, then MEM_DEPTHS leaves device.ts.
-  const depth = n(s.mdep) === null ? [] : [`ACQ:MDEP ${nearest(MEM_DEPTHS, num(s.mdep) * chans) / chans}`];
+  const mdep = n(s.mdep) === null ? null : adapter ? adapter.restoreDepth(num(s.mdep), get().caps.scope.depths) : nearest(MEM_DEPTHS, num(s.mdep) * chans) / chans;
+  const depth = mdep === null ? [] : [`ACQ:MDEP ${mdep}`];
   return [
     `CHAN1:DISP ${onOff(on(s.d1))}`, `CHAN2:DISP ${onOff(on(s.d2))}`, ...coup('CHAN1:COUP', s.c1), ...coup('CHAN2:COUP', s.c2),
     ...(n(s.roll) === null ? [] : [`ACQ:ROLL ${onOff(on(s.roll))}`]), ...depth,
     ...val('CHAN1:SCAL', s.s1), ...val('CHAN2:SCAL', s.s2), ...val('CHAN1:OFFS', s.o1), ...val('CHAN2:OFFS', s.o2),
     ...val('TIM:SCAL', s.tb), ...val('TIM:OFFS', s.hoff),
     `TRIG:EDGE:SOUR CHAN${s.src.endsWith('2') ? 2 : 1}`,
-    `TRIG:EDGE:SLOP ${s.slope.toUpperCase().startsWith('NEG') ? 'NEG' : 'POS'}`, `TRIG:EDGE:NREJ ${onOff(on(s.nrej))}`,
+    `TRIG:EDGE:SLOP ${slopeOf(s.slope)}`, `TRIG:EDGE:NREJ ${onOff(on(s.nrej))}`,
     // The raw level after the channels are back (it is in ADC codes), still in Edge; the type last, so the
     // band's other level, untouched in Edge, keeps its codes and so its voltage.
     ...val('TRIG:EDGE:LEV', s.lev), ...((TRIG_READ_TYPES as string[]).includes(s.mode.toUpperCase()) ? [`TRIG:MODE ${s.mode.toUpperCase()}`] : []),
@@ -121,7 +123,7 @@ export function toneSpans(tone: Tone, vdiv: number[], perDiv: number): Span[] {
 const notYet = (e: unknown) => /(preamble|tone) "NAN/.test(errText(e));
 
 // False once Stop was clicked: the sweep winds down while `bode.running` stays true.
-const sweeping = () => !get().bode.stopping;
+export const sweeping = () => !get().bode.stopping;
 
 // The connection the sweep started on. A Disconnect + Connect (or a reconnect) inside a point's settle
 // sleep would otherwise carry on, and restore, on the next session's device.
@@ -134,7 +136,7 @@ const ours = () => link.opens === opened && !link.closed;
 // after a drop the sweep takes the new connection, sends its setup again and goes on.
 const POINT_TRIES = 3;
 const lost = (e: unknown) => /^(timeout|disconnected|not connected)$/.test(errText(e));
-const wait = () => (link.kind === 'usb' ? 3000 : 8000);
+export const wait = () => (slowLink() ? 8000 : 3000);
 
 // One of the sweep's command batches: a refusal throws `what` and the device's error, a lost reply as itself.
 async function send(cmds: string[], what: string) {
@@ -192,14 +194,15 @@ export async function seqAtLeast(until: number, min: number, go = sweeping) {
 // the fit averages 16× fewer samples, so noise moves a point ~4× more (simulated, 8-bit + noise: 3 div ±0.06 dB
 // ±0.4°, 1 div with 3 LSB noise ±0.6 dB ±3°; USB reads keep every sample).
 const WIRELESS_BODE_PTS = 2048;
-const bodePts = () => (link.kind === 'usb' ? 0 : WIRELESS_BODE_PTS);
+export const bodePts = () => (slowLink() ? WIRELESS_BODE_PTS : 0);
 
 // A CH1/CH2 pair of whole records, both channels of one acquisition, from a record that started
 // after now: s0 + 1 can still hold the previous setting (1 of 10 on the bench), s0 + 2 can't. Each CH1
 // PRE? after the first waits for the next record, so s0 + 1 is passed without reading its data. CH2 from
 // another record: CH1 again, until the budget (wireless: 4 s more for the module link's stalls).
 async function freshPair(recordMs: number) {
-  const until = performance.now() + (link.kind === 'usb' ? 2000 : 6000) + 3 * recordMs;
+  const until = performance.now() + (slowLink() ? 6000 : 2000) + 3 * recordMs;
+  if (adapter) return adapter.freshPair(until);
   const s0 = await seqAtLeast(until, 0);
   if (s0 === null || (await seqAtLeast(until, s0 + 1)) === null) return null;
   for (;;) {
@@ -232,7 +235,7 @@ async function measurePoint(f: number, tb: number, vdiv: number[], probe: number
 // The meter's fit from a record that started after the change (s0 + 2, as freshPair), and one code's volts on CH1
 // (its preamble's yinc). Null when none came in time or the sweep stopped.
 async function freshTone(f: number, tb: number) {
-  const until = performance.now() + (link.kind === 'usb' ? 2000 : 6000) + 3 * 20_000 * tb;
+  const until = performance.now() + (slowLink() ? 6000 : 2000) + 3 * 20_000 * tb;
   const head = await untilRecord(until, (ms) => wavRun(['WAV:SOUR CHAN1', 'WAV:POIN 0', 'WAV:PRE?', 'WAV:SEQ?'], ms));
   const s0 = num(head?.[1].text ?? ''), yinc = num(head?.[0].text?.split(',')[7] ?? '');
   if (!Number.isFinite(s0)) return null;

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { SIGNAL_NONE, WORKSPACES, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Profile, type GenFunc, type Signal, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
+import { SIGNAL_NONE, WORKSPACES, type Persist, type ServoSpan, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Profile, type GenFunc, type Signal, type Slope, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
 import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
 import { emptyStats, type DmmStats } from './stats';
 import { IMP_R, type BodePt } from './bodeMath';
@@ -41,7 +41,7 @@ type Sweep = 'AUTO' | 'NORM' | 'SING';
 // slope: also the qualified types' polarity (one firmware field). level: Edge and Pulse; lvLow/lvHigh:
 // the Runt and Rise/fall band (volts); tLow/tUpp: time limits (seconds).
 export type ScopeTrig = {
-  type: TrigType; src: 1 | 2; slope: 'POS' | 'NEG'; level: number; nrej: boolean; pos: number;
+  type: TrigType; src: 1 | 2; slope: Slope; level: number; nrej: boolean; pos: number;
   when: TrigWhen; tLow: number; tUpp: number; lvLow: number; lvHigh: number;
 };
 export const CURSOR_MODES = ['OFF', 'T', 'V', 'TV'] as const; // the device's Off / Time / Level / Time+Level
@@ -89,6 +89,7 @@ export type State = {
   par: boolean; // SYST:PAR on (0.22 level): the meter serves scope and DMM in this session, whatever `profile`
   mode: Mode;
   remote: boolean;
+  devShows: string | null; // MODE=1 device on neither instrument: its SYST:MODE? word (GEN); the panel doesn't switch back
   console: boolean;
   consoleLog: string[];
   shot: boolean;
@@ -120,6 +121,10 @@ export type State = {
   // DMM readout's dB level in AC V/mV (panel-computed, kept) and dB rel's reference in volts (session only).
   dmmDb: DbType;
   dmmFont: DmmFont;
+  // Connect card: offer every serial port, not only OpenOSC's USB ID (other firmware has none of its own); a typed
+  // WebSocket address (a firmware's simulator), '' for the Wireless Module's own. Not saved: a reload is OpenOSC's again.
+  allPorts: boolean;
+  wsAddr: string;
   dmmDbRef: number | null;
   trendY: TrendY | null;
   fft: boolean;
@@ -191,7 +196,7 @@ export type State = {
 
   // The meter's decoder setup (FW.v022, device.ts DEC_FIELDS), synced like the other slices (io/decoder.ts).
   dec: DecSetup;
-  gen: { shape: GenFunc; freq: number; arbRate: number; duty: number; prof: 'DED' | 'LOW' | 'HIGH' | 'CUST'; low: number; high: number; drive: 'FACT' | 'PWM'; amp: number; out: boolean; startup: boolean };
+  gen: { shape: GenFunc; freq: number; arbRate: number; duty: number; prof: 'DED' | 'LOW' | 'HIGH' | 'CUST'; low: number; high: number; drive: 'FACT' | 'PWM'; amp: number; offset: number; out: boolean; startup: boolean };
   // points: the Sweep workspace's result, zPoints the Impedance one's (both H = CH2/CH1 points; a sweep fills the
   // workspace it started on). The settings are shared; `ran`: the plan each result was swept with (settings may change after).
   bode: {
@@ -249,6 +254,7 @@ export const useDev = create<State>((set) => ({
   par: false,
   mode: 'scope',
   remote: false,
+  devShows: null,
   console: false,
   consoleLog: [],
   shot: false,
@@ -268,6 +274,8 @@ export const useDev = create<State>((set) => ({
   trendWin: 60,
   dmmDb: 'dBm50',
   dmmFont: 'MONO',
+  allPorts: false,
+  wsAddr: '',
   dmmDbRef: null,
   trendY: null,
   fft: false,
@@ -324,7 +332,7 @@ export const useDev = create<State>((set) => ({
   scopeStatus: { stat: '—', srate: NaN, lastSweep: 'AUTO', fcnt: [NaN, NaN], qual: '', interleave: null, capture: { active: false, seq: NaN, since: 0 } },
 
   dec: { prot: 'OFF', ...DEC_DEFAULTS },
-  gen: { shape: 'SIN', freq: 1000, arbRate: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, out: false, startup: false },
+  gen: { shape: 'SIN', freq: 1000, arbRate: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, offset: 0, out: false, startup: false },
   bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [], zPoints: [], ran: {} },
   bodeR: IMP_R.initial,
   bodeSaved: NO_SAVED,

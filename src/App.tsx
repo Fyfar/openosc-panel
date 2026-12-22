@@ -8,12 +8,12 @@ import { useShallow } from 'zustand/react/shallow';
 import { genSummary, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import { connectTexts, msgText } from './caps';
 import * as io from './io';
-import { choicesAt, here, linksAt, onModule } from './transports';
+import { choicesAt, here, linksAt, onModule, wsAddress } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
 import { set, setWorkspace, THEMES, unsavedData, useDev, type State } from './store';
-import { boardLabel, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
+import { boardLabel, cmdOff, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, useDevice, workspaceOff } from './views/screens';
 import { setTheme } from './theme';
-import { Btn, Menu, MenuItem, Modal, Seg } from './ui';
+import { Btn, Catch, Menu, MenuItem, Modal, Seg, Toggle } from './ui';
 import { FilesDialog } from './views/Files';
 import { CalDialog } from './views/ScopeCal';
 import version from '../VERSION?raw';
@@ -57,9 +57,18 @@ const WORKSPACE_UI: Record<Workspace, { body: () => React.ReactNode; icon?: Reac
 const useShownWorkspace = () => useDev((s) =>
   shownWorkspace<Workspace>(WORKSPACES[s.mode].filter((w) => !workspaceOff(deviceOf(s), w.id)), s.workspace[s.mode]));
 
+// A render error in one view (an odd device reply) leaves the header, the other views and the link running.
+const viewStopped = (error: Error, reset: () => void) => (
+  <div className="mx-auto max-w-lg space-y-3 rounded-lg border border-danger/50 bg-panel p-5 text-sm">
+    <p>{t('This view stopped. The connection and the other views still work.')}</p>
+    <pre className="overflow-auto rounded bg-canvas p-2 font-mono text-xs text-danger">{error.message}</pre>
+    <Btn onClick={reset}>{t('Try again')}</Btn>
+  </div>
+);
+
 export function App() {
   const link = useDev((s) => s.link);
-  const Body = WORKSPACE_UI[useShownWorkspace()].body;
+  const ws = useShownWorkspace(), Body = WORKSPACE_UI[ws].body;
   const shot = useDev((s) => s.shot);
   const lease = useDev((s) => s.lease);
   const consoleOpen = useDev((s) => s.console);
@@ -73,7 +82,7 @@ export function App() {
         <div className="flex min-w-0 flex-1 flex-col">
           <WorkspaceRow />
           <main className="relative min-h-0 flex-1 overflow-auto p-4 [container:main/size]">
-            <Body />
+            <Catch key={ws} fallback={viewStopped}><Body /></Catch>
             {(link === 'switching' || link === 'reconnecting') && <SwitchingOverlay reconnecting={link === 'reconnecting'} />}
           </main>
         </div>
@@ -131,6 +140,7 @@ function Header() {
   const ref = useRef<HTMLElement>(null);
   useHeaderFit(ref);
   const keys = remote ? t('Keys locked') : t('Keys unlocked');
+  const dev = useDevice(), remOff = cmdOff(dev, 'SYST:REM'), shotOff = cmdOff(dev, 'DISP:DATA?');
 
   return (
     <header ref={ref} className="group/hdr flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-panel px-4 py-2">
@@ -155,10 +165,11 @@ function Header() {
           <ShieldAlert size={13} /> <span className="whitespace-nowrap group-data-[fit6]/hdr:hidden">{t('Not isolated')}</span>
         </span>
         <LinkStatus />
-        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title={`${keys} · ${t('SYST:REM — lock the device keys')}`}>
+        <DevShows />
+        <Btn active={remote} tone={remote ? 'amber' : 'neutral'} disabled={!!remOff} onClick={() => void io.setRemote(!remote)} title={remOff ?? `${keys} · ${t('SYST:REM — lock the device keys')}`}>
           {remote ? <Lock size={13} /> : <LockOpen size={13} />}<span className="group-data-[fit3]/hdr:hidden">{keys}</span>
         </Btn>
-        <Btn onClick={() => set({ shot: true })} title={t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>
+        <Btn onClick={() => set({ shot: true })} disabled={!!shotOff} title={shotOff ?? t('Device screenshot (DISP:DATA?)')}><Camera size={14} /></Btn>
         <Btn active={con} onClick={() => set({ console: !con })} title={t('SCPI console')}><SquareTerminal size={14} /></Btn>
         <LanguagePicker />
         <ThemePicker />
@@ -199,6 +210,13 @@ function ModeTabs() {
       })}
     </nav>
   );
+}
+
+// A MODE=1 device showing neither instrument (its own generator screen): said, not undone.
+function DevShows() {
+  const word = useDev((s) => s.devShows);
+  if (!word) return null;
+  return <span className="rounded border border-amber/40 px-2 py-0.5 text-xs text-amber" title={t('Open Scope or Multimeter here to switch it back')}>{t('Device shows {mode}', { mode: word })}</span>;
 }
 
 function LinkStatus() {
@@ -436,7 +454,9 @@ function ConnectScreen() {
   const links = linksAt(place);
   const choices = choicesAt(place);
   const [kind, setKind] = useState<LinkKind | undefined>(choices[0]);
-  const away = kind === 'wifi' && !links.includes('wifi'); // Wi-Fi only from the module's page
+  const wsAddr = useDev((s) => s.wsAddr);
+  // Wi-Fi only from the module's page, or at a typed address (another firmware's simulator or device)
+  const away = kind === 'wifi' && !links.includes('wifi') && !wsAddr;
   const Icon = kind && LINK_ICON[kind];
   return (
     <div className="flex min-h-dvh items-center justify-center p-4">
@@ -460,6 +480,7 @@ function ConnectScreen() {
             />
           )}
           {kind && <Checklist kind={kind} away={away} />}
+          {kind && <OtherDevices kind={kind} secure={place.secure} />}
           {kind === 'usb' && (
             <div className="mt-4 flex gap-3 rounded-md border border-amber/40 bg-amber/10 p-3 text-sm text-amber">
               <ShieldAlert size={18} className="shrink-0" />
@@ -481,6 +502,30 @@ function ConnectScreen() {
         </div>
       </div>
     </div>
+  );
+}
+
+// Firmware other than OpenOSC (COMMANDS.md): its serial port has another USB ID, its socket another address.
+function OtherDevices({ kind, secure }: { kind: LinkKind; secure: boolean }) {
+  const allPorts = useDev((s) => s.allPorts), wsAddr = useDev((s) => s.wsAddr);
+  const [text, setText] = useState(wsAddr);
+  const bad = text.trim() !== '' && !wsAddress(text, secure);
+  if (kind === 'usb') return <div className="mt-3"><Toggle label={t('Show all serial ports (other firmware)')} on={allPorts} onChange={(v) => set({ allPorts: v })} /></div>;
+  if (kind !== 'wifi') return null;
+  return (
+    <label className="mt-3 block space-y-1 text-xs">
+      <span className="text-muted">{t('Other address (other firmware), e.g. ws://localhost:5026')}</span>
+      <input
+        value={text}
+        placeholder="ws://host:port"
+        onChange={(e) => {
+          setText(e.target.value);
+          set({ wsAddr: wsAddress(e.target.value, secure) ?? '' }); // a half-typed address is no address
+        }}
+        className={clsx('w-full rounded-md border bg-canvas px-2 py-1.5 font-mono text-sm', bad ? 'border-danger' : 'border-border')}
+      />
+      {bad && <span className="text-danger">{secure ? t('From this page only an address on this computer works (ws://localhost:port).') : t('Not a ws://host:port address.')}</span>}
+    </label>
   );
 }
 

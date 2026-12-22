@@ -1,6 +1,6 @@
 // The OpenOSC adapter: its SYST:CAP? fields (0.23 level) or the SOUR:VOLT? probe name the board; the board table and
 // the firmware level fill in what OpenOSC doesn't report.
-import { MEM_DEPTHS, TIMEBASES, TRIG_TYPES, VDIV_MV, type Profile, type Shape } from '../device';
+import { DMM_FUNC_IDS, MEM_DEPTHS, TIMEBASES, TRIG_TYPES, VDIV_MV, type Profile, type Shape } from '../device';
 import { DEC_PROTOCOLS } from '../decoder';
 import { N_ } from '../i18n';
 import { parseCaps, text, words } from './fields';
@@ -144,7 +144,7 @@ const scopeOf = (model: Model, m: Board, fw: string | undefined, has: Has): Caps
   xyMaxTb: 100e-3, // firmware trace_move.hpp MaximumTimebaseNs: Roll starts above
   vdivMv: VDIV_MV,
   probes: probesFor(fw),
-  depths: m.depths,
+  depths: m.depths, depthShared: true, slopes: ['POS', 'NEG'],
   trigTypes: has('qualTrig') ? TRIG_TYPES.map((x) => x.id) : ['EDGE'],
   interleave: m.interleave,
   interleaveNote: interleaveNote(model, m),
@@ -179,7 +179,8 @@ function genOf(model: Model, m: Board, fw: string | undefined): Caps['gen'] {
       },
       rest: 5,
     } : null,
-    dacTopV: m.levels ? 2.6 : null, // ZT703S codes 0–4095 unloaded, owner bench 2026-12-13
+    amp: m.amplitude ? { min: 0, step: 0.1, note: msg(N_('Nominal module amplitude, not measured. Up to {cap} V for this shape and frequency.')) } : null,
+    offset: null, dacTopV: m.levels ? 2.6 : null, // ZT703S codes 0–4095 unloaded, owner bench 2026-12-13
     arb: fwHas(fw, 'v022') ? m.arb : null, // AWG over SCPI from the 0.22 level
     arbNote: module ? msg(N_('ZT706S: AWG has not run on hardware upstream yet; levels are nominal.')) : null,
   };
@@ -197,13 +198,14 @@ export function openoscCaps(model: Model, fw: string | undefined, capReply = '')
     channels: m.channels,
     scope: scopeOf(model, m, fw, has),
     gen: genOf(model, m, fw),
-    dmm: { counts: m.counts, prefix: has('v022'), nativeTc: has('v022'), valueText: has('v022'), loop: has('loop'), warn: has('v023') },
-    session: { oneSession: model === 'ZT702S', par: has('v022'), prof: words(parseCaps(capReply), 'DATA', ['PROF'] as const).length > 0 },
+    dmm: { counts: m.counts, prefix: has('v022'), nativeTc: has('v022'), valueText: has('v022'), loop: has('loop'), warn: has('v023'), funcs: DMM_FUNC_IDS.filter((x) => x !== 'LOOP' || has('loop')) },
+    session: { oneSession: model === 'ZT702S', par: has('v022'), prof: words(parseCaps(capReply), 'DATA', ['PROF'] as const).length > 0, both: false },
     decoder: { setup: has('v022'), protocols: DEC_PROTOCOLS.map((p) => p.id).filter((id) => has(DEC_FW[id])), irRc: has('rcDec') },
     files: has('desktop'),
     signal: has('v023'),
     buzzer: has('buzz'),
     tone: words(parseCaps(capReply), 'DATA', ['TONE'] as const).length > 0,
+    commands: null,
     why: reasons(m, has),
   };
 }

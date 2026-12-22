@@ -3,9 +3,10 @@
 import { assert, passed } from './assert.mts';
 import { Link, sleep } from '../src/link.ts';
 import { SIGNAL_NONE } from '../src/device.ts';
-import { blePipe, choicesAt, linksAt, type Place, wsPipe } from '../src/transports.ts';
+import { blePipe, choicesAt, linksAt, type Place, wsAddress, wsPipe } from '../src/transports.ts';
 import { link } from '../src/io/core.ts';
 import { connect, disconnect, setMode } from '../src/io/index.ts';
+import { scopeData } from '../src/io/scopeData.ts';
 import { useDev } from '../src/store.ts';
 import { enc, IDN, until } from './fake-device.mts';
 
@@ -229,6 +230,15 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   assert.deepEqual([st().link, st().profile, meter.modes], ['connected', 'DS1052', 2], 'a refused SYST:MODE is sent again');
   assert.equal(FakeWS.opened, sockets, 'on the same socket');
 
+  // The tab already open, clicked again: no switch, and the scope loop goes on (its trace, persistence and
+  // statistics kept: a restart would clear them and show Waiting).
+  links.length = 0;
+  meter.modes = 0;
+  const kept = [{ ch: 0 }] as unknown as typeof scopeData.frames;
+  scopeData.frames = kept;
+  await setMode('scope');
+  assert.deepEqual([links, meter.modes, scopeData.frames.length > 0], [[], 0, true], 'the open tab clicked again changes nothing');
+
   // The module drops the socket: reopened by itself, 409 for a while first.
   links.length = 0;
   FakeWS.accept = false;
@@ -287,5 +297,14 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   assert.deepEqual([meter.rssiAt.length, st().signal.dbm], [0, null], 'below the 0.23 level: never read');
   await disconnect();
 }
+
+// A typed address (another firmware's simulator): ws:// with a port; from an https page only this computer.
+assert.equal(wsAddress(' ws://localhost:5026 '), 'ws://localhost:5026/', 'trimmed, normalized');
+assert.equal(wsAddress('ws://192.168.1.9:5026/scpi'), 'ws://192.168.1.9:5026/scpi', 'a LAN host from an http page');
+assert.equal(wsAddress('ws://192.168.1.9:5026', true), null, 'not from an https page');
+assert.equal(wsAddress('ws://127.0.0.1:5026', true), 'ws://127.0.0.1:5026/', 'loopback from https');
+assert.equal(wsAddress('ws://[::1]:5026', true), 'ws://[::1]:5026/', 'IPv6 loopback from https');
+for (const bad of ['ws://localhost', 'wss://localhost:1', 'http://localhost:5026', 'localhost:5026', 'ws://'])
+  assert.equal(wsAddress(bad), null, `refused: ${bad}`);
 
 passed('check-transports');

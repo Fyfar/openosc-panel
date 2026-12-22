@@ -1,8 +1,8 @@
 import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ampLimit, angleWidth, genLabel, HALVED_NOTE, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, widthAngle, type ServoSpan, type Shape } from '../device';
-import { fixedLevelLabel, fixedLevelNote, genHalved, genSpec, levelPanel, shapeOff, useDevice, type Device } from './screens';
+import { ampDp, ampLimit, stepDp, angleWidth, genLabel, HALVED_NOTE, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, widthAngle, type ServoSpan, type Shape } from '../device';
+import { cmdOff, fixedLevelLabel, fixedLevelNote, genHalved, genSpec, levelPanel, shapeOff, useDevice, type Device } from './screens';
 import { clamp, fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { t } from '../i18n';
 import { useDev, type State } from '../store';
@@ -118,11 +118,14 @@ export function Generator() {
 
         {g.shape === 'SQU' && <SquarePanel g={g} dev={dev} set={set} />}
         {level === 'dac' ? <LevelPanel g={g} set={set} /> : level === 'amp' ? <AmplitudePanel g={g} set={set} /> : <LogicLevelPanel dev={dev} />}
+        {spec.offset && <OffsetPanel g={g} o={spec.offset} set={set} />}
         <ServoPanel g={g} set={set} />
 
-        <Panel title={t('Power-on')}>
-          <Toggle label={t('Restore output at power-on')} on={g.startup} onChange={(startup) => set({ startup })} />
-        </Panel>
+        {!cmdOff(dev, 'OUTP:STAR') && (
+          <Panel title={t('Power-on')}>
+            <Toggle label={t('Restore output at power-on')} on={g.startup} onChange={(startup) => set({ startup })} />
+          </Panel>
+        )}
       </aside>
     </div>
   );
@@ -299,19 +302,29 @@ function OutputPanel({ g, dev, over, set }: { g: Gen; dev: Device; over: boolean
 
 // The 'amp' level (ZT706S module): 0.1 V steps, capped by shape and frequency (ampLimit).
 function AmplitudePanel({ g, set }: { g: Gen; set: SetGen }) {
-  const cap = ampLimit(genSpec(useDevice()), g.shape, g.freq);
+  const gen = genSpec(useDevice()), cap = ampLimit(gen, g.shape, g.freq), dp = ampDp(gen), a = gen.amp;
   return (
     <Panel title={t('Amplitude')}>
       <div className="space-y-3">
         <Slider
-          label={t('Amplitude')} value={Math.min(g.amp, cap)} min={0} max={cap} step={0.1} reset={null}
-          show={<span className={clsx(g.amp > cap && 'text-danger')}>{g.amp.toFixed(1)} V</span>} onChange={(a) => set({ amp: +a.toFixed(1) })}
+          label={t('Amplitude')} value={Math.min(g.amp, cap)} min={a?.min ?? 0} max={cap} step={a?.step ?? 0.1} reset={null}
+          show={<span className={clsx(g.amp > cap && 'text-danger')}>{g.amp.toFixed(dp)} V</span>} onChange={(v) => set({ amp: +v.toFixed(dp) })}
         />
         <p className="flex gap-1.5 text-[11px] text-muted">
           <Info size={13} className="shrink-0" />
-          {t('Nominal module amplitude, not measured. Up to {cap} V for this shape and frequency.', { cap: cap.toFixed(1) })}
+          {a && t(a.note.text, { cap: cap.toFixed(dp) })}
         </p>
       </div>
+    </Panel>
+  );
+}
+
+// SOUR:VOLT:OFFS (contract GENOFF).
+function OffsetPanel({ g, o, set }: { g: Gen; o: { min: number; max: number; step: number }; set: SetGen }) {
+  const dp = stepDp(o.step);
+  return (
+    <Panel title={t('DC offset')}>
+      <Slider label={t('DC offset')} value={g.offset} min={o.min} max={o.max} step={o.step} show={`${g.offset.toFixed(dp)} V`} onChange={(v) => set({ offset: +v.toFixed(dp) })} />
     </Panel>
   );
 }

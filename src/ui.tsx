@@ -1,10 +1,17 @@
 import { clsx } from 'clsx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { t } from './i18n';
-import { Children, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { Children, Component, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { IMP_R } from './bodeMath';
 import { parseR } from './format';
 import { colors } from './theme';
+
+// A render error below shows `fallback` instead of a blank page; reset renders the children again.
+export class Catch extends Component<{ children: ReactNode; fallback: (error: Error, reset: () => void) => ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  render() { return this.state.error ? this.props.fallback(this.state.error, () => this.setState({ error: null })) : this.props.children; }
+}
 
 // For DOM styles; canvas code takes colors().ch.
 export const CH_COLOR = ['var(--color-ch1)', 'var(--color-ch2)'];
@@ -255,15 +262,17 @@ export function Row({ label, children }: { label: string; children: ReactNode })
   );
 }
 
-export function Select<T extends string | number>({ value, options, onChange, label }: {
-  value: T; options: { id: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; label: string;
+export function Select<T extends string | number>({ value, options, onChange, label, off }: {
+  value: T; options: { id: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; label: string; off?: string;
 }) {
   return (
     <select
       aria-label={label}
+      disabled={!!off}
+      title={off}
       value={String(value)}
       onChange={(e) => onChange(options.find((o) => String(o.id) === e.target.value)!.id)}
-      className="rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-fg"
+      className={clsx('rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-fg', off && 'opacity-40')}
     >
       {options.map((o) => <option key={String(o.id)} value={String(o.id)} disabled={o.disabled}>{o.label}</option>)}
     </select>
@@ -308,17 +317,18 @@ export function Stat({ label, value, tone }: { label: string; value: string; ton
 export const typingIn = (e: KeyboardEvent) => (e.target as Element).matches('input:not([type="range"]), textarea, select');
 
 // Double-click sets `reset` (null: off, for values where 0 is unwanted, like generator amplitude).
-export function Slider({ label, value, min, max, step, show, onChange, color, reset = 0 }: {
+// off: why it can't be used here (disabled, the reason as its tooltip).
+export function Slider({ label, value, min, max, step, show, onChange, color, reset = 0, off }: {
   label: string; value: number; min: number; max: number; step: number; show: ReactNode; onChange: (v: number) => void; color?: string;
-  reset?: number | null;
+  reset?: number | null; off?: string;
 }) {
   return (
-    <label className="block text-xs">
+    <label className={clsx('block text-xs', off && 'opacity-40')} title={off}>
       <div className="mb-1 flex justify-between">
         <span className="text-muted">{label}</span>
         <span className="font-mono tabular-nums" style={{ color }}>{show}</span>
       </div>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} onDoubleClick={reset === null ? undefined : () => onChange(reset)} className="w-full" style={{ accentColor: color ?? 'var(--color-accent)' }} />
+      <input type="range" disabled={!!off} min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} onDoubleClick={reset === null ? undefined : () => onChange(reset)} className="w-full" style={{ accentColor: color ?? 'var(--color-accent)' }} />
     </label>
   );
 }

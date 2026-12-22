@@ -3,10 +3,10 @@
 const KEYS = [
   'MODEL', 'FW', 'CHAN', 'REC', 'GEN', 'DMM', 'INTL', 'PAR', 'UPL', 'INST', 'DATA', 'CAL',
   'CODES', 'TIMEBASE', 'VDIV', 'PROBE', 'COUP', 'BWL', 'SLOPE', 'ROLL', 'REM', 'TRIGREC',
-  'TRIG', 'DEPTH', 'MODE', 'GENF', 'DUTY', 'GENLEV', 'DMMF', 'DMMX',
+  'TRIG', 'DEPTH', 'MODE', 'GENF', 'DUTY', 'GENLEV', 'GENOFF', 'DMMF', 'DMMX', 'SCOPE',
 ] as const;
 type Key = (typeof KEYS)[number];
-type Fields = Partial<Record<Key, string[]>>;
+export type Fields = Partial<Record<Key, string[]>>;
 
 export function parseCaps(reply: string): Fields {
   const f: Fields = {};

@@ -35,7 +35,10 @@ export function fail(msg: string) {
 // The default wait: wireless links stall 2–6 s at times (module), where 3 s failed edits the meter had applied.
 // A caller's own timeout stands (Disconnect's quick decoder off).
 const isGen = (c: Line) => /^(SOUR|OUTP)/i.test(headOf(c)) && !headOf(c).includes('?');
-const ctlMs = () => (link.kind === 'usb' ? 3000 : 6000);
+// The link's speed: Wi-Fi and Bluetooth are slow, USB is not, and neither is a typed WebSocket address on this computer to
+// another firmware (COMMANDS.md "Link speed"). OpenOSC keeps the Wi-Fi limits on any address: its module is Wi-Fi.
+export const slowLink = () => link.kind !== 'usb' && !(link.local && !!get().caps.commands);
+const ctlMs = () => (slowLink() ? 6000 : 3000);
 export async function ctl(cmds: Line[], timeout = ctlMs(), quiet = false): Promise<string | null> {
   if (link.closed) return t('not connected');
   if (cmds.some(isGen)) timeout = Math.max(timeout, 8000);
@@ -84,9 +87,14 @@ let loopP: Promise<void> = Promise.resolve();
 export const alive = (id: number) => id === loopId && !link.closed;
 export const current = (id: number) => id === loopId;
 
+let runningId = 0;
+export const looping = () => runningId !== 0 && runningId === loopId;
+
 export function runLoop(name: string, body: (id: number) => Promise<void>) {
-  const id = ++loopId;
-  loopP = body(id).catch((e) => { if (!link.closed) fail(t('{name} loop stopped: {error}', { name, error: errText(e) })); });
+  const id = (runningId = ++loopId);
+  loopP = body(id)
+    .catch((e) => { if (!link.closed) fail(t('{name} loop stopped: {error}', { name, error: errText(e) })); })
+    .finally(() => { if (runningId === id) runningId = 0; });
 }
 
 // Ends the running loop and waits for its `finally` (the scope releases its held frame).

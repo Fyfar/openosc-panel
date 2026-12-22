@@ -2,15 +2,17 @@
 // SCPI sync subscription, and system commands. Instruments live in ./dmm ./scope ./gen ./bode,
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
+import { adapter, setAdapter } from './adapter';
+import { contractAdapter } from './contract';
 import { LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
-import { learnCaps, readProfile } from '../caps';
+import { allowOf, learnCaps, msgText, readProfile, Refused } from '../caps';
 import { modeOff } from '../caps/derive';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
 import { blePipe, pickBle, wifiUrl, wsPipe } from '../transports';
 import { useDev, type State } from '../store';
-import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
+import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, looping, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
 import { flushDec, leaveDecoder } from './decoder';
 import { dmmLoop, flushDmm } from './dmm';
 import { filesIdle } from './files';
@@ -123,14 +125,20 @@ async function openWireless(open: () => Promise<Transport>, probe = true) {
 }
 
 async function handshake(probe: boolean) {
+  setAdapter(null); // OpenOSC's until this device's capabilities say otherwise
+  link.others = link.kind === 'usb' ? get().allPorts : link.kind === 'wifi' && !!get().wsAddr;
   const idn = await link.identify();
   if (!idn) { await link.close(); throw new Error(t('No OpenOSC reply to *IDN?')); }
+  if (probe) await probeBoard(idn);
   link.onClose = onLinkClosed;
-  // par: read again before a switch that needs it (SYST:PAR?), never at connect.
+  const commands = get().caps.commands;
+  link.allow = commands ? allowOf(commands) : null;
+  setAdapter(commands ? contractAdapter : null);
+  // par: read again before a switch that needs it (SYST:PAR?), never at connect; a device serving scope and meter at
+  // once is always parallel.
   link.swapped = false;
-  set({ ...identity(idn), via: link.kind, par: false, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null });
-  if (probe) await probeBoard();
-  set({ profile: (await readProfile(link, get().caps, idn)) ?? 'DS1052' });
+  set({ ...identity(idn), via: link.kind, par: get().caps.session.both, signal: SIGNAL_NONE, voltWarn: null, loopSet: null, loopNames: null, devShows: null });
+  set({ profile: (await readProfile(link, get().caps, idn, shows)) ?? 'DS1052' });
   await readSwap();
 }
 
@@ -145,8 +153,15 @@ function identity(idn: string) {
   return { idn: { model, serial, fw } };
 }
 
-async function probeBoard() {
-  set({ caps: await learnCaps(link, get().idn) });
+// A device the panel can't drive closes its port here, with the reason as the connect error.
+async function probeBoard(idn: string) {
+  try {
+    set({ caps: await learnCaps(link, idn) });
+  } catch (e) {
+    if (!(e instanceof Refused)) throw e;
+    await link.close();
+    throw new Error(msgText(e.why), { cause: e });
+  }
 }
 
 // The adapter asks (caps.firmwareAsk: too old or unreadable): the user decides before anything polls the meter.
@@ -176,23 +191,28 @@ function onLinkClosed() {
 
 // A remembered port that opens but stays silent takes ~15 s to give up on. By then the click's
 // user activation (~5 s) is gone and requestPort() would throw, so ask for a second click.
+// "Show all serial ports": the browser's list without OpenOSC's USB ID filter, asked every time (another device's
+// port may be granted too).
 async function pickPort() {
-  const granted = skipGranted ? undefined : (await navigator.serial!.getPorts()).find(matches);
+  const all = get().allPorts;
+  const granted = skipGranted || all ? undefined : (await navigator.serial!.getPorts()).find(matches);
   if (granted) {
     try { await openPort(granted); return; } catch (e) {
+      if (e instanceof Error && e.cause instanceof Refused) throw e; // it answered: the device is the problem, not the port
       if (navigator.userActivation && !navigator.userActivation.isActive) {
         skipGranted = true;
         throw new Error(t('the remembered port did not answer ({error}). Click Connect again to pick a port', { error: errText(e) }), { cause: e });
       }
     }
   }
-  await openPort(await navigator.serial!.requestPort({ filters: [{ usbVendorId: VID }] }));
+  await openPort(await navigator.serial!.requestPort(all ? {} : { filters: [{ usbVendorId: VID }] }));
 }
 
 export async function connect(kind: LinkKind = 'usb') {
   if (kind === 'usb' && !navigator.serial) return fail(t('Web Serial is not available in this browser. Use Chrome, Edge or Firefox 151+.'));
   set({ link: 'connecting', error: null });
   wireless = null;
+  ownLock = false; // a lock this panel set on an earlier device is not this one's
   try {
     if (kind === 'usb') await pickPort();
     else {
@@ -206,6 +226,7 @@ export async function connect(kind: LinkKind = 'usb') {
     set({ link: 'disconnected' });
     const m = errText(e);
     if (/No port selected|cancelled the requestDevice/i.test(m)) return; // the user closed the browser's chooser
+    if (e instanceof Error && e.cause instanceof Refused) return fail(m); // the device itself, not the port
     if (kind !== 'usb' || skipGranted) return fail(t('Connect failed: {error}.', { error: m }));
     fail(t('Connect failed: {error}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.', { error: m }));
   }
@@ -214,8 +235,8 @@ export async function connect(kind: LinkKind = 'usb') {
 // Bluetooth asks for the device once (needs the click); the returned opener reconnects to it without asking.
 async function opener(kind: 'wifi' | 'ble'): Promise<() => Promise<Transport>> {
   if (kind === 'wifi') {
-    const url = wifiUrl();
-    return () => wsPipe(url);
+    const typed = get().wsAddr, url = typed || wifiUrl();
+    return () => wsPipe(url, !!typed);
   }
   const device = await pickBle();
   return () => blePipe(device);
@@ -275,7 +296,7 @@ async function reconnect() {
 async function reopen(old: SerialPort | null, ms: number, probe: boolean, gone: () => boolean, fits = () => true) {
   const skip = new Set<SerialPort>();
   for (const end = now() + ms; now() < end && !gone();) {
-    const ports = (await navigator.serial!.getPorts()).filter((x) => matches(x) && !skip.has(x));
+    const ports = (await navigator.serial!.getPorts()).filter((x) => sameUsb(x, old) && !skip.has(x));
     const p = ports.find((x) => x !== old) ?? ports.find((x) => x === old);
     if (!p) { await sleep(30); continue; }
     if (p !== old) skip.add(p);
@@ -285,6 +306,13 @@ async function reopen(old: SerialPort | null, ms: number, probe: boolean, gone: 
     await link.close();
   }
   throw new Error(gone() ? 'disconnected' : t('device did not come back'));
+}
+
+// A port of the device that dropped: OpenOSC's USB ID, or with "Show all serial ports" the dropped port's own.
+function sameUsb(p: SerialPort, old: SerialPort | null) {
+  if (!get().allPorts || !old) return matches(p);
+  const a = p.getInfo(), b = old.getInfo();
+  return a.usbVendorId === b.usbVendorId && a.usbProductId === b.usbProductId;
 }
 
 // Wi-Fi / Bluetooth: the same module again, no chooser. A refused or failed open (Wi-Fi: 409 until the module
@@ -335,6 +363,10 @@ export async function disconnect() {
   if (get().lease === 'cal') await Promise.race([calEnd(), sleep(DISCONNECT_WAIT_MS)]); // cancel a run before the port goes
   const stopped = await Promise.race([stopLoop().then(() => true), sleep(DISCONNECT_WAIT_MS).then(() => false)]);
   if (stopped && (decoderShown() || leaveOwed) && get().link === 'connected') await leave(true);
+  // Another firmware may keep its keys locked after the port closes (COMMANDS.md, Remote mode).
+  const last = adapter?.closeLines(get().remote && ownLock) ?? [];
+  ownLock = false;
+  if (stopped && last.length && get().link === 'connected') await Promise.race([ctl(last), sleep(DISCONNECT_WAIT_MS)]);
   expectClose = true;
   await link.close();
   // Its onLinkClosed has run by now (close waits for the read loop); during a switch or reconnect it
@@ -343,13 +375,16 @@ export async function disconnect() {
   set({ link: 'disconnected' });
 }
 
+// OpenOSC as always; COMMANDS.md lists the short form.
+const scopWord = () => adapter?.scopeWord ?? 'SCOPe';
+
 async function switchProfile(want: Profile) {
   const mine = session, gone = () => session !== mine;
   switching = true;
   set({ link: 'switching' });
   const old = link.port;
   try {
-    const line = `SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`;
+    const line = `SYST:MODE ${want === 'DS1052' ? scopWord() : 'DMM'}`;
     await link.run([line]);
     if (reenumerates()) {
       // The reply is lost: the port drops ~0.12 s later and the device returns ~0.6 s after.
@@ -405,7 +440,7 @@ async function watchProfile() {
   while (link.opens === mine && !link.closed) {
     await sleep(PROFILE_POLL_MS);
     if (switching || get().link !== 'connected' || get().lease) continue;
-    const profile = await readProfile(link, get().caps);
+    const profile = await readProfile(link, get().caps, undefined, shows);
     if (profile) await followProfile(profile);
     if (link.kind === 'usb' || now() < signalDue || !get().caps.signal || get().link !== 'connected' || link.opens !== mine) continue;
     signalDue = now() + SIGNAL_POLL_MS;
@@ -422,6 +457,8 @@ async function readSignal() {
   if (get().link === 'connected') set({ signal: nextSignal(get().signal, rssiOf(reply, link.kind), ms) });
 }
 
+const shows = (word: string | null) => { if (word !== get().devShows) set({ devShows: word }); };
+
 async function followProfile(profile: Profile) {
   if (reenumerates() || switching || get().link !== 'connected' || profile === get().profile) return;
   const mine = session;
@@ -432,8 +469,12 @@ async function followProfile(profile: Profile) {
   await afterOpen();
 }
 
+// The tab already open: its loop runs and the meter shows its profile (devShows: a click brings the device back).
+const isOpen = (m: Mode) => m === get().mode && looping() && !get().devShows && (PROFILE_OF[m] === null || PROFILE_OF[m] === get().profile);
+
 export async function setMode(m: Mode) {
   if (get().link === 'switching' || get().link === 'reconnecting' || get().lease || modeOff(get().caps, m)) return;
+  if (isOpen(m)) return; // a restart would clear the trace, persistence and statistics
   oweLeave(m);
   set({ mode: m });
   const id = await stopLoop(); // the scope loop releases its held frame on exit
@@ -454,8 +495,9 @@ export async function setMode(m: Mode) {
 // changes only the screen, no re-enumeration. Read just before a switch that would need the other profile.
 async function toProfile(want: Profile) {
   if (get().caps.session.par && want !== get().profile) set({ par: on(await link.q('SYST:PAR?').catch(() => '0')) });
-  if (get().par) await ctl([`SYST:MODE ${want === 'DS1052' ? 'SCOPe' : 'DMM'}`]);
-  else if (want !== get().profile) await switchProfile(want);
+  if (get().caps.session.both) return; // one session serves both instruments: nothing to switch
+  if (get().par) await ctl([`SYST:MODE ${want === 'DS1052' ? scopWord() : 'DMM'}`]);
+  else if (want !== get().profile || get().devShows) await switchProfile(want); // devShows: the user opens it back
 }
 
 // One loop at a time, chosen by mode + profile; the generator view runs one only for a DMM log or an
@@ -511,15 +553,19 @@ export async function closeCal() {
   if (current(id) && get().link === 'connected' && !get().lease) startLoop();
 }
 
+// Set by this panel's button: only such a lock is lifted when the port closes; one set at the device stays.
+let ownLock = false;
 export async function setRemote(v: boolean) {
   if (await ctl([`SYST:REM ${onOff(v)}`])) return;
+  ownLock = v;
   const r = await link.q('SYST:REM?').catch(() => null);
   if (r !== null) set({ remote: on(r) });
 }
 
 export async function screenshot(): Promise<Blob | null> {
   try {
-    const [r] = await link.run(['DISP:DATA?'], 10000);
+    // Another firmware may stop drawing under Remote: off for the picture, then back on (COMMANDS.md, Remote mode).
+    const [r] = await link.run(adapter?.shotLines(get().remote) ?? ['DISP:DATA?'], 10000);
     if (!r.bin) { fail(t('Screenshot: {text}', { text: r.text ?? '' })); return null; }
     return new Blob([r.bin as BlobPart], { type: 'image/bmp' });
   } catch (e) {
@@ -535,7 +581,7 @@ export async function consoleSend(cmd: string) {
   // It may move WAV:SOUR/STAR/STOP/POIN under the frame reads: forgotten before the next batch runs.
   const run = (lines: string[], timeout?: number) => link.tx(async (r) => {
     try { return await r(lines, timeout); } finally { forgetWav(); }
-  });
+  }, true); // the user's own line reaches the device even where the contract doesn't list it
   try {
     if (cmd.includes('?')) {
       const [r] = await run([cmd], 10000);

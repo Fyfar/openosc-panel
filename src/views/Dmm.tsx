@@ -1,8 +1,8 @@
 import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { dmmBase, dmmLabel, dmmScale, funcInfo, hazard, HOLD_MODES, scaleFor, type DmmFunc } from '../device';
-import { deviceOf, dmmFormat, hasLoop, dmmNativeTc } from './screens';
+import { cmdOff, deviceOf, dmmFormat, dmmNativeTc, funcGroups, useDevice } from './screens';
 import { DB_TYPES, dbLevel, fmtCharge, fmtDuration, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
 import { stdDev } from '../stats';
@@ -19,8 +19,7 @@ import { Btn, Panel, Refusal, Row, Seg, Select, SIDE, SPLIT, Stat, Toggle, useNo
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
 // the mA jack: mA DC → mA AC → 4-20 mA loop from 0.23.30). A group is one button: clicking it again steps on.
-const GROUPS: DmmFunc[][] = [['VDC', 'VAC'], ['RES'], ['CONT'], ['DIOD'], ['CAP'], ['ADC', 'AAC'], ['MVDC', 'MVAC'], ['TEMP'], ['MADC', 'MAAC']];
-const LOOP_GROUPS = GROUPS.map((g) => (g[0] === 'MADC' ? [...g, 'LOOP' as const] : g));
+const GROUPS: DmmFunc[][] = [['VDC', 'VAC'], ['RES'], ['CONT'], ['DIOD'], ['CAP'], ['ADC', 'AAC'], ['MVDC', 'MVAC'], ['TEMP'], ['MADC', 'MAAC', 'LOOP']];
 const after = (g: DmmFunc[], id: DmmFunc) => g[(g.indexOf(id) + 1) % g.length];
 
 const siLabel = (v: number, base: string) => {
@@ -196,13 +195,14 @@ const HOLD_LABEL = { MAN: N_('Manual'), DEL: N_('Delay'), STAB: N_('Stable'), AU
 function HoldPanel() {
   const dmm = useDev((s) => s.dmm);
   const patch = useDev((s) => s.patch);
+  const dev = useDevice(), holdOff = cmdOff(dev, 'SYST:DMM:HOLD'), relOff = cmdOff(dev, 'SYST:DMM:REL');
   return (
     <Panel title={t('Hold & Relative')}>
       <div className="space-y-3">
-        <Seg size="xs" className="w-full" value={dmm.holdMode} options={HOLD_MODES.map((h) => ({ id: h, label: t(HOLD_LABEL[h]) }))} onChange={(holdMode) => patch('dmm', { holdMode })} />
+        {!cmdOff(dev, 'SYST:DMM:HOLD:MODE') && <Seg size="xs" className="w-full" value={dmm.holdMode} options={HOLD_MODES.map((h) => ({ id: h, label: t(HOLD_LABEL[h]) }))} onChange={(holdMode) => patch('dmm', { holdMode })} />}
         <div className="grid grid-cols-2 gap-2">
-          <Btn tone="amber" active={dmm.hold} onClick={() => patch('dmm', { hold: !dmm.hold })}>{t('HOLD')}</Btn>
-          <Btn tone="neutral" active={dmm.rel} onClick={() => patch('dmm', { rel: !dmm.rel })}>REL Δ</Btn>
+          <Btn tone="amber" active={dmm.hold} disabled={!!holdOff} title={holdOff} onClick={() => patch('dmm', { hold: !dmm.hold })}>{t('HOLD')}</Btn>
+          <Btn tone="neutral" active={dmm.rel} disabled={!!relOff} title={relOff} onClick={() => patch('dmm', { rel: !dmm.rel })}>REL Δ</Btn>
         </div>
         {dmm.holdMode !== 'MAN' && <p className="text-[11px] text-muted">{dmm.holdMode === 'STAB' ? t('Device arms and captures by itself (when the reading settles).') : dmm.holdMode === 'DEL' ? t('Device arms and captures by itself (after a delay).') : t('Device arms and captures by itself (on each new stable value).')}</p>}
       </div>
@@ -369,7 +369,7 @@ function FunctionPanel() {
   const func = useDev((s) => shownFunc(s).func); // °C lights up for an app thermocouple type too
   const junctionNeeded = useDev((s) => s.junctionNeeded);
   const acv = useDev(acVolts);
-  const groups = useDev((s) => (hasLoop(deviceOf(s)) ? LOOP_GROUPS : GROUPS));
+  const dev = useDevice(), groups = useMemo(() => funcGroups(dev, GROUPS), [dev]);
   const zeroBased = useDev((s) => !!s.loopSet?.zeroBased);
   return (
     <Panel title={t('Function')}>
