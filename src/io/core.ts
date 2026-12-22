@@ -87,9 +87,14 @@ let loopP: Promise<void> = Promise.resolve();
 export const alive = (id: number) => id === loopId && !link.closed;
 export const current = (id: number) => id === loopId;
 
+let runningId = 0;
+export const looping = () => runningId !== 0 && runningId === loopId;
+
 export function runLoop(name: string, body: (id: number) => Promise<void>) {
-  const id = ++loopId;
-  loopP = body(id).catch((e) => { if (!link.closed) fail(t('{name} loop stopped: {error}', { name, error: errText(e) })); });
+  const id = (runningId = ++loopId);
+  loopP = body(id)
+    .catch((e) => { if (!link.closed) fail(t('{name} loop stopped: {error}', { name, error: errText(e) })); })
+    .finally(() => { if (runningId === id) runningId = 0; });
 }
 
 // Ends the running loop and waits for its `finally` (the scope releases its held frame).

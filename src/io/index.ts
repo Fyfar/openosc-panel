@@ -12,7 +12,7 @@ import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
 import { blePipe, pickBle, wifiUrl, wsPipe } from '../transports';
 import { useDev, type State } from '../store';
-import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
+import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, looping, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
 import { flushDec, leaveDecoder } from './decoder';
 import { dmmLoop, flushDmm } from './dmm';
 import { filesIdle } from './files';
@@ -469,8 +469,12 @@ async function followProfile(profile: Profile) {
   await afterOpen();
 }
 
+// The tab already open: its loop runs and the meter shows its profile (devShows: a click brings the device back).
+const isOpen = (m: Mode) => m === get().mode && looping() && !get().devShows && (PROFILE_OF[m] === null || PROFILE_OF[m] === get().profile);
+
 export async function setMode(m: Mode) {
   if (get().link === 'switching' || get().link === 'reconnecting' || get().lease || modeOff(get().caps, m)) return;
+  if (isOpen(m)) return; // a restart would clear the trace, persistence and statistics
   oweLeave(m);
   set({ mode: m });
   const id = await stopLoop(); // the scope loop releases its held frame on exit

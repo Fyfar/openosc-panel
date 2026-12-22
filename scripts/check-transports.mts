@@ -6,6 +6,7 @@ import { SIGNAL_NONE } from '../src/device.ts';
 import { blePipe, choicesAt, linksAt, type Place, wsAddress, wsPipe } from '../src/transports.ts';
 import { link } from '../src/io/core.ts';
 import { connect, disconnect, setMode } from '../src/io/index.ts';
+import { scopeData } from '../src/io/scopeData.ts';
 import { useDev } from '../src/store.ts';
 import { enc, IDN, until } from './fake-device.mts';
 
@@ -228,6 +229,15 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   await setMode('scope');
   assert.deepEqual([st().link, st().profile, meter.modes], ['connected', 'DS1052', 2], 'a refused SYST:MODE is sent again');
   assert.equal(FakeWS.opened, sockets, 'on the same socket');
+
+  // The tab already open, clicked again: no switch, and the scope loop goes on (its trace, persistence and
+  // statistics kept: a restart would clear them and show Waiting).
+  links.length = 0;
+  meter.modes = 0;
+  const kept = [{ ch: 0 }] as unknown as typeof scopeData.frames;
+  scopeData.frames = kept;
+  await setMode('scope');
+  assert.deepEqual([links, meter.modes, scopeData.frames.length > 0], [[], 0, true], 'the open tab clicked again changes nothing');
 
   // The module drops the socket: reopened by itself, 409 for a while first.
   links.length = 0;
