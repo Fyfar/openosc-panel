@@ -594,7 +594,26 @@ await withScope({ fft: false, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
   await until(() => (vpp()?.skipped ?? 0) >= 1, 'CH1 clipped: the MATH reading left out');
   assert.deepEqual([vpp()?.run.n, scopeData.meas[2]?.clipped], [0, true], 'a CH1 clip keeps MATH out of the statistics');
 });
-useDev.setState({ math: MATH_OFF });
+// One-channel MATH: with CH2 off the derivative of CH1 still draws, from CH1's samples; CH1−CH2 doesn't. A pick
+// sends nothing of its own.
+await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
+  s.cfg['CHAN2:DISP?'] = '0';
+  await until(() => !useDev.getState().scope.ch[1].on, 'CH2 off read');
+  useDev.setState({ math: MATH_ON });
+  await sleep(1200);
+  assert.equal(scopeData.math, null, 'CH1−CH2 with CH2 off: no MATH');
+  const at = s.dev.written.length;
+  useDev.setState({ math: { ...MATH_ON, op: 'DIFF' }, mathIn: 0 });
+  await until(() => !!scopeData.math, 'derivative of CH1: a MATH frame');
+  const [a] = scopeData.frames, m = scopeData.math!;
+  assert.ok(!a.lo && a.ch === 0 && m.ch === 0 && m.volts.length === a.volts.length, "the derivative of CH1's samples");
+  assert.equal(s.dev.written.slice(at).some((c) => !c.endsWith('?') && !c.startsWith('WAV:')), false, 'a pick sends no setting');
+  useDev.setState({ mathIn: 1 });
+  await sleep(1200);
+  assert.equal(scopeData.math, null, 'derivative of CH2 with CH2 off: no MATH');
+  s.cfg['CHAN2:DISP?'] = '1';
+});
+useDev.setState({ math: MATH_OFF, mathIn: 0 });
 // Wireless X-Y while records flow: 1024 samples a channel, three WAV:FRAM? queued and each drawn; stopped: 8192.
 await withScope({ fft: false, xy: true, fw: '0.22.15' }, async (s) => {
   link.kind = 'wifi';
@@ -1304,7 +1323,7 @@ await withScope({ fft: false }, async (s) => {
   await link.open(dev.port);
   const g0 = useDev.getState().gen;
   remote('gen', { ...g0, shape: 'TRI', freq: 20, prof: 'CUST', low: 0, high: 4095 }, true); // a stale read: the meter moved since
-  useDev.setState({ link: 'connected' });
+  useDev.setState({ link: 'connected', mathAc: true }); // AC remembered from an earlier MATH
   const from = dev.written.length;
   await curveTrace();
   await until(() => dev.written.slice(from).includes('SOUR:FUNC TRIangle'), 'the triangle is sent although the store said TRI');
@@ -1313,6 +1332,7 @@ await withScope({ fft: false }, async (s) => {
   assert.ok(sent.includes('SOUR:LEV:PROF CUSTom') && sent.includes('SOUR:FREQ 20'), `custom levels at 20 Hz: ${sent.join(' | ')}`);
   assert.ok(!sent.some((c) => c.startsWith('OUTP ')), 'output on/off untouched');
   assert.deepEqual([useDev.getState().xyAxes, useDev.getState().math.perR], [{ x: 'CH2', y: 'MATH' }, true], 'X CH2, Y MATH ÷ R');
+  assert.equal(useDev.getState().mathAc, false, 'MATH coupling back to DC');
   useDev.setState({ link: 'disconnected' });
   await link.close();
 }

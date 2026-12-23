@@ -350,13 +350,16 @@ export function Menu({ id, trigger, title, className, btnClass, disabled, childr
 }
 
 // One row of a Menu. A pick closes the menu, unless `keepOpen` (theme and language: to compare).
-export function MenuItem({ onClick, disabled, danger, pressed, keepOpen, lang, children }: {
-  onClick?: () => void; disabled?: boolean; danger?: boolean; pressed?: boolean; keepOpen?: boolean; lang?: string; children: ReactNode;
+// checked: one of a choice (menuitemradio) instead of a toggle (pressed).
+export function MenuItem({ onClick, disabled, danger, pressed, checked, keepOpen, lang, children }: {
+  onClick?: () => void; disabled?: boolean; danger?: boolean; pressed?: boolean; checked?: boolean; keepOpen?: boolean; lang?: string; children: ReactNode;
 }) {
   return (
     <button
       disabled={disabled}
-      aria-pressed={pressed}
+      aria-pressed={checked === undefined ? pressed : undefined}
+      role={checked === undefined ? undefined : 'menuitemradio'}
+      aria-checked={checked}
       lang={lang}
       onClick={(e) => { if (!keepOpen) e.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover(); onClick?.(); }}
       className={clsx('flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface disabled:opacity-40 disabled:hover:bg-transparent', danger && 'text-danger')}

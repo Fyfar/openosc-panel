@@ -140,7 +140,8 @@ export const measure = (f: Frame): Meas => measureWithMarks(f).meas;
 
 // The readouts and where the browser measured them (Marks), from one pass over the frame.
 export function measureWithMarks(f: Frame): { meas: Meas; marks: Marks } {
-  const v = f.volts, n = v.length, { mn, mx } = extent(v), span = mx - mn, mid = (mn + mx) / 2;
+  const v = f.off ? f.volts.filter((_, i) => !f.off![i]) : f.volts, n = v.length; // an off-scale ratio: the rest
+  const { mn, mx } = extent(v), span = mx - mn, mid = (mn + mx) / 2;
   let s = 0, s2 = 0;
   for (let i = 0; i < n; i++) { const x = v[i]; s += x; s2 += x * x; }
   const rises = risingEdges(v, mid, span * 0.1);

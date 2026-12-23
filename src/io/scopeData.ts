@@ -1,7 +1,7 @@
 // The scope's data outside React: the frames shown, readouts, references, the record history and its subscription.
-import { mathFrame, trigShift, type Frame, type MathOp, type Refs, xyPair } from '../frame';
+import { avgThin, isPairOp, mathFrame, trigShift, type Frame, type Refs } from '../frame';
 import { measureWithMarks, phaseDelay, type Marks, type Meas, type MeasStat } from '../meas';
-import { mathShown, type State, useDev } from '../store';
+import { mathSet, mathShown, type State, useDev } from '../store';
 import { get, set } from './core';
 import { isRolling } from '../device';
 import { newPersistence } from '../persist';
@@ -49,7 +49,7 @@ export function freezeRef(ch: 0 | 1) {
 // ponytail: 100 is a starting value (owner, 2026-12-12), no picker; the bench decides (how far back it reaches).
 const HISTORY_N = 100;
 // What a frame is (not where it's drawn: V/div, timebase, trigger keep the history, drawn on the current scale).
-const historyKey = () => { const st = get(); return JSON.stringify([st.scope.ch.map((c) => c.on), st.xy, mathShown(st) && st.math.op]); };
+const historyKey = () => { const st = get(); return JSON.stringify([st.scope.ch.map((c) => c.on), st.xy, mathShown(st) && [st.math.op, st.mathIn, st.mathPts, st.mathAc]]); };
 let historyKeyNow = '';
 
 export function clearHistory() {
@@ -69,10 +69,16 @@ export function keepRecord(got: Frame[], fresh: boolean) {
 
 // MATH of one pass's frames, when shown; two records, or PEAK frames: none.
 export function mathOf(frames: Frame[]) {
-  const pair = mathShown(get()) ? xyPair(frames) : null;
-  const { math, mathR } = get();
-  return pair && mathFrame(pair[0], pair[1], math.op as MathOp, math.perR ? mathR : 1);
+  const st = get();
+  if (!mathShown(st)) return null;
+  const ms = mathSet(st), m = mathFrame(frames, ms), src = frames.find((f) => f.ch === st.mathIn);
+  const thin = st.math.op === 'AVG' && !!src && avgThin(src, st.mathPts, ms.recDt);
+  if (thin !== st.mathThin) set({ mathThin: thin });
+  return m;
 }
+// MATH's readouts are clipped when a channel it uses is, or a ratio went off scale.
+export const mathClipped = (math: Frame, clipped: (ch: 0 | 1) => boolean | undefined) =>
+  !!math.off || (isPairOp(get().math.op) ? !!(clipped(0) || clipped(1)) : !!clipped(math.ch));
 
 // A history record with its MATH and the browser's readouts, measured once, never in the statistics.
 function historyEntry(frames: Frame[]) {
@@ -83,7 +89,7 @@ function historyEntry(frames: Frame[]) {
   if (a && b) Object.assign(meas[1]!, phaseDelay(a, b));
   if (math) {
     const m = measureWithMarks(math);
-    meas[2] = { ...m.meas, clipped: frames.some((f) => meas[f.ch]?.clipped) };
+    meas[2] = { ...m.meas, clipped: mathClipped(math, (ch) => meas[ch]?.clipped) };
     marks[2] = m.marks;
   }
   return { frames, math, meas, marks };
@@ -117,7 +123,7 @@ export function loadRefCsv(text: string): { error: string } | { skipped: boolean
 }
 
 // X-Y and MATH read samples, not PEAK pairs; MATH's readouts follow its operation.
-export const traceKey = () => ({ ...get().scope, sweep: '', xy: get().xy, math: mathShown(get()) && get().math.op });
+export const traceKey = () => { const st = get(); return { ...st.scope, sweep: '', xy: st.xy, math: mathShown(st) && [st.math.op, st.mathIn, st.mathPts, st.mathAc] }; };
 
 // A history frame is shown only while it can step (historyOn), in the Trace (Run, Single, Roll, the meter's keys end it).
 useDev.subscribe((s) => {

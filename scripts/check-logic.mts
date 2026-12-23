@@ -9,7 +9,7 @@ import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable,
 import { addMeas, approxFreq, hasMarks, measure, measureWithMarks, phaseDelay, type MeasStat } from '../src/meas.ts';
 import { addStat, emptyStats, fitLevels, histogram, spanAtLeast, stdDev, windowExtent, heldIdx, fitTrendZoom, stepTrendZoom } from '../src/stats.ts';
 import { harmonics, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, peakIn, peakNear, spectrum, spectrumOf, type FftWindow, type Thd } from '../src/fft.ts';
-import { AutoChoice, autoInputs, shownAs, pointTime, triggered, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
+import { AutoChoice, autoInputs, shownAs, pointTime, triggered, avgThin, mathFrame, mathScaleNear, MATH_SCALES, mathUnit, OFF_SCALE, type MathOp, type MathSet, interpAt, trigShift, INTERPS, xyAxis, xyPair, xySource, meanNear, xyRatio, type Frame } from '../src/frame.ts';
 import { bodeResults, impedance, normalise, rHint, zResonance, bodeTone, unwrapPhase, wrap180, type ZPt } from '../src/bodeMath.ts';
 import { NO_SAVED, parseSaved, refFromCsv, savedJson, type BodeSaved } from '../src/bodeRefs.ts';
 import { clearBodeRef, keepBodeRef, loadBodeSaved, restoreLast } from '../src/bodeSaved.ts';
@@ -357,8 +357,8 @@ assert.notEqual(chartKey('TEMP', false, null), chartKey('TEMP', true, null), 'an
   near(bodeSweepPlan({ ...b, custom: true }, 50_000).at(-1)!, 50_000, 1e-6, 'Stop capped at the ceiling');
 }
 
-const frame = (ch: 0 | 1, n: number, xinc: number, fn: (t: number) => number): Frame =>
-  ({ ch, seq: 1, xinc, xorig: -n * xinc * 0.3, volts: Float32Array.from({ length: n }, (_, i) => fn(-n * xinc * 0.3 + i * xinc)) });
+const frame = (ch: 0 | 1, n: number, xinc: number, fn: (t: number, i: number) => number): Frame =>
+  ({ ch, seq: 1, xinc, xorig: -n * xinc * 0.3, volts: Float32Array.from({ length: n }, (_, i) => fn(-n * xinc * 0.3 + i * xinc, i)) });
 
 // --- bodeEta: from each point's record, so slow points dominate --------------------------
 {
@@ -718,22 +718,24 @@ assert.deepEqual(unwrapPhase([42]), [42]);
 // --- MATH: sample by sample from one acquisition's pair; its own 1-2-5 scale -------------------------
 {
   const a = frame(0, 8, 1e-6, (t) => 2 + t * 1e6), b = { ...frame(1, 8, 1e-6, () => 0.5), win: { first: 3, end: 11, interval: 1e-6, start: 3, len: 8 } };
-  const at = (op: 'ADD' | 'SUB' | 'MUL', i: number) => mathFrame(a, b, op).volts[i];
+  const ms = (op: MathOp, r = 1, input: 0 | 1 = 0, pts = 16, ac = false, recDt = NaN): MathSet => ({ op, r, input, pts, ac, recDt });
+  const mf = (x: Frame, y: Frame, op: MathOp, r = 1) => mathFrame([x, y], ms(op, r))!;
+  const at = (op: 'ADD' | 'SUB' | 'MUL', i: number) => mf(a, b, op).volts[i];
   assert.deepEqual([at('ADD', 7), at('SUB', 7), at('MUL', 7)], [a.volts[7] + 0.5, a.volts[7] - 0.5, a.volts[7] * 0.5], 'ADD, SUB, MUL per sample');
-  const m = mathFrame(a, b, 'SUB');
+  const m = mf(a, b, 'SUB');
   assert.deepEqual([m.xorig, m.xinc, m.seq, m.volts.length, m.lo], [a.xorig, a.xinc, a.seq, 8, undefined], 'the pair\'s time axis, samples only');
   // The same square wave on both probes: CH1−CH2 is flat, not a band as wide as the edges.
   const sq = frame(0, 4096, 1e-6, (t) => (((t * 1000) % 1 + 1) % 1 < 0.5 ? 3.3 : 0));
-  near(measure(mathFrame(sq, { ...sq, ch: 1 }, 'SUB')).vpp, 0, 0, 'common-mode square: CH1−CH2 flat');
-  assert.deepEqual([mathScaleNear(1 * 0.5), mathScaleNear(0.7), mathScaleNear(3.3), mathScaleNear(1e6), mathScaleNear(1e-9)], [0.5, 0.5, 5, 1000, 1e-6], '1-2-5 steps, nearest on a log scale, clamped');
-  assert.deepEqual([MATH_SCALES[0], MATH_SCALES.length, mathScaleNear(1 / 1e6), mathScaleNear(1 / 100)], [1e-6, 28, 1e-6, 0.01], '1 µ … 1 k a division: 1 V ÷ 1 MΩ and ÷ 100 Ω fit');
+  near(measure(mf(sq, { ...sq, ch: 1 }, 'SUB')).vpp, 0, 0, 'common-mode square: CH1−CH2 flat');
+  assert.deepEqual([mathScaleNear(1 * 0.5), mathScaleNear(0.7), mathScaleNear(3.3), mathScaleNear(1e12), mathScaleNear(1e-15)], [0.5, 0.5, 5, 1e9, 1e-12], '1-2-5 steps, nearest on a log scale, clamped');
+  assert.deepEqual([MATH_SCALES[0], MATH_SCALES.at(-1), MATH_SCALES.length, mathScaleNear(1 / 1e6), mathScaleNear(1 / 100), mathScaleNear(1e-3 * 2e-3), mathScaleNear(1 / 1e-3)], [1e-12, 1e9, 64, 1e-6, 0.01, 2e-6, 1000], '1 p … 1 G a division: µA, V·s at fast timebases, kV/s fit');
   // ÷ R: CH1−CH2 over a series resistor is its current; CH1×CH2 ÷ R a power.
-  const v = (x: number) => frame(0, 4, 1e-6, () => x), cur = mathFrame(v(1.3), { ...v(1), ch: 1 }, 'SUB', 100).volts[2];
+  const v = (x: number) => frame(0, 4, 1e-6, () => x), cur = mf(v(1.3), { ...v(1), ch: 1 }, 'SUB', 100).volts[2];
   near(cur, 3e-3, 1e-9, 'SUB 0.3 V ÷ 100 Ω = 3 mA');
-  near(mathFrame(v(2), { ...v(3), ch: 1 }, 'MUL', 10).volts[0], 0.6, 1e-6, 'MUL 2 V × 3 V ÷ 10 Ω = 0.6 W');
+  near(mf(v(2), { ...v(3), ch: 1 }, 'MUL', 10).volts[0], 0.6, 1e-6, 'MUL 2 V × 3 V ÷ 10 Ω = 0.6 W');
   // X-Y sources: channels with their own scale/offset; MATH from the same pair, on its scale; MATH off → null.
   const pair: [Frame, Frame] = [v(1.3), { ...v(1), ch: 1 }], chs = [{ scale: 0.5, offsetDiv: 1 }, { scale: 0.2, offsetDiv: -2 }];
-  const mx = { op: 'SUB' as const, scale: 0.01, offsetDiv: 0.5, r: 100 };
+  const mx = { ...ms('SUB', 100), scale: 0.01, offsetDiv: 0.5 };
   const y = xySource(pair, 'MATH', chs, mx)!, x = xySource(pair, 'CH2', chs, mx)!;
   near(y.v[1], 3e-3, 1e-9, 'MATH axis: (CH1 − CH2) ÷ R of the same pair');
   assert.deepEqual([y.scale, y.offsetDiv, x.v[0], x.scale, x.offsetDiv], [0.01, 0.5, 1, 0.2, -2], 'each axis keeps its own scale and offset');
@@ -758,6 +760,54 @@ assert.deepEqual(unwrapPhase([42]), [42]);
   assert.ok(Math.abs(edge.y) < code / 4, `pointer on the band's top edge: mean ${edge.y.toFixed(3)} V, a code is ${code}`);
   assert.deepEqual([xyRatio(0.62, 4.8e-3, 1e-4).toFixed(1), Number.isNaN(xyRatio(0.2, 5e-5, 1e-4))], ['129.2', true], 'V ÷ A; under one ADC step of current: NaN');
   assert.deepEqual([mathUnit('SUB', false), mathUnit('MUL', false), mathUnit('SUB', true), mathUnit('MUL', true), mathUnit('ADD', true)], ['V', 'V²', 'A', 'W', 'A'], 'units with and without ÷ R');
+  assert.deepEqual(['DIV', 'INT', 'DIFF', 'AVG'].map((op) => mathUnit(op as MathOp, true)), ['', 'V·s', 'V/s', 'V'], '÷ R only for + − ×: the others keep their unit');
+  // ÷: off scale under half a CH2 code (the meter's rule), sign from CH1 × CH2 (CH1's at 0), 0 ÷ 0 = 0.
+  const sc = { yinc: 0.04, zero: 0, yref: 0 }, ch1 = frame(0, 5, 1e-6, () => 1), ch2v = [0.5, 0.01, -0.01, 0, 0];
+  const ch2 = { ...frame(1, 5, 1e-6, (_, i) => ch2v[i]), scale: sc }, zero = { ...ch1, volts: Float32Array.from([1, 1, 1, 1, 0]) };
+  const d = mathFrame([zero, ch2], ms('DIV'))!;
+  assert.deepEqual([d.volts[0], ...[1, 2, 3].map((i) => d.volts[i] / Math.fround(OFF_SCALE)), d.volts[4], [...d.off!]], [2, 1, -1, 1, 0, [0, 1, 1, 1, 0]], 'ratio: 1 V ÷ 0.5 V = 2; ±0.01 V < half of 40 mV and 0 off scale with signs; 0 ÷ 0 = 0');
+  near(measure(d).vpp, 2, 1e-9, 'readouts over the on-scale samples only (2 and 0)');
+  assert.equal(Number.isNaN(measure(mathFrame([ch1, { ...ch2, volts: new Float32Array(5) }], ms('DIV'))!).mean), true, 'all off scale: no reading');
+  assert.equal(mathFrame([ch1, ch2], ms('DIV'))!.off?.length, 5, 'flags as long as the frame');
+  // Integral: V·s, 0 at the screen's left edge (win.start), trapezoid; one channel alone is enough.
+  const W = (first: number, start: number, len: number, interval = 1e-6) => ({ first, end: first + 100, start, len, interval });
+  const dc = { ...frame(0, 11, 1e-6, () => 1), win: W(0, 0, 10) }, ig = mathFrame([dc], ms('INT'))!;
+  assert.deepEqual([ig.volts[0], +ig.volts[10].toPrecision(6)], [0, 1e-5], 'DC 1 V over 10 µs: 0 → 10 µV·s');
+  const ig2 = mathFrame([{ ...dc, win: W(0, 2, 8) }], ms('INT'))!;
+  assert.deepEqual([+ig2.volts[0].toPrecision(6), ig2.volts[2], +ig2.volts[3].toPrecision(6)], [-2e-6, 0, 1e-6], 'an edge sample before the screen: 0 at win.start, negative before it');
+  assert.equal(mathFrame([dc], ms('INT', 1, 1)), null, 'its input absent: no MATH');
+  assert.equal(mathFrame([{ ...dc, lo: dc.volts, hi: dc.volts }], ms('INT')), null, 'PEAK columns: no MATH');
+  // Derivative: V/s over 1/300 of the screen, centred, one-sided at the ends.
+  const ramp = (n: number, win: ReturnType<typeof W>) => ({ ...frame(0, n, 1e-6, (_, i) => i * 1e-3), win });
+  const df = mathFrame([ramp(3000, W(0, 0, 3000))], ms('DIFF'))!;
+  assert.deepEqual([df.volts[0], df.volts[1500], df.volts[2999]].map((x) => +x.toPrecision(4)), [1000, 1000, 1000], 'ramp 1 mV/µs: 1 kV/s everywhere, ends included');
+  const ex = mathFrame([{ ...ramp(3001, W(0, 0.4, 3000)), volts: Float32Array.from({ length: 3001 }, (_, i) => (i === 1510 ? 1 : 0)) }], ms('DIFF'))!;
+  assert.deepEqual([ex.volts[1505] !== 0, ex.volts[1504]], [true, 0], 'one column (3000 / 300 = 10 samples, ±5), not changed by the edge sample');
+  // Moving average: Points record samples at the record spacing; a stride-4 read averages Points / 4 of its samples.
+  const step = (stride: number) => ({ ...frame(0, 64, 4e-6, (_, i) => (i < 32 ? 0 : 1)), xinc: stride * 1e-6, win: W(0, 0, 64 * stride) });
+  const av = mathFrame([step(4)], ms('AVG', 1, 0, 16))!.volts;
+  assert.deepEqual([av[0], av[30], av[31], av[32], av[33], av[34], av[63]], [0, 0, 0.25, 0.5, 0.75, 1, 1], '16 record samples = 4 read: a 4-sample ramp centred half a sample early, edges repeat');
+  assert.deepEqual([...mathFrame([step(16)], ms('AVG', 1, 0, 16))!.volts.slice(30, 34)], [0, 0, 1, 1], 'span 1 read sample (< 1.5): the input passes through');
+  assert.deepEqual([avgThin(step(16), 16), avgThin(step(4), 16), avgThin({ ...step(4), win: undefined }, 16, 1e-6), avgThin({ ...step(4), win: undefined }, 16)], [true, false, false, true], 'thin from the frame\'s own spacing; record rate only without win');
+  // MATH coupling AC: the result less its mean on screen; the input untouched; off-scale ratio samples left out.
+  const tri = { ...frame(0, 400, 1e-6, (_, i) => 0.07 + (Math.abs((i % 100) - 50) - 25) / 25), win: W(0, 0, 400) };
+  const dcI = mathFrame([tri], ms('INT'))!.volts, acI = mathFrame([tri], ms('INT', 1, 0, 16, true))!.volts;
+  const flat = mathFrame([{ ...tri, volts: tri.volts.map((x) => x - 0.07) }], ms('INT'))!.volts;
+  near(dcI[399] - flat[399], 0.07 * 399e-6, 1e-9, 'DC: a 70 mV offset adds a 70 mV·s/s ramp to the integral');
+  near(acI.reduce((a, x) => a + x, 0) / acI.length, 0, 1e-9, 'AC: the integral averages 0 on screen');
+  near(acI[399] - acI[0], dcI[399] - dcI[0], 1e-9, 'AC moves the trace, keeps its shape (a ramp stays a ramp: the meter subtracts the mean only)');
+  assert.equal(tri.volts[0], Math.fround(0.07 + 1), 'the input frame is not changed');
+  const acD = mathFrame([zero, ch2], ms('DIV', 1, 0, 16, true))!;
+  assert.deepEqual([acD.volts[0], acD.volts[4], acD.volts[1] / Math.fround(OFF_SCALE)], [1, -1, 1], 'AC ratio: mean of the on-scale 2 and 0 removed, off-scale kept');
+  // X-Y: an off-scale ratio sample is NaN there (no edge to clamp to; out of the hover mean).
+  const xyDiv = xySource([zero, ch2], 'MATH', chs, { ...ms('DIV'), scale: 1, offsetDiv: 0 })!.v;
+  assert.deepEqual([xyDiv[0], ...[1, 2, 3].map((i) => Number.isNaN(xyDiv[i])), xyDiv[4]], [2, true, true, true, 0], 'X-Y ratio: off-scale samples NaN');
+  // Contract devices (no win): the record spacing from the rate, in X-Y as in Y-T.
+  const bare = { ...step(4), win: undefined }, bare2 = { ...bare, ch: 1 as const };
+  const xyAvg = xySource([bare, bare2], 'MATH', chs, { ...ms('AVG', 1, 0, 16, false, 1e-6), scale: 1, offsetDiv: 0 })!.v;
+  assert.deepEqual([xyAvg[31], xyAvg[32]], [0.25, 0.5], 'X-Y moving average without win: averaged from recDt');
+  // X-Y: a one-channel MATH from the pair's input.
+  near(xySource(pair, 'MATH', chs, { ...ms('AVG', 1, 1, 2), scale: 1, offsetDiv: 0 })!.v[0], 1, 1e-9, 'X-Y MATH of CH2 alone');
 }
 
 // --- Curve trace plan: both channels DC on one V/div and probe sized for the sweep, a triangle at 20 Hz, ~4 periods
@@ -766,6 +816,7 @@ assert.deepEqual(unwrapPhase([42]), [42]);
   const p3 = curveTracePlan({ caps: openoscCaps('ZT703S', undefined), scope: { ...st.scope, ch }, gen: st.gen, mathR: 100 });
   assert.deepEqual(p3.scope.ch.map((c) => [c.coup, c.vdivMv, c.probe, c.offsetDiv]), [['DC', 500, 1, -3], ['DC', 500, 1, -3]], 'ZT703S: 2.6 V in 7 div at ×1 → 500 mV/div, both alike');
   assert.deepEqual([p3.gen, p3.scope.tb, p3.math.scale, p3.xyAxes], [{ shape: 'TRI', freq: 20, prof: 'CUST', low: 0, high: 4095 }, 20e-3, 5e-3, { x: 'CH2', y: 'MATH' }], 'full DAC range, 20 ms/div, 0.5 V ÷ 100 Ω = 5 mA/div');
+  assert.equal(p3.mathAc, false, 'MATH coupling DC: AC would shift the current axis');
   const p6 = curveTracePlan({ caps: openoscCaps('ZT706S', undefined), scope: { ...st.scope, ch }, gen: { ...st.gen, amp: 5 }, mathR: 10 });
   assert.deepEqual([p6.scope.ch[0].vdivMv, p6.gen, p6.math.scale], [1000, { shape: 'TRI', freq: 20 }, 0.1], 'ZT706S: 5 V amplitude → 1 V/div, amplitude left alone');
 }
@@ -1001,8 +1052,13 @@ assert.deepEqual(SHAPES.filter((s) => MODELS.ZT702S.maxHz[s.id] > 0).map((s) => 
 {
   // MATH: one input is the reason on a ZT702S (its CH2 reads off), ahead of "needs CH1 and CH2 on".
   const st = useDev.getState(), ch = [st.scope.ch[0], { ...st.scope.ch[1], on: false }] as typeof st.scope.ch;
-  const why = (model: 'ZT702S' | 'ZT703S') => mathBlocker({ caps: openoscCaps(model, '0.23.19-702s'), scope: { ...st.scope, ch } });
+  const why = (model: 'ZT702S' | 'ZT703S') => mathBlocker({ caps: openoscCaps(model, '0.23.19-702s'), scope: { ...st.scope, ch }, math: st.math, mathIn: 0 });
   assert.deepEqual([why('ZT702S'), why('ZT703S')], [ONE_INPUT, 'MATH needs CH1 and CH2 on']);
+  // Per operation: two-channel ones need both; a one-channel one its input, or (to be picked) either channel.
+  const caps = openoscCaps('ZT703S', '0.23.19'), at = (op: MathOp, mathIn: 0 | 1, pick?: boolean, on = [true, false]) =>
+    mathBlocker({ caps, scope: { ...st.scope, ch: st.scope.ch.map((c, i) => ({ ...c, on: on[i] })) as typeof ch }, math: { ...st.math, op }, mathIn }, pick ? op : undefined);
+  assert.deepEqual([at('DIV', 0), at('INT', 0), at('INT', 1), at('INT', 1, true), at('INT', 0, true, [false, false])],
+    ['MATH needs CH1 and CH2 on', null, 'MATH needs CH2 on', null, 'MATH needs CH1 or CH2 on'], 'one-channel MATH with CH2 off: on CH1, refused on CH2, pickable (the input moves)');
 }
 // Wireless signal: the meter's own grading (signal_levels.hpp) and the panel's warning (≤ -81 dBm or a stall).
 assert.deepEqual(['-60', '-61', '-75', '-76'].map((d) => signalText(+d)), ['-60 dBm (Good)', '-61 dBm (Fair)', '-75 dBm (Fair)', '-76 dBm (Weak)']);
@@ -1655,7 +1711,7 @@ for (const [args, want] of [
   const good = {
     cursors: 'TV', fftWin: 'BLACK', fftScale: 'LIN', fftSpan: 'FULL', scopeFolds: ['acq', 'ch1'], scopeInterp: 'spline', persist: 65535, trendWin: 600,
     trendY: { key: 'VDC V', lo: -1, hi: 2.5, byTrig: true }, bode: { start: 25, stop: 40_000, custom: true, ppd: 20, count: 50 },
-    workspace: { dmm: 'live', scope: 'trace', bode: 'impedance' }, servo: { angle: true, span: 'wide' }, bodeR: 99.2, mathR: 47, dmmDb: 'dBV',
+    workspace: { dmm: 'live', scope: 'trace', bode: 'impedance' }, servo: { angle: true, span: 'wide' }, bodeR: 99.2, mathR: 47, mathIn: 1, mathPts: 64, mathAc: true, dmmDb: 'dBV',
   };
   assert.deepEqual(parsePrefs(JSON.stringify(good)), { ...good, scopeFolds: ['ch1', 'acq'] }, 'prefs round trip');
   assert.deepEqual(parsePrefs(JSON.stringify({ fftScale: 'DBU' })), { fftScale: 'DBU' }, 'dBu kept across a reload');
@@ -1664,7 +1720,7 @@ for (const [args, want] of [
   }
   const bad = {
     cursors: 'X', fftWin: 'KAISER', fftScale: 'dB', fftSpan: 'HALF', scopeFolds: ['persistence'], scopeInterp: 'cubic', persist: 2000, trendWin: 30,
-    trendY: { key: 'VDC V', lo: 2, hi: 1 }, servo: { angle: true, span: 'huge' }, bodeR: 0, mathR: 0, dmmDb: 'dBW',
+    trendY: { key: 'VDC V', lo: 2, hi: 1 }, servo: { angle: true, span: 'huge' }, bodeR: 0, mathR: 0, mathIn: 2, mathPts: 48, mathAc: 'yes', dmmDb: 'dBW',
   };
   assert.deepEqual(parsePrefs(JSON.stringify(bad)), { scopeFolds: [] }, 'values this build does not offer are dropped');
   assert.deepEqual(parsePrefs('{"trendY":null}'), { trendY: null }, 'a cleared manual Y stays cleared');

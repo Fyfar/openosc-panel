@@ -14,7 +14,7 @@ import { alive, ctl, download, downloadCsv, errText, fail, get, link, now, num, 
 import { clamp } from '../format';
 import { LIVE_PTS, heldZoom, nap, resetZoom, screenWindow } from './scopeZoom';
 import { captureOf, interleaveState, readScopeReplies, scopeDiff, settingsOf, sweepOf, type StatusReply } from './scopeSettings';
-import { clearHistory, keepRecord, mathOf, scopeData, traceKey } from './scopeData';
+import { clearHistory, keepRecord, mathClipped, mathOf, scopeData, traceKey } from './scopeData';
 import { adapter } from './adapter';
 
 type Scope = State['scope'];
@@ -352,11 +352,11 @@ function channelMeas(f: Frame, reply: string) {
   return { marks, meas: dev ? { ...dev, rise: host.rise, pwid: host.pwid, nwid: host.nwid, pt: host.pt } : host };
 }
 
-// MATH of this pass's frames (publish): the browser's readouts, clipped when either channel is.
-function mathMeas(clipped: boolean) {
+// MATH of this pass's frames (publish): the browser's readouts, clipped as mathClipped says.
+function mathMeas(clipped: (ch: 0 | 1) => boolean | undefined) {
   if (!scopeData.math) return { meas: null, marks: null };
   const m = measureWithMarks(scopeData.math);
-  return { meas: { ...m.meas, clipped }, marks: m.marks };
+  return { meas: { ...m.meas, clipped: mathClipped(scopeData.math, clipped) }, marks: m.marks };
 }
 
 // The device's screen readouts over the window just fetched (WAV:STAR/STOP still set, the frame
@@ -390,7 +390,7 @@ async function measureLive(got: Frame[], readUnder: string) {
     // A clip on CH1 moves its edges too: CH2's phase and delay stay out of the statistics, still shown.
     addMeas(stats, f.ch, f.ch === 1 && ms[a]?.clipped ? { ...ms[k], phase: NaN, delay: NaN } : ms[k]);
   });
-  const math = mathMeas(ms.some((m) => m.clipped));
+  const math = mathMeas((ch) => meas[ch]?.clipped);
   meas[2] = math.meas;
   marks[2] = math.marks;
   if (math.meas && !skip && stats === scopeData.stats) addMeas(stats, 2, math.meas);
