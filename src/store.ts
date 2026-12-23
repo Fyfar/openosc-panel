@@ -61,7 +61,9 @@ export const MEAS_MAX = 8;
 export const TREND_WINDOWS = [10, 60, 600, 3600, 0] as const; // DMM trend, seconds (0: all)
 type TrendY = { key: string; lo: number; hi: number; byTrig?: true }; // `key`: chartKey it was set in; `byTrig`: fitted to the trigger levels
 export type XyStyle = 'dots' | 'lines';
-export const FFT_SCALES = ['DBV', 'DBFS', 'LIN'] as const;
+export const GEN_PROGRAMS = ['CONT', 'LIN', 'LOG', 'BURS'] as const;
+type GenProgram = (typeof GEN_PROGRAMS)[number];
+export const FFT_SCALES = ['DBV', 'DBFS', 'LIN', 'DBU'] as const; // new ones last: saved views stay valid
 export type FftScale = (typeof FFT_SCALES)[number];
 export const DMM_FONTS = ['MONO', 'SANS'] as const; // DMM readout: bold mono (default) or medium sans
 export type DmmFont = (typeof DMM_FONTS)[number];
@@ -196,7 +198,8 @@ export type State = {
 
   // The meter's decoder setup (FW.v022, device.ts DEC_FIELDS), synced like the other slices (io/decoder.ts).
   dec: DecSetup;
-  gen: { shape: GenFunc; freq: number; arbRate: number; duty: number; prof: 'DED' | 'LOW' | 'HIGH' | 'CUST'; low: number; high: number; drive: 'FACT' | 'PWM'; amp: number; offset: number; out: boolean; startup: boolean };
+  // program: the ZT703S's sweep/burst, read only (set on the meter; SOUR:FUNC:MODE?)
+  gen: { shape: GenFunc; freq: number; arbRate: number; duty: number; prof: 'DED' | 'LOW' | 'HIGH' | 'CUST'; low: number; high: number; drive: 'FACT' | 'PWM'; amp: number; offset: number; out: boolean; startup: boolean; program: GenProgram };
   // points: the Sweep workspace's result, zPoints the Impedance one's (both H = CH2/CH1 points; a sweep fills the
   // workspace it started on). The settings are shared; `ran`: the plan each result was swept with (settings may change after).
   bode: {
@@ -332,7 +335,7 @@ export const useDev = create<State>((set) => ({
   scopeStatus: { stat: '—', srate: NaN, lastSweep: 'AUTO', fcnt: [NaN, NaN], qual: '', interleave: null, capture: { active: false, seq: NaN, since: 0 } },
 
   dec: { prot: 'OFF', ...DEC_DEFAULTS },
-  gen: { shape: 'SIN', freq: 1000, arbRate: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, offset: 0, out: false, startup: false },
+  gen: { shape: 'SIN', freq: 1000, arbRate: 1000, duty: 50, prof: 'DED', low: 0, high: 4095, drive: 'FACT', amp: 3, offset: 0, out: false, startup: false, program: 'CONT' },
   bode: { start: 10, stop: 100_000, custom: false, ppd: 10, count: 100, running: false, stopping: false, progress: 0, at: null, points: [], zPoints: [], ran: {} },
   bodeR: IMP_R.initial,
   bodeSaved: NO_SAVED,

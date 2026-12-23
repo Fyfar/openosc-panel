@@ -2,7 +2,7 @@ import { clsx } from 'clsx';
 import { FileUp, Info, Power, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { CODE_MAX, fromTrace, parseArbCsv, pointsError, PRESETS, presetTable, rateError, type ArbLimits } from '../arb';
-import { genLabel, HALVED_NOTE } from '../device';
+import { GEN_PROGRAM_LABEL, genLabel, HALVED_NOTE, PROGRAM_ARB_NOTE } from '../device';
 import { arbLimits, arbNote, genHalved, useDevice } from './screens';
 import { clamp, fmtHz, parseHz } from '../format';
 import * as io from '../io';
@@ -188,6 +188,7 @@ function OutputPanel({ loaded }: { loaded: boolean }) {
         <Power size={18} /> {label}
       </button>
       {playing && genHalved(dev, g) && <p className="mt-2 flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {t(HALVED_NOTE)}</p>}
+      {g.program !== 'CONT' && <p className="mt-2 flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {t(PROGRAM_ARB_NOTE, { program: t(GEN_PROGRAM_LABEL[g.program]) })}</p>}
       {note && <p className="mt-2 text-[11px] text-muted">{note}</p>}
     </Panel>
   );

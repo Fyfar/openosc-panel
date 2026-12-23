@@ -10,7 +10,7 @@ import { exportScope, scopeLoop, scopeRun, scopeSingle } from '../src/io/scope.t
 import { heldZoom, nextZoom, screenWindow, zoomScope } from '../src/io/scopeZoom.ts';
 import { scopeDiff, swapGrouped } from '../src/io/scopeSettings.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
-import { openoscCaps } from '../src/caps/openosc.ts';
+import { FW, openoscCaps } from '../src/caps/openosc.ts';
 import { PERSIST_INFINITE, TIMEBASES } from '../src/device.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecoder, fakePort, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
 
@@ -1083,6 +1083,25 @@ await withScope({ fft: false, decoder: true, fw: '0.22.15' }, async (s) => {
   await sleep(300);
   assert.equal(dec().thr1, 1.2, 'a readback right after an edit leaves it');
 
+  // A protocol this firmware lacks (-224): named, the meter's protocol back, none of its settings asked; a second
+  // click asks again (nothing remembered).
+  await sleep(1600);
+  s.decoder.lacks = ['SWD'];
+  for (const round of [1, 2]) {
+    mark = s.dev.written.length;
+    const before = useDev.getState().errors;
+    useDev.getState().patch('dec', { prot: 'SWD' });
+    await until(() => useDev.getState().errors === before + 1 && dec().prot === 'I2C', `click ${round}: refused, the meter's protocol shown again`);
+    assert.equal(useDev.getState().error, "This meter's firmware doesn't decode SWD: update OpenOSC");
+    assert.deepEqual([writes(s, mark), decSent(s, mark).filter((c) => c.startsWith('DEC:SWD'))], [['DEC:PROT SWD'], []], `click ${round}: DEC:PROT SWD once, no SWD setting`);
+  }
+  s.decoder.lacks = [];
+  // CRSF before FW.crsfBaud: its settings read without the baud (an unknown query would get no reply).
+  mark = s.dev.written.length;
+  useDev.getState().patch('dec', { prot: 'CRSF' });
+  await until(() => s.dev.written.slice(mark).includes('DEC:UART:POL?'), "CRSF's settings read", 4000);
+  assert.equal(s.dev.written.some((c) => c.startsWith('DEC:CRSF:BAUD')), false, 'no CRSF baud before FW.crsfBaud');
+
   mark = s.dev.written.length;
   useDev.getState().patch('dec', { prot: 'OFF' });
   await until(() => !s.decoder.on, 'Off switches the decoder off');
@@ -1135,6 +1154,21 @@ await withScope({ fft: false, decoder: true, fw: '0.22.15' }, async (s) => {
   useDev.setState({ workspace: { scope: 'decoder' } });
   await until(() => dec_() !== null, 'back on the Decoder');
   assert.equal(dec().prot, 'OFF', 'reopens on the list');
+  useDev.setState({ link: 'disconnected' });
+});
+
+// CRSF's own baud (FW.crsfBaud): sent as typed, the meter's rounding read back; UART's baud untouched.
+await withScope({ fft: false, decoder: true, fw: FW.crsfBaud }, async (s) => {
+  useDev.setState({ link: 'connected' });
+  s.decoder.prot = 'CRSF';
+  s.decoder.vals['DEC:UART:BAUD'] = '115200';
+  s.decoder.vals['DEC:CRSF:BAUD'] = '420000';
+  await until(() => dec().prot === 'CRSF' && dec().crsfBaud === 420_000, 'CRSF with its baud read');
+  useDev.getState().patch('dec', { crsfBaud: 416_666 });
+  await until(() => s.decoder.vals['DEC:CRSF:BAUD'] === '416700', 'sent as typed, kept to 100 by the meter');
+  s.decoder.hash++;
+  await until(() => dec().crsfBaud === 416_700, 'the kept value read back', 7000);
+  assert.equal(s.dev.written.some((c) => c.startsWith('DEC:UART:BAUD ')), false, "UART's baud untouched at the meter");
   useDev.setState({ link: 'disconnected' });
 });
 

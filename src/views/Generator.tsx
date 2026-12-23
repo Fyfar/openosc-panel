@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { Info, Power } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ampDp, ampLimit, stepDp, angleWidth, genLabel, HALVED_NOTE, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, widthAngle, type ServoSpan, type Shape } from '../device';
+import { ampDp, ampLimit, stepDp, angleWidth, genLabel, GEN_PROGRAM_LABEL, HALVED_NOTE, PROGRAM_FREQ_NOTE, SERVO, SERVO_SPANS, servoDuty, servoWidth, SHAPES, widthAngle, type ServoSpan, type Shape } from '../device';
 import { cmdOff, fixedLevelLabel, fixedLevelNote, genHalved, genSpec, levelPanel, shapeOff, useDevice, type Device } from './screens';
 import { clamp, fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { t } from '../i18n';
@@ -74,7 +74,7 @@ export function Generator() {
   return (
     <div className={`${SPLIT} @[77rem]/main:grid-cols-[1fr_320px]`}>
       <div className="min-w-0 space-y-4">
-        <Panel title={t("Waveform")} right={arb && <span className="rounded border border-accent/40 px-2 py-0.5 text-xs font-semibold text-accent">AWG</span>}>
+        <Panel title={t("Waveform")} right={arb ? <span className="rounded border border-accent/40 px-2 py-0.5 text-xs font-semibold text-accent">AWG</span> : <ProgramChip program={g.program} />}>
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
             {SHAPES.map((s) => (
               <button
@@ -106,7 +106,10 @@ export function Generator() {
               <Info size={15} /> {t('The meter plays its arbitrary waveform: set its rate on the Arbitrary workspace.')}
             </p>
           ) : (
-            <FrequencyControls g={g} label={genLabel(g.shape)} max={spec.maxHz[g.shape]} minHz={spec.minHz} note={note} setNote={setNote} set={set} />
+            <>
+              {(g.program === 'LIN' || g.program === 'LOG') && <p className="mb-2 flex gap-1.5 text-[11px] text-amber"><Info size={13} className="shrink-0" /> {t(PROGRAM_FREQ_NOTE)}</p>}
+              <FrequencyControls g={g} label={genLabel(g.shape)} max={spec.maxHz[g.shape]} minHz={spec.minHz} note={note} setNote={setNote} set={set} />
+            </>
           )}
         </Panel>
 
@@ -128,6 +131,16 @@ export function Generator() {
         )}
       </aside>
     </div>
+  );
+}
+
+// A sweep or burst the meter plays (set on its screen; SOUR:FUNC:MODE?): named, so a moving frequency isn't a mystery.
+function ProgramChip({ program }: { program: Gen['program'] }) {
+  if (program === 'CONT') return null;
+  return (
+    <span title={t('Set on the meter: Generator → Params → Sweep / Burst')} className="rounded border border-amber/40 px-2 py-0.5 text-xs font-semibold text-amber">
+      {t(GEN_PROGRAM_LABEL[program])} · {t('on the meter')}
+    </span>
   );
 }
 

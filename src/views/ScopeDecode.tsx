@@ -4,7 +4,7 @@
 import { clsx } from 'clsx';
 import { Download, Keyboard } from 'lucide-react';
 import { useState } from 'react';
-import { DEC_FIELDS, decDetails, decFields, decMatch, decProtocol, decRefusal, sbusChannels, ws2812Led, type DecField, type DecKey, type DecRes } from '../decoder';
+import { DEC_FIELDS, DEC_GROUPS, decDetails, decFields, decMatch, decProtocol, decRefusal, sbusChannels, ws2812Led, type DecField, type DecKey, type DecRes } from '../decoder';
 import { decFieldOptions, decoderOffText, decoderSetup, decProtocolChoices, useDevice, type Device } from './screens';
 import { fmtTime, parseSI } from '../format';
 import * as io from '../io';
@@ -57,6 +57,7 @@ function Setup() {
   const prot = useDev((s) => s.dec.prot);
   const on = useDev((s) => s.decoder?.on ?? false); // also a protocol this panel doesn't list (newer firmware)
   if (!decoderSetup(dev)) return null;
+  const choices = decProtocolChoices(dev);
   return (
     <Panel
       title={t('Protocol')}
@@ -65,11 +66,16 @@ function Setup() {
       {!known ? <p className="text-sm text-muted">{t('Reading the decoder…')}</p> : (
         <div className="space-y-3">
           {offAtMeter && prot === 'OFF' && <p role="status" className="text-sm text-amber">{t('The decoder was turned off at the meter. Choose a protocol to decode again.')}</p>}
-          <div className="flex flex-wrap gap-1.5">
-            {decProtocolChoices(dev).map((p) => (
-              <Btn key={p.id} active={prot === p.id} disabled={!!p.off} title={p.off} onClick={() => pick(p.id)}>{p.label}</Btn>
-            ))}
-          </div>
+          {DEC_GROUPS.map((g) => (
+            <div key={g.id} role="group" aria-label={t(g.label)}>
+              <div className="mb-1 text-[11px] text-muted">{t(g.label)}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {choices.filter((p) => p.group === g.id).map((p) => (
+                  <Btn key={p.id} active={prot === p.id} disabled={!!p.off} title={p.off} onClick={() => pick(p.id)}>{p.label}</Btn>
+                ))}
+              </div>
+            </div>
+          ))}
           {prot === 'OFF'
             ? !on && <p className="text-xs text-muted">{t("Nothing is decoded until you choose a protocol: that switches the meter's decoder on. Leaving the Decoder switches it off.")}</p>
             : <Settings />}
@@ -79,7 +85,7 @@ function Setup() {
   );
 }
 
-const UNIT: Partial<Record<DecKey, string>> = { baud: 'Bd', linBaud: 'Bd', canRate: 'bit/s', fdRate: 'bit/s' };
+const UNIT: Partial<Record<DecKey, string>> = { baud: 'Bd', linBaud: 'Bd', crsfBaud: 'Bd', canRate: 'bit/s', fdRate: 'bit/s' };
 const fmtOf = (f: DecField & { kind: 'int' | 'volt' | 'time' | 'pct' }) =>
   f.kind === 'volt' ? (v: number) => `${v.toFixed(3)} V` : f.kind === 'time' ? fmtTime : f.kind === 'pct' ? (v: number) => `${v.toFixed(1)} %` : (v: number) => String(v);
 const unitOf = (k: DecKey, f: DecField) => (f.kind === 'volt' ? 'V' : f.kind === 'time' ? 's' : f.kind === 'pct' ? '%' : UNIT[k] ?? '');
@@ -90,7 +96,7 @@ function Settings() {
   const dec = useDev((s) => s.dec);
   const dev = useDevice();
   const [note, setNote] = useState<string | null>(null);
-  const p = decProtocol(dec.prot);
+  const crsf = !!dev.decoder?.crsfBaud, p = decProtocol(dec.prot, crsf);
   const set = (k: DecKey, v: string | number) => { setNote(null); useDev.getState().patch('dec', { [k]: v }); };
   const commit = (k: DecKey, f: DecField) => (text: string) => {
     const v = parseSI(text, unitOf(k, f));
@@ -100,7 +106,7 @@ function Settings() {
   };
   return (
     <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
-      {decFields(dec.prot, dec).map((k) => {
+      {decFields(dec.prot, dec, crsf).map((k) => {
         const f: DecField = DEC_FIELDS[k], label = p?.labels?.[k] ?? f.label;
         return (
           <Row key={k} label={t(label)}>

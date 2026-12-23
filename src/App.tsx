@@ -534,7 +534,8 @@ function Checklist({ kind, away }: { kind: LinkKind; away: boolean }) {
     ? [rich(t('USB enabled: {path}'), { path: <span className="text-muted">{t('Settings → Files & USB')}</span> }), t('Performance profile 200/100 (USB is off in faster profiles)')]
     : kind === 'wifi'
       ? [rich(t('Wireless Module with <b>Wi-Fi SCPI</b> on: {path}'), { path: <span className="text-muted">{t('Settings → Wireless Module')}</span> }), t('One wireless client at a time; USB takes priority'),
-        ...(away ? [rich(t('This opens the panel your Wireless Module serves: {url}'), { url: <span className="text-muted">{MODULE_PANEL}</span> })] : [])]
+        ...(away ? [rich(t('This opens the panel your Wireless Module serves: {url}'), { url: <span className="text-muted">{MODULE_PANEL}</span> }),
+          t('A module given another hostname in its web admin answers at http://<hostname>.local/panel/')] : [])]
       : [rich(t('Wireless Module with <b>Bluetooth LE</b> on: {path}'), { path: <span className="text-muted">{t('Settings → Wireless Module')}</span> }), t('Pair with the PIN the meter shows')];
   return (
     <ul className="mt-4 space-y-2 text-sm">
