@@ -7,6 +7,11 @@ import { contractProfile, learnContract } from './contract';
 
 export { allowOf, NOT_REPORTED, Refused } from './contract';
 
+// The Wireless Module's own build (`--mode bundle`): only OpenOSC firmware ships it, so the contract adapter for
+// other firmware is left out of it. `typeof`: undefined under Node (checks).
+declare const __PANEL_REMOTE__: boolean | undefined;
+export const MODULE_BUILD = typeof __PANEL_REMOTE__ !== 'undefined' && __PANEL_REMOTE__;
+
 // Before any connect: the views show what a ZT703S on unknown firmware offers.
 export const noDevice = () => openoscCaps('ZT703S', undefined);
 
@@ -21,16 +26,16 @@ export type Link = {
 };
 
 // Once per connect and reconnect, after *IDN?, before the panel opens: OpenOSC by its maker, any other device by
-// its SYST:CAP? alone (throws Refused when that doesn't describe a device the panel can drive).
+// its SYST:CAP? alone (throws Refused when that doesn't describe a device the panel can drive). The module build: OpenOSC.
 export function learnCaps(link: Link, idn: string): Promise<Caps> {
   const [maker = '', model = '', , fw = ''] = idn.split(',').map((x) => x.trim());
-  return maker === 'OpenOSC' ? learnOpenosc(link, fw || undefined) : learnContract(link, { maker, model, fw });
+  return MODULE_BUILD || maker === 'OpenOSC' ? learnOpenosc(link, fw || undefined) : learnContract(link, { maker, model, fw });
 }
 
 // The profile the unprefixed commands follow, null when the reply names none. idn: an *IDN? reply already in hand.
 // other: a contract device's SYST:MODE? word when it shows neither instrument, else null.
 export const readProfile = (link: Link, c: Caps, idn?: string, other?: (word: string | null) => void): Promise<Profile | null> =>
-  c.commands ? contractProfile(link, c, other) : openoscProfile(link, c, idn);
+  !MODULE_BUILD && c.commands ? contractProfile(link, c, other) : openoscProfile(link, c, idn);
 
 // Trigger types beyond Edge (TRIG:MODE and its settings).
 export const qualTrig = (c: Caps) => c.scope.trigTypes.length > 1;
