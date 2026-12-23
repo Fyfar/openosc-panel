@@ -6,7 +6,7 @@ import { IMP_R, type BodePt } from './bodeMath';
 import { NO_SAVED, type BodeKey, type BodeSaved } from './bodeRefs';
 import { MEAS_KEYS } from './meas';
 import type { FftSpan, FftWindow } from './fft';
-import type { Interp, MathOp, XySrc } from './frame';
+import { isPairOp, perROp, type Interp, type MathOp, type MathSet, type XySrc } from './frame';
 import { N_, t } from './i18n';
 import type { TcType } from './thermocouple';
 import { CAL_NONE, type CalView } from './cal';
@@ -143,10 +143,14 @@ export type State = {
   scopeInterp: Interp; // how the Y-T trace is drawn between samples more than a pixel apart (never sent)
   persist: Persist; // scope persistence in ms, 0 Off (app-only: the meter's own is neither read nor set)
   servo: { angle: boolean; span: ServoSpan }; // the Generator's servo tester: Width or Angle mode, angle span (view-only)
-  // MATH trace (view-only, off on every load): CH1 op CH2 on its own scale (V/div, V²/div for MUL) and position;
-  // perR: divided by mathR (A, W).
+  // MATH trace (view-only, off on every load) on its own scale (a division, in mathUnit) and position;
+  // perR: + − × divided by mathR (A, W).
   math: { op: 'OFF' | MathOp; scale: number; offsetDiv: number; perR: boolean };
   mathR: number; // MATH ÷ R, Ω (view-only, prefs)
+  mathIn: 0 | 1; // one-channel MATH's input (view-only, prefs)
+  mathPts: number; // MATH moving average, record samples (MATH_PTS; view-only, prefs)
+  mathAc: boolean; // MATH coupling AC: the result less its mean on screen (view-only, prefs)
+  mathThin: boolean; // the moving average spans under 1.5 samples read: the input passes through (io sets it)
   // Record zoom (view-only, honoured only while stopped: io/scope.ts heldZoom): `len` samples from `start`
   // (fractional) of the held record `seq`, `samples` long. null: the normal screen window.
   zoom: { start: number; len: number; seq: number; samples: number } | null;
@@ -226,13 +230,22 @@ export const unsavedData = (s: State) =>
 
 // Why MATH can't be shown now, null when it can. MATH pairs both channels of one WAV:FRAM? acquisition (as X-Y):
 // slower records come per channel, two acquisitions while running.
-export function mathBlocker(st: Pick<State, 'caps' | 'scope'>): string | null {
+// `op`: an operation about to be picked (a one-channel one then needs either channel: the pick moves the input),
+// else the one in force (its input on). One-channel operations keep the pair's limits: they share its samples read.
+export function mathBlocker(st: Pick<State, 'caps' | 'scope' | 'math' | 'mathIn'>, op?: MathOp | 'OFF'): string | null {
   const off = derivedOff(st.caps).math;
   if (off) return msgText(off)!;
-  if (!(st.scope.ch[0].on && st.scope.ch[1].on)) return t('MATH needs CH1 and CH2 on');
+  const on = st.scope.ch.map((c) => c.on), o = op ?? st.math.op;
+  if (isPairOp(o)) { if (!(on[0] && on[1])) return t('MATH needs CH1 and CH2 on'); }
+  else if (op ? !on[0] && !on[1] : !on[st.mathIn]) return op ? t('MATH needs CH1 or CH2 on') : t('MATH needs CH{n} on', { n: st.mathIn + 1 });
   return st.scope.tb > st.caps.scope.xyMaxTb ? t('MATH needs 100 ms/div or faster') : null;
 }
 export const mathShown = (st: State) => st.math.op !== 'OFF' && !mathBlocker(st);
+// What mathFrame needs, from the state (MATH on).
+export const mathSet = (st: Pick<State, 'math' | 'mathR' | 'mathIn' | 'mathPts' | 'mathAc' | 'scopeStatus'>): MathSet => ({
+  op: st.math.op as MathOp, r: st.math.perR && perROp(st.math.op) ? st.mathR : 1, input: st.mathIn, pts: st.mathPts, ac: st.mathAc,
+  recDt: 1 / st.scopeStatus.srate,
+});
 // The focused readout stays while it is chosen and its trace shown; otherwise it is dropped, not paused, so
 // choosing it again later doesn't bring its markers back unasked.
 const markKept = (st: State, p: MeasPick) => st.scopeMeas.includes(p) && (p[0] === '2' ? mathShown(st) : st.scope.ch[+p[0] as 0 | 1].on);
@@ -343,6 +356,10 @@ export const useDev = create<State>((set) => ({
   bodeNorm: null,
   bodeUnstored: false,
   mathR: IMP_R.initial,
+  mathIn: 0,
+  mathPts: 16,
+  mathAc: false,
+  mathThin: false,
 
   set: (p) => set(p),
   patch: (k, p) => set((s) => ({ [k]: { ...s[k], ...p } }) as Partial<State>),

@@ -134,6 +134,7 @@ export function curveTracePlan(st: Pick<State, 'caps' | 'scope' | 'gen' | 'mathR
   return {
     xyAxes: { x: 'CH2', y: 'MATH' } as const,
     math: { op: 'SUB' as const, perR: true, scale: mathScaleNear(vdiv(ch[0]) / st.mathR), offsetDiv: TRACE.zeroDiv },
+    mathAc: false, // AC would take the current's mean out: the curve would sit at the wrong current
     gen: { shape: 'TRI' as const, freq: TRACE.hz, ...(levels && { prof: 'CUST' as const, low: 0, high: 4095 }) },
     scope: { ch, tb: bodeTimebase(TRACE.hz, timebases) },
   };
@@ -144,7 +145,7 @@ export async function curveTrace() {
   if (!get().caps.gen) return;
   await readGen();
   const p = curveTracePlan(get());
-  set({ xyAxes: p.xyAxes, math: p.math });
+  set({ xyAxes: p.xyAxes, math: p.math, mathAc: p.mathAc });
   get().patch('gen', p.gen);
   get().patch('scope', p.scope);
 }

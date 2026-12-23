@@ -51,7 +51,7 @@ function linesFor(model: Model, fw: string): string[] {
     add(`depths ${name}`, sc.memDepths(d, ch));
     add(`x-y ${name}`, sc.xyOff(d, ch));
     for (const tb of [0, 21, 22])
-      add(`math ${name} tb${tb}`, mathBlocker({ caps: d, scope: { ...useDev.getState().scope, tb: TIMEBASES[tb], ch: ch.map((c, i) => ({ ...useDev.getState().scope.ch[i], ...c })) as State['scope']['ch'] } }));
+      add(`math ${name} tb${tb}`, mathBlocker({ caps: d, math: useDev.getState().math, mathIn: 0, scope: { ...useDev.getState().scope, tb: TIMEBASES[tb], ch: ch.map((c, i) => ({ ...useDev.getState().scope.ch[i], ...c })) as State['scope']['ch'] } }));
   }
   add('samples', sc.samplesShown(d));
   add('overview', sc.overviewShown(d));

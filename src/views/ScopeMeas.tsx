@@ -79,7 +79,7 @@ function useSources() {
 function cell(s: Spec, v: number, exp?: number, sd = false): { text: string; exp: number } {
   if (!Number.isFinite(v)) return { text: '—', exp: exp ?? 0 };
   if (s.unit === '%' || s.unit === '°') return { text: `${v.toFixed(sd ? 2 : 1)} ${s.unit}`, exp: 0 };
-  if (s.unit === '') return { text: String(+v.toFixed(2)), exp: 0 };
+  if (s.unit === '') return { text: String(s.digits ? +v.toPrecision(sd ? 3 : s.digits) : +v.toFixed(2)), exp: 0 }; // a MATH ratio, or Edges
   return fmtStable(v, s.unit, sd ? 3 : s.digits, exp);
 }
 

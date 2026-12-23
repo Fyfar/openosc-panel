@@ -175,7 +175,9 @@ function drawTrace(g: CanvasRenderingContext2D, W: number, H: number, f: Frame, 
   g.lineWidth = (ref ? 1 : 1.3) * dpr;
   g.setLineDash(ref ? [4 * dpr, 3 * dpr] : []);
   g.beginPath(); // the first lineTo on an empty path is a moveTo (canvas spec)
-  if (joins(f, span, W, style !== 'live')) eachJoinedPoint(f, W, t0, span, interp, (x, v) => g.lineTo(x, Y(v)));
+  // An off-scale MATH ratio (OFF_SCALE) runs to the edge, interpolated or not; other traces are drawn as they were.
+  const Yj = f.off ? (v: number) => clampY(Y(v), H) : Y;
+  if (joins(f, span, W, style !== 'live')) eachJoinedPoint(f, W, t0, span, interp, (x, v) => g.lineTo(x, Yj(v)));
   else eachColumn(f, W, t0, span, (x, mn, mx) => { g.lineTo(x, clampY(Y(mn), H)); g.lineTo(x, clampY(Y(mx), H)); });
   g.stroke();
   g.setLineDash([]);
