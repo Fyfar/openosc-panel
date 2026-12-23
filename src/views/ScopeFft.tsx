@@ -16,7 +16,8 @@ import { axis, bindPair, drawMarks, Plot, type Pair } from '../Plot';
 
 const SNAP_PX = 6; // a placed marker takes the highest point this close to the pointer
 const WINDOW_LABEL: Record<FftWindow, string> = { RECT: 'Rect', HANN: 'Hann', HAMM: 'Hamming', BLACK: 'Blackman' };
-const SCALES: { id: FftScale; label: string }[] = [{ id: 'DBV', label: 'dBV' }, { id: 'DBFS', label: 'dBFS' }, { id: 'LIN', label: N_('Linear') }];
+const SCALES: { id: FftScale; label: string }[] = [{ id: 'DBV', label: 'dBV' }, { id: 'DBU', label: 'dBu' }, { id: 'DBFS', label: 'dBFS' }, { id: 'LIN', label: N_('Linear') }];
+const DBU_REF = Math.sqrt(0.6); // 0 dBu: 1 mW into 600 Ω
 
 // Per level scale: a bin's peak volts → the shown value, the plot's range and its gridlines.
 // fs: full scale in volts (±4 div).
@@ -28,6 +29,7 @@ const db = (ratio: number) => 20 * Math.log10(ratio + 1e-12);
 const dbText = (unit: string, digits = 1) => (v: number) => `${v.toFixed(digits)} ${unit}`;
 const LEVEL: Record<FftScale, Level> = {
   DBV: { name: N_('dBV rms'), lines: 5, range: () => [20, -80], tick: dbText('dBV', 0), value: (a) => db(a / Math.SQRT2), text: dbText('dBV'), delta: dbText('dB') },
+  DBU: { name: N_('dBu rms'), lines: 5, range: () => [20, -80], tick: dbText('dBu', 0), value: (a) => db(a / Math.SQRT2 / DBU_REF), text: dbText('dBu'), delta: dbText('dB') },
   DBFS: { name: N_('dBFS (0 = ±4 div)'), lines: 5, range: () => [0, -100], tick: dbText('dBFS', 0), value: (a, fs) => db(a / fs), text: dbText('dBFS'), delta: dbText('dB') },
   LIN: { name: N_('V peak'), lines: 4, range: (fs) => [fs, 0], tick: fmtVolt, value: (a) => a, text: fmtVolt, delta: fmtVolt },
 };

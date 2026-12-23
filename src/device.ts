@@ -197,6 +197,12 @@ export function genHalvesScope(gen: GenCaps, g: { out: boolean; shape: GenFunc; 
   const pwm = g.shape === 'SQU' && g.prof === 'DED' && (g.drive === 'PWM' || g.freq >= 1000);
   return gen.halvesScope && g.out && !pwm;
 }
+// The ZT703S generator's program, set on the meter only (Params → Sweep / Burst; no SCPI to set it). A frequency
+// write ends a sweep and keeps a burst's groups; SOUR:FUNC ARB (an AWG upload too) ends either.
+export const GEN_PROGRAM_LABEL = { LIN: N_('Linear sweep'), LOG: N_('Log sweep'), BURS: N_('Burst') } as const;
+export const PROGRAM_FREQ_NOTE = N_("The meter runs a sweep set on its screen: a new frequency here ends it.");
+export const PROGRAM_ARB_NOTE = N_('{program} set on the meter: AWG ends it.');
+
 export const HALVED_NOTE = N_('Generator on: scope max sample rate is halved while it runs (the DAC shares the bus with the capture).');
 
 // Top of a Bode sweep: the sine limit, on the ZT706S also capped by the amplitude set.

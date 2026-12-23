@@ -1,9 +1,8 @@
 // The OpenOSC adapter: its SYST:CAP? fields (0.23 level) or the SOUR:VOLT? probe name the board; the board table and
 // the firmware level fill in what OpenOSC doesn't report.
 import { DMM_FUNC_IDS, MEM_DEPTHS, TIMEBASES, TRIG_TYPES, VDIV_MV, type Profile, type Shape } from '../device';
-import { DEC_PROTOCOLS } from '../decoder';
 import { N_ } from '../i18n';
-import { parseCaps, text, words } from './fields';
+import { nums, parseCaps, text, words } from './fields';
 import type { Caps, Feature, Link, Msg } from '.';
 
 // "0.21.9" ≥ "0.21.8"; an unknown version counts as old.
@@ -26,7 +25,10 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // mean: WAV:POIN:MODE MEAN (bve#609) and the Display menu's REDUCTION row over SCPI (0.23.28).
 // buzz: SYST:WIRE:BUZZ, the Wireless Module's buzzer (0.23.19); -221 without one, so it is sent quietly.
 // loop: the DMM's 4-20 mA current loop, CONF:LOOP / RES? code 14 and SYST:DMM:CONT LOOP* (0.23.30, bve#276).
-export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20', cal: '0.23.28', mean: '0.23.28', buzz: '0.23.19', loop: '0.23.30' } as const;
+// genProgram: SOUR:FUNC:MODE?, the ZT703S generator's sweep/burst program (0.24.0; ZT706S -241).
+// crsfBaud: DEC:CRSF:BAUD (bve 003eec10, after 0.24.3; 0.24.4 assumed, check the tag when it ships).
+// Decoder protocols have no level: every one is offered and one the meter lacks is refused (-224).
+export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', v023: '0.23.7', rcDec: '0.23.20', cal: '0.23.28', mean: '0.23.28', buzz: '0.23.19', loop: '0.23.30', genProgram: '0.24.0', crsfBaud: '0.24.4' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all.
 export const fwHas = (fw: string | undefined, f: FwFeature) => fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);
@@ -107,9 +109,6 @@ export function genMaxHz(model: Model, fw: string | undefined): Record<Shape, nu
   return { ...m, SIN: Math.min(m.SIN, ZT703S_DAC_MAX), POS: Math.min(m.POS, ZT703S_DAC_MAX) };
 }
 
-// The firmware level each decoder protocol came with.
-const DEC_FW: Record<string, FwFeature> = { UART: 'v022', I2C: 'v022', SPI: 'v022', LIN: 'v022', CAN: 'v022', RS232: 'v022', RS485: 'v022', DMX512: 'v022', ONEWIRE: 'v023', MODBUS: 'v023', WS2812: 'v023', IR: 'v023', MDIO: 'v023', MAVLINK: 'rcDec', SBUS: 'rcDec', CRSF: 'rcDec', DSHOT: 'rcDec' };
-
 const msg = (text: string, values?: Msg['values']): Msg => ({ text, values });
 
 export const OPENOSC_CONNECT = { title: msg(N_('Connect your ZT702S, ZT703S or ZT706S')), firmware: msg(N_('OpenOSC firmware {fw} or newer'), { fw: FW.min }) };
@@ -138,13 +137,19 @@ const interleaveNote = (model: Model, m: Board) =>
     : model === 'ZT703S' ? msg(N_('On: CH1 at 200 MSa/s with CH2 off (experimental on the ZT703S). Auto: CH1 alone at 10 or 25 ns/div.'))
     : msg(N_('On: CH1 at 200 MSa/s with CH2 off. Auto: CH1 alone at 10 or 25 ns/div.'));
 
-const scopeOf = (model: Model, m: Board, fw: string | undefined, has: Has): Caps['scope'] => ({
+// SYST:CAP? REC: the meter's record budget (a GD32H737 board has 256K, not 512K); none reported: the board's list.
+const depthsUpTo = (depths: number[], capReply: string) => {
+  const rec = nums(parseCaps(capReply), 'REC')[0];
+  return rec > 0 ? depths.filter((d) => d <= rec) : depths;
+};
+
+const scopeOf = (model: Model, m: Board, fw: string | undefined, has: Has, capReply: string): Caps['scope'] => ({
   timebases: TIMEBASES,
   rollTb: 0.2, // wiki: Oscilloscope → Roll mode; firmware request.hpp rolling()
   xyMaxTb: 100e-3, // firmware trace_move.hpp MaximumTimebaseNs: Roll starts above
   vdivMv: VDIV_MV,
   probes: probesFor(fw),
-  depths: m.depths, depthShared: true, coups: ['DC', 'AC'], slopes: ['POS', 'NEG'],
+  depths: depthsUpTo(m.depths, capReply), depthShared: true, coups: ['DC', 'AC'], slopes: ['POS', 'NEG'],
   trigTypes: has('qualTrig') ? TRIG_TYPES.map((x) => x.id) : ['EDGE'],
   interleave: m.interleave,
   interleaveNote: interleaveNote(model, m),
@@ -182,6 +187,7 @@ function genOf(model: Model, m: Board, fw: string | undefined): Caps['gen'] {
     amp: m.amplitude ? { min: 0, step: 0.1, note: msg(N_('Nominal module amplitude, not measured. Up to {cap} V for this shape and frequency.')) } : null,
     offset: null, dacTopV: m.levels ? 2.6 : null, // ZT703S codes 0–4095 unloaded, owner bench 2026-12-13
     arb: fwHas(fw, 'v022') ? m.arb : null, // AWG over SCPI from the 0.22 level
+    program: m.levels && fwHas(fw, 'genProgram'),
     arbNote: module ? msg(N_('ZT706S: AWG has not run on hardware upstream yet; levels are nominal.')) : null,
   };
 }
@@ -196,11 +202,11 @@ export function openoscCaps(model: Model, fw: string | undefined, capReply = '')
       body: msg(N_('This panel needs OpenOSC {fw} or newer. Some features may not work at all, or the whole panel may misbehave. Features that need a newer firmware stay off.'), { fw: FW.min }),
     },
     channels: m.channels,
-    scope: scopeOf(model, m, fw, has),
+    scope: scopeOf(model, m, fw, has, capReply),
     gen: genOf(model, m, fw),
     dmm: { counts: m.counts, prefix: has('v022'), nativeTc: has('v022'), valueText: has('v022'), loop: has('loop'), warn: has('v023'), funcs: DMM_FUNC_IDS.filter((x) => x !== 'LOOP' || has('loop')) },
     session: { oneSession: model === 'ZT702S', par: has('v022'), prof: words(parseCaps(capReply), 'DATA', ['PROF'] as const).length > 0, both: false },
-    decoder: { setup: has('v022'), protocols: DEC_PROTOCOLS.map((p) => p.id).filter((id) => has(DEC_FW[id])), irRc: has('rcDec') },
+    decoder: { setup: has('v022'), irRc: has('rcDec'), crsfBaud: has('crsfBaud') },
     files: has('desktop'),
     signal: has('v023'),
     buzzer: has('buzz'),

@@ -188,10 +188,12 @@ export function tableDevice(setting: Record<string, (arg: string) => void>, wave
 // The meter's decoder (scpi/decode.cpp, decode_settings.cpp): DEC:PROT (CANFD selects CAN; OFF keeps the
 // protocol), DEC:STAT (-221 with none ever chosen), each setting and its ? form (a time is answered in s), the
 // result and its CSV. `refuse[header] = error`: that command changes nothing and SYST:ERR? answers it.
+// `lacks`: protocols this firmware doesn't have: DEC:PROT answers -224 and the meter keeps its protocol.
+// DEC:CRSF:BAUD is kept to the nearest 100, as the meter does.
 // `answer` returns undefined for anything else; SYST:ERR? only after a DEC: setting command.
 export function fakeDecoder(block: (b: Uint8Array) => Uint8Array) {
   const d = {
-    prot: '', on: false, vals: {} as Record<string, string>, refuse: {} as Record<string, string>, err: null as string | null,
+    prot: '', on: false, vals: {} as Record<string, string>, refuse: {} as Record<string, string>, err: null as string | null, lacks: [] as string[],
     hash: 1, rev: 5, fail: false, lag: 0, csv: '# protocol=uart\r\nstart_s,kind,data_hex,data_ascii,flags\r\n0.001,uart_data,48,"H",\r\n',
   };
   const query = (head: string): Answer => {
@@ -210,10 +212,11 @@ export function fakeDecoder(block: (b: Uint8Array) => Uint8Array) {
     else d.err = '-221,"Settings conflict"';
   };
   const setting = (head: string, arg: string) => {
-    d.err = d.refuse[head] ?? '0,"No error"';
-    if (d.refuse[head]) return;
+    d.err = d.refuse[head] ?? (head === 'DEC:PROT' && d.lacks.includes(arg) ? '-224,"Illegal parameter value"' : '0,"No error"');
+    if (!d.err.startsWith('0,')) return;
     if (head === 'DEC:PROT') protocol(arg);
     else if (head === 'DEC:STAT') state(arg === 'ON' || arg === '1');
+    else if (head === 'DEC:CRSF:BAUD') d.vals[head] = String(Math.round(+arg / 100) * 100); // Settings::crsfBaud
     else d.vals[head] = arg.endsWith('NS') ? String(parseFloat(arg) / 1e9) : arg;
     d.hash++;
   };

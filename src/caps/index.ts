@@ -103,6 +103,7 @@ export type Caps = {
     offset: { min: number; max: number; step: number } | null; // SOUR:VOLT:OFFS in V (contract GENOFF)
     arb: { minPts: number; maxPts: number; maxRate: number } | null;
     arbNote: Msg | null;
+    program: boolean; // SOUR:FUNC:MODE? (ZT703S sweep/burst, set on the meter only)
   } | null;
   dmm: {
     counts: number;
@@ -119,7 +120,7 @@ export type Caps = {
     prof: boolean; // SYST:PROF?
     both: boolean; // scope and meter answer at once: no SYST:MODE, no profile to follow
   };
-  decoder: { setup: boolean; protocols: string[]; irRc: boolean } | null;
+  decoder: { setup: boolean; irRc: boolean; crsfBaud: boolean } | null; // crsfBaud: DEC:CRSF:BAUD
   files: boolean; // MMEM: the meter's own files
   signal: boolean; // SYST:WIRE:RSSI?
   buzzer: boolean; // SYST:WIRE:BUZZ

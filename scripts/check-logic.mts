@@ -4,7 +4,7 @@ import { assert, near, passed } from './assert.mts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta, bodePlan, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, bodeMaxHz, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, interleaveBlockers, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
-import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
+import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decMatch, decOptions, decProtocol, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
 import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, approxFreq, hasMarks, measure, measureWithMarks, phaseDelay, type MeasStat } from '../src/meas.ts';
 import { addStat, emptyStats, fitLevels, histogram, spanAtLeast, stdDev, windowExtent, heldIdx, fitTrendZoom, stepTrendZoom } from '../src/stats.ts';
@@ -1318,6 +1318,12 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
   assert.equal(r.freq, 2500, 'the built-in frequency is kept under AWG (FREQ? is AWG repetition or NAN)');
   assert.equal(r.arbRate, 48000);
   assert.equal(parseGen(['SIN', '1000', '50', '0', 'OFF', ...levels], g, G('ZT703S'), false).arbRate, g.arbRate, 'no AWG query, rate kept');
+  // SOUR:FUNC:MODE? (ZT703S 0.24.0): after the levels, before the AWG rate; read only, never sent.
+  const g24 = openoscCaps('ZT703S', '0.24.0').gen;
+  assert.deepEqual(['LOG', 'BURS', 'CONT', 'NAN'].map((m) => parseGen(['SIN', '1000', '50', '1', 'OFF', ...levels, m, '48000'], g, g24, true).program), ['LOG', 'BURS', 'CONT', 'CONT']);
+  assert.equal(parseGen(['SIN', '1000', '50', '1', 'OFF', ...levels, 'LOG', '48000'], g, g24, true).arbRate, 48000, 'the AWG rate still last');
+  assert.equal(parseGen(['SIN', '1000', '50', '1', 'OFF', ...levels], { ...g, program: 'LIN' }, G('ZT703S'), false).program, 'LIN', 'no query: kept');
+  assert.deepEqual(genDiff(g, { ...g, program: 'LOG' }, g24), [], 'the program is never sent');
   const arb = { ...g, shape: 'ARB' as const };
   assert.deepEqual(genDiff(g, arb, G('ZT703S')), ['SOUR:FUNC ARBitrary']);
   assert.deepEqual(genDiff(arb, { ...arb, freq: 9e5 }, G('ZT703S')), [], 'no SOUR:FREQ while AWG plays');
@@ -1554,13 +1560,13 @@ for (const [args, want] of [
   assert.ok(Math.abs(got[1] - want[1]) < 1e-9 || got[1] === want[1], `dmmLimits(${args}) hi ${got[1]}`);
 }
 
-// --- decoder setup (DEC:*, decode_settings.cpp): the protocols each firmware level offers, the settings each
+// --- decoder setup (DEC:*, decode_settings.cpp): every protocol on every firmware with setup, the settings each
 // uses, the values the meter refuses, and the commands an edit sends ---
 {
   const ids = (fw: string) => decProtocols(openoscCaps('ZT703S', fw).decoder).map((p) => p.id);
-  assert.deepEqual(ids('0.22.20'), ['UART', 'I2C', 'SPI', 'LIN', 'CAN', 'RS232', 'RS485', 'DMX512'], '0.22 level: the 8 base protocols');
-  assert.equal(ids('0.23.7').length, 13, '0.23.7: thirteen');
-  assert.deepEqual([ids('0.22.5'), ids('0.23.6').includes('MODBUS')], [[], false], 'none before setup; 0.23.0–0.23.6 count as 0.22');
+  const ALL = ['UART', 'I2C', 'SPI', 'LIN', 'CAN', 'RS232', 'RS485', 'DMX512', 'ONEWIRE', 'MODBUS', 'WS2812', 'IR', 'MDIO', 'MAVLINK', 'SBUS', 'CRSF', 'DSHOT', 'DCF77', 'SDI12', 'SMBUS', 'SWD', 'CJTAG', 'I3C'];
+  assert.deepEqual([ids('0.22.20'), ids('0.23.19'), ids('0.24.3')], [ALL, ALL, ALL], 'the same 23 on any firmware with setup: a missing one is refused');
+  assert.deepEqual(ids('0.22.5'), [], 'none before setup (0.22.12)');
   assert.ok(!DEC_PROTOCOLS.some((p) => p.id === 'CANFD'), 'CAN is one entry (CANFD is an alias)');
   // ZT702S: every source but CH1 stays listed, disabled with the reason (the meter refuses it, -221).
   const open = (k: 'rs485Src' | 'canSrc', m: 'ZT702S' | 'ZT703S') => decOptions(DEC_FIELDS[k] as never, m === 'ZT702S' ? ONE_INPUT : undefined).filter((o) => !o.disabled).map((o) => o.id);
@@ -1595,13 +1601,29 @@ for (const [args, want] of [
   assert.deepEqual(decDiff(uart, { ...uart, prot: 'OFF' }), ['DEC:PROT OFF'], 'Off');
   assert.deepEqual(decDiff(uart, { ...uart }), [], 'unchanged: nothing');
   assert.ok(!decDiff({ ...uart, prot: 'OFF' }, { ...uart, prot: 'CAN' }).some((c) => c.includes('CANFD')), 'CAN is sent as CAN');
-  // 0.23.20: MAVLink, SBUS, CRSF, DShot; IR names RC-5/RC-6 only there.
+  // IR names RC-5/RC-6 from 0.23.20 (older firmware decodes NEC only and refuses nothing).
   const irLabel = (fw: string) => decProtocols(openoscCaps('ZT703S', fw).decoder).find((p) => p.id === 'IR')?.label;
-  assert.deepEqual([ids('0.23.19').length, irLabel('0.23.19'), ids('0.23.19').includes('SBUS')], [13, 'IR (NEC)', false], '0.23.19: thirteen, NEC only');
-  assert.deepEqual([ids('0.23.20').slice(-4), ids('0.23.20').length, irLabel('0.23.20')], [['MAVLINK', 'SBUS', 'CRSF', 'DSHOT'], 17, 'IR (NEC, RC-5, RC-6)'], '0.23.20: seventeen');
+  assert.deepEqual([irLabel('0.23.19'), irLabel('0.23.20')], ['IR (NEC)', 'IR (NEC, RC-5, RC-6)']);
   assert.deepEqual([decFields('MAVLINK', v), decFields('SBUS', v), decFields('CRSF', v), decFields('DSHOT', v)], [
     ['src', 'baud', 'pol', 'thr1', 'hystMode'], ['src', 'sbusPol', 'thr1', 'hystMode'], ['src', 'pol', 'thr1', 'hystMode'], ['src', 'dshotMode', 'thr1', 'hystMode'],
-  ], 'shared UART settings where used, own SBUS polarity and DShot mode');
+  ], 'shared UART settings where used, own SBUS polarity and DShot mode; no CRSF baud without FW.crsfBaud');
+  assert.deepEqual([decFields('CRSF', v, true), decReadFields(decProtocol('CRSF')!).includes('crsfBaud'), decReadFields(decProtocol('CRSF', true)!).includes('crsfBaud')],
+    [['src', 'crsfBaud', 'pol', 'thr1', 'hystMode'], false, true], 'CRSF baud only where the meter has it: shown, sent and read');
+  const crsf = { ...uart, prot: 'CRSF' };
+  assert.deepEqual([decDiff(crsf, { ...crsf, crsfBaud: 416_666 }, true), decDiff(crsf, { ...crsf, crsfBaud: 416_666 })], [['DEC:CRSF:BAUD 416666'], []], 'CRSF baud sent as typed (the meter rounds), never on older firmware');
+  assert.deepEqual([decRefusal('crsfBaud', 49_999, v) !== null, decRefusal('crsfBaud', 416_666, v), decRefusal('crsfBaud', 6_000_001, v) !== null], [true, null, true], 'CRSF baud: range only');
+  assert.equal(decDiff(crsf, { ...crsf, crsfBaud: 1_000_000 }, true).some((c) => c.includes('UART:BAUD')), false, "CRSF's baud leaves UART's alone");
+  // 0.23.22 / 0.23.30 / 0.24.2 protocols: their own settings and the lines they use.
+  assert.deepEqual([decFields('DCF77', v), decFields('SDI12', v), decFields('SMBUS', v), decFields('SWD', v), decFields('CJTAG', v), decFields('I3C', v)], [
+    ['src', 'dcfPol', 'dcfMode', 'thr1', 'hystMode'], ['src', 'sdiPol', 'thr1', 'hystMode'], ['i2cSda', 'smbPec', 'thr1', 'thr2', 'hystMode'],
+    ['src', 'swdTurn', 'swdData', 'thr1', 'thr2', 'hystMode'], ['src', 'thr1', 'thr2', 'hystMode'], ['i2cSda', 'thr1', 'thr2', 'hystMode'],
+  ]);
+  assert.deepEqual([decProtocol('SWD')!.labels?.src, decProtocol('CJTAG')!.labels?.src], ['SWCLK', 'TCKC']);
+  const swd = { ...uart, prot: 'SWD' }, dcf = { ...uart, prot: 'DCF77' };
+  assert.deepEqual([decDiff(swd, { ...swd, swdTurn: '2' }), decDiff(dcf, { ...dcf, dcfMode: 'AM' }), decDiff({ ...uart, prot: 'CJTAG' }, { ...uart, prot: 'CJTAG', src: 'CHAN2' }), decDiff({ ...uart, prot: 'SMBUS' }, { ...uart, prot: 'SMBUS', smbPec: 'ON' })],
+    [['DEC:SWD:TURN 2'], ['DEC:DCF77:MODE AM'], ['DEC:UART:SOUR CHAN2'], ['DEC:SMB:PEC ON']]);
+  assert.deepEqual([decValue('dcfMode', 'BASE'), decValue('smbPec', 'AUTO'), decValue('swdTurn', '3'), decValue('sdiPol', 'INV')], ['BASE', 'AUTO', '3', 'INV'], 'the meter\'s short keyword replies');
+  assert.deepEqual([DEC_DEFAULTS.sdiPol, DEC_DEFAULTS.smbPec, DEC_DEFAULTS.swdTurn, DEC_DEFAULTS.crsfBaud], ['INV', 'AUTO', '1', 420_000], 'firmware defaults (settings.hpp)');
   const sbus = { ...uart, prot: 'SBUS' };
   assert.deepEqual(decDiff(sbus, { ...sbus, sbusPol: 'NORM' }), ['DEC:SBUS:POL NORM'], 'SBUS polarity, UART polarity untouched');
   assert.deepEqual(decDiff({ ...uart, prot: 'DSHOT' }, { ...uart, prot: 'DSHOT', dshotMode: 'BID' }), ['DEC:DSHOT:MODE BID'], 'DShot bidirectional');
@@ -1636,6 +1658,7 @@ for (const [args, want] of [
     workspace: { dmm: 'live', scope: 'trace', bode: 'impedance' }, servo: { angle: true, span: 'wide' }, bodeR: 99.2, mathR: 47, dmmDb: 'dBV',
   };
   assert.deepEqual(parsePrefs(JSON.stringify(good)), { ...good, scopeFolds: ['ch1', 'acq'] }, 'prefs round trip');
+  assert.deepEqual(parsePrefs(JSON.stringify({ fftScale: 'DBU' })), { fftScale: 'DBU' }, 'dBu kept across a reload');
   for (const raw of [null, '', 'not json', '42', 'null', '[]']) {
     assert.deepEqual(parsePrefs(raw), {}, `parsePrefs(${raw})`);
   }

@@ -102,7 +102,7 @@ function genOf(f: Fields): Caps['gen'] {
     ack: false, settleS: 0, halvesScope: false, sineByAmp: null,
     ampMax: level ? { shapes: {}, rest: level.max } : null,
     amp: level ? { min: level.min, step: level.step, note: msg(N_('Volts peak to peak, up to {cap} V.')) } : null,
-    dacTopV: null, arb: null, arbNote: null, offset: range(f.GENOFF?.[0]),
+    dacTopV: null, arb: null, arbNote: null, program: false, offset: range(f.GENOFF?.[0]),
   };
 }
 
