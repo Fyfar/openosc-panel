@@ -6,7 +6,7 @@ import {
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { genSummary, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
-import { connectTexts, msgText } from './caps';
+import { connectTexts, MODULE_BUILD, msgText } from './caps';
 import * as io from './io';
 import { choicesAt, here, linksAt, onModule, wsAddress } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
@@ -511,7 +511,7 @@ function OtherDevices({ kind, secure }: { kind: LinkKind; secure: boolean }) {
   const [text, setText] = useState(wsAddr);
   const bad = text.trim() !== '' && !wsAddress(text, secure);
   if (kind === 'usb') return <div className="mt-3"><Toggle label={t('Show all serial ports (other firmware)')} on={allPorts} onChange={(v) => set({ allPorts: v })} /></div>;
-  if (kind !== 'wifi') return null;
+  if (kind !== 'wifi' || MODULE_BUILD) return null;
   return (
     <label className="mt-3 block space-y-1 text-xs">
       <span className="text-muted">{t('Other address (other firmware), e.g. ws://localhost:5026')}</span>

@@ -5,7 +5,7 @@
 import { adapter, setAdapter } from './adapter';
 import { contractAdapter } from './contract';
 import { LINK_LABEL, nextSignal, parseSwap, rssiOf, SIGNAL_NONE, PROFILE_OF, RECONNECT_MS, reconnectMs, type LinkKind, type Mode, type Profile } from '../device';
-import { allowOf, learnCaps, msgText, readProfile, Refused } from '../caps';
+import { allowOf, learnCaps, MODULE_BUILD, msgText, readProfile, Refused } from '../caps';
 import { modeOff } from '../caps/derive';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
@@ -131,7 +131,7 @@ async function handshake(probe: boolean) {
   if (!idn) { await link.close(); throw new Error(t('No OpenOSC reply to *IDN?')); }
   if (probe) await probeBoard(idn);
   link.onClose = onLinkClosed;
-  const commands = get().caps.commands;
+  const commands = MODULE_BUILD ? undefined : get().caps.commands;
   link.allow = commands ? allowOf(commands) : null;
   setAdapter(commands ? contractAdapter : null);
   // par: read again before a switch that needs it (SYST:PAR?), never at connect; a device serving scope and meter at
