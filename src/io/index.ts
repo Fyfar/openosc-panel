@@ -228,7 +228,9 @@ export async function connect(kind: LinkKind = 'usb', scope?: string) {
     if (kind === 'usb') await pickPort();
     else {
       wireless = await opener(kind, scope);
-      await openWireless(wireless);
+      // Just after a Disconnect the module takes a few seconds to accept a link again: a Reconnect keeps trying.
+      if (scope) await reopenWireless(10_000, true, () => false);
+      else await openWireless(wireless);
     }
     skipGranted = false;
     if (!(await askFw())) return await closeUnused();
