@@ -208,6 +208,17 @@ async function pickPort() {
   await openPort(await navigator.serial!.requestPort(all ? {} : { filters: [{ usbVendorId: VID }] }));
 }
 
+// What a failed connect() or Reconnect says.
+function connectFailed(e: unknown, kind: LinkKind, scope?: string) {
+    const m = errText(e);
+    if (/No port selected|cancelled the requestDevice/i.test(m)) return; // the user closed the browser's chooser
+    if (e instanceof Error && e.cause instanceof Refused) return fail(m); // the device itself, not the port
+	if (scope) console.warn('[openosc] reconnect:', m);
+	if (scope) return fail(t("Reconnect failed. Is the scope on and not connected to another device? If the pairing was removed, turn Bluetooth off and on in the meter."), 15000);
+    if (kind !== 'usb' || skipGranted) return fail(t('Connect failed: {error}.', { error: m }));
+    fail(t('Connect failed: {error}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.', { error: m }));
+}
+
 export async function connect(kind: LinkKind = 'usb', scope?: string) {
   if (kind === 'usb' && !navigator.serial) return fail(t('Web Serial is not available in this browser. Use Chrome, Edge or Firefox 151+.'));
   set({ link: 'connecting', error: null });
@@ -225,12 +236,7 @@ export async function connect(kind: LinkKind = 'usb', scope?: string) {
     set({ lastLink: kind });
   } catch (e) {
     set({ link: 'disconnected' });
-    const m = errText(e);
-    if (/No port selected|cancelled the requestDevice/i.test(m)) return; // the user closed the browser's chooser
-    if (e instanceof Error && e.cause instanceof Refused) return fail(m); // the device itself, not the port
-    if (scope) return fail(t("Reconnect failed: {error}. Check that the scope is on, its Wireless Module is awake and no Wi-Fi client is using it. If the pairing was removed, turn Bluetooth off and on in the meter's menu.", { error: m.replace(/\.$/, '') }));
-    if (kind !== 'usb' || skipGranted) return fail(t('Connect failed: {error}.', { error: m }));
-    fail(t('Connect failed: {error}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.', { error: m }));
+    connectFailed(e, kind, scope);
   }
 }
 
