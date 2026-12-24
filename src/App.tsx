@@ -361,6 +361,7 @@ function SwitchingOverlay({ reconnecting }: { reconnecting: boolean }) {
                 : t('{from} → {to} · over {link}, ~{s} s', { from: profile, to: profile === 'DS1052' ? 'XDM1041' : 'DS1052', link: LINK_LABEL[via], s: (SWITCH_MS / 1000).toFixed(1) })}
           </div>
         </div>
+        {reconnecting && <Btn onClick={() => void io.disconnect()}>{t('Stop')}</Btn>}
       </div>
     </div>
   );
