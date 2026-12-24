@@ -222,6 +222,7 @@ export async function connect(kind: LinkKind = 'usb', scope?: string) {
     skipGranted = false;
     if (!(await askFw())) return await closeUnused();
     await afterOpen();
+    set({ lastLink: kind });
   } catch (e) {
     set({ link: 'disconnected' });
     const m = errText(e);

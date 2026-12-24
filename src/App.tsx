@@ -463,7 +463,7 @@ function ConnectScreen() {
   const [place] = useState(here); // fixed for the page's life
   const links = linksAt(place);
   const choices = choicesAt(place);
-  const [kind, setKind] = useState<LinkKind | undefined>(choices[0]);
+  const [kind, setKind] = useState<LinkKind | undefined>(() => choices.find((c) => c === useDev.getState().lastLink) ?? choices[0]);
   const wsAddr = useDev((s) => s.wsAddr);
   // Wi-Fi only from the module's page, or at a typed address (another firmware's simulator or device)
   const away = kind === 'wifi' && !links.includes('wifi') && !wsAddr;
