@@ -228,6 +228,7 @@ export async function connect(kind: LinkKind = 'usb', scope?: string) {
     const m = errText(e);
     if (/No port selected|cancelled the requestDevice/i.test(m)) return; // the user closed the browser's chooser
     if (e instanceof Error && e.cause instanceof Refused) return fail(m); // the device itself, not the port
+    if (scope) return fail(t("Reconnect failed: {error}. Check that the scope is on, its Wireless Module is awake and no Wi-Fi client is using it. If the pairing was removed, turn Bluetooth off and on in the meter's menu.", { error: m.replace(/\.$/, '') }));
     if (kind !== 'usb' || skipGranted) return fail(t('Connect failed: {error}.', { error: m }));
     fail(t('Connect failed: {error}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.', { error: m }));
   }
@@ -257,8 +258,9 @@ async function opener(kind: 'wifi' | 'ble', scope?: string): Promise<() => Promi
     const typed = get().wsAddr, url = typed || wifiUrl();
     return () => wsPipe(url, !!typed);
   }
-  const device = bleDevices.get(scope ?? '') ?? (await pickBle());
-  if (scope && unheard.has(scope) && !(await heardBle(device))) throw new Error(t('the scope was not heard: is it on, and not connected elsewhere?'));
+  const device = scope ? bleDevices.get(scope) : await pickBle();
+  if (!device) throw new Error(t('the scope was not heard'));
+  if (scope && unheard.has(scope) && !(await heardBle(device))) throw new Error(t('the scope was not heard'));
   unheard.delete(device.id);
   rememberBle(device);
   return () => blePipe(device);
