@@ -10,7 +10,7 @@ import { modeOff } from '../caps/derive';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
-import { blePipe, knownBle, pickBle, wifiUrl, wsPipe } from '../transports';
+import { blePipe, pickBle, wifiUrl, wsPipe } from '../transports';
 import { useDev, type State } from '../store';
 import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, looping, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
 import { flushDec, leaveDecoder } from './decoder';
@@ -208,7 +208,7 @@ async function pickPort() {
   await openPort(await navigator.serial!.requestPort(all ? {} : { filters: [{ usbVendorId: VID }] }));
 }
 
-export async function connect(kind: LinkKind = 'usb') {
+export async function connect(kind: LinkKind = 'usb', scope?: string) {
   if (kind === 'usb' && !navigator.serial) return fail(t('Web Serial is not available in this browser. Use Chrome, Edge or Firefox 151+.'));
   set({ link: 'connecting', error: null });
   wireless = null;
@@ -216,7 +216,7 @@ export async function connect(kind: LinkKind = 'usb') {
   try {
     if (kind === 'usb') await pickPort();
     else {
-      wireless = await opener(kind);
+      wireless = await opener(kind, scope);
       await openWireless(wireless);
     }
     skipGranted = false;
@@ -232,14 +232,23 @@ export async function connect(kind: LinkKind = 'usb') {
   }
 }
 
-// Bluetooth asks for the device once (needs the click); the returned opener reconnects to it without asking.
-async function opener(kind: 'wifi' | 'ble'): Promise<() => Promise<Transport>> {
+// Scopes chosen on this page: their device objects stay usable without the chooser, in every browser.
+const bleDevices = new Map<string, BluetoothDevice>();
+
+function rememberBle(device: BluetoothDevice) {
+  bleDevices.set(device.id, device);
+  const scope = { id: device.id, name: device.name ?? 'OpenOSC' };
+  set({ bleScopes: [scope, ...get().bleScopes.filter((s) => s.id !== scope.id)] });
+}
+
+// scope: the id of a remembered one; without it Bluetooth asks (needs the click). The returned opener reconnects without asking.
+async function opener(kind: 'wifi' | 'ble', scope?: string): Promise<() => Promise<Transport>> {
   if (kind === 'wifi') {
     const typed = get().wsAddr, url = typed || wifiUrl();
     return () => wsPipe(url, !!typed);
   }
-  const device = (await knownBle()) ?? (await pickBle());
-  localStorage.setItem('openosc-panel.ble', device.id);
+  const device = bleDevices.get(scope ?? '') ?? (await pickBle());
+  rememberBle(device);
   return () => blePipe(device);
 }
 

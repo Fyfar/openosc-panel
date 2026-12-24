@@ -449,6 +449,15 @@ const LINK_ICON = { usb: Usb, ble: Bluetooth, wifi: Wifi } satisfies Record<Link
 const MODULE_PANEL = 'http://openosc.local/panel/';
 const PAGES_PANEL = 'https://fyfar.github.io/openosc-panel/';
 
+function KnownScopes({ busy }: { busy: boolean }) {
+  const scopes = useDev((s) => s.bleScopes);
+  return scopes.map((s) => (
+    <Btn key={s.id} tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => void io.connect('ble', s.id)} disabled={busy}>
+      <Bluetooth size={15} /> {t('Reconnect to {name}', { name: s.name })}
+    </Btn>
+  ));
+}
+
 function ConnectScreen() {
   const link = useDev((s) => s.link);
   const [place] = useState(here); // fixed for the page's life
@@ -459,6 +468,7 @@ function ConnectScreen() {
   // Wi-Fi only from the module's page, or at a typed address (another firmware's simulator or device)
   const away = kind === 'wifi' && !links.includes('wifi') && !wsAddr;
   const Icon = kind && LINK_ICON[kind];
+  const again = useDev((s) => s.bleScopes.length > 0) && kind === 'ble';
   return (
     <div className="flex min-h-dvh items-center justify-center p-4">
       <div className="w-full max-w-lg space-y-4">
@@ -488,10 +498,11 @@ function ConnectScreen() {
               <span>{rich(t("The USB port is <b>not isolated</b>. Probe ground is tied to your computer's ground. Never measure mains while the cable is connected."))}</span>
             </div>
           )}
+          {kind === 'ble' && <KnownScopes busy={link === 'connecting'} />}
           {kind && Icon && (
-            <Btn tone="accent" className="mt-5 w-full py-2.5 text-sm" onClick={() => (away ? location.assign(MODULE_PANEL) : void io.connect(kind))} disabled={link === 'connecting'}>
+            <Btn tone={again ? undefined : 'accent'} className={`${again ? 'mt-2' : 'mt-5'} w-full py-2.5 text-sm`} onClick={() => (away ? location.assign(MODULE_PANEL) : void io.connect(kind))} disabled={link === 'connecting'}>
               {link === 'connecting' ? <><Loader2 size={15} className="animate-spin" /> {t('Connecting…')}</>
-                : <><Icon size={15} /> {away ? t('Open the Wi-Fi panel') : t('Connect over {link}', { link: LINK_LABEL[kind] })}</>}
+                : <><Icon size={15} /> {again ? t('Choose another device…') : away ? t('Open the Wi-Fi panel') : t('Connect over {link}', { link: LINK_LABEL[kind] })}</>}
             </Btn>
           )}
           {!links.length && (
