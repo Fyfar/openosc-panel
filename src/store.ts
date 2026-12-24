@@ -85,6 +85,7 @@ export type State = {
   profile: Profile;
   via: LinkKind; // the link the session runs over (set when it opens)
   bleScopes: { id: string; name: string }[]; // scopes to reconnect to without the chooser, last used first
+  bleLast: string; // the id of the scope used last, saved (src/prefs.ts)
   voltWarn: VoltWarn | null; // the meter's Voltage warning settings (0.23 level); null: the fixed ones; fresh per link
   loopSet: LoopSet | null; // the meter's 4-20 mA loop settings, read while in the loop; null: unread; fresh per link
   loopNames: LoopNames | null; // the meter's preset and unit names for them; fresh per link
@@ -265,6 +266,7 @@ export const useDev = create<State>((set) => ({
   profile: 'DS1052',
   via: 'usb',
   bleScopes: [],
+  bleLast: '',
   voltWarn: null,
   loopSet: null,
   loopNames: null,

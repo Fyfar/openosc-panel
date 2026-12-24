@@ -10,7 +10,7 @@ import { modeOff } from '../caps/derive';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
-import { blePipe, pickBle, wifiUrl, wsPipe } from '../transports';
+import { allowedBle, blePipe, heardBle, pickBle, wifiUrl, wsPipe } from '../transports';
 import { useDev, type State } from '../store';
 import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, looping, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
 import { flushDec, leaveDecoder } from './decoder';
@@ -234,11 +234,20 @@ export async function connect(kind: LinkKind = 'usb', scope?: string) {
 
 // Scopes chosen on this page: their device objects stay usable without the chooser, in every browser.
 const bleDevices = new Map<string, BluetoothDevice>();
+const unheard = new Set<string>(); // listed by the browser after a reload, not seen yet
 
 function rememberBle(device: BluetoothDevice) {
   bleDevices.set(device.id, device);
   const scope = { id: device.id, name: device.name ?? 'OpenOSC' };
-  set({ bleScopes: [scope, ...get().bleScopes.filter((s) => s.id !== scope.id)] });
+  set({ bleLast: scope.id, bleScopes: [scope, ...get().bleScopes.filter((s) => s.id !== scope.id)] });
+}
+
+// After a reload: what the browser still allows, last used first. Only a list, nothing connects.
+export async function listBle() {
+  const devices = await allowedBle();
+  devices.sort((a, b) => Number(b.id === get().bleLast) - Number(a.id === get().bleLast));
+  for (const d of devices) if (!bleDevices.has(d.id)) { bleDevices.set(d.id, d); unheard.add(d.id); }
+  set({ bleScopes: devices.map((d) => ({ id: d.id, name: d.name ?? 'OpenOSC' })) });
 }
 
 // scope: the id of a remembered one; without it Bluetooth asks (needs the click). The returned opener reconnects without asking.
@@ -248,6 +257,8 @@ async function opener(kind: 'wifi' | 'ble', scope?: string): Promise<() => Promi
     return () => wsPipe(url, !!typed);
   }
   const device = bleDevices.get(scope ?? '') ?? (await pickBle());
+  if (scope && unheard.has(scope) && !(await heardBle(device))) throw new Error(t('the scope was not heard: is it on, and not connected elsewhere?'));
+  unheard.delete(device.id);
   rememberBle(device);
   return () => blePipe(device);
 }

@@ -124,14 +124,14 @@ const BLE_MIN_WRITE = 20; // the default ATT MTU (23) minus 3
 
 // Needs a user gesture; the device it returns can be reconnected later without one (blePipe).
 export const pickBle = () => navigator.bluetooth!.requestDevice({ filters: [{ services: [NUS] }] });
-// A scope the browser already allowed earlier: usable without the chooser (Chrome/Brave; not every browser has getDevices).
-// It must be seen advertising first, or connect() says "no longer in range"; if it is not heard within 3 s we give up.
-// The listening is stopped afterwards: left running, a second attempt in the same page hears nothing.
-export async function knownBle(): Promise<BluetoothDevice | null> {
-  const list = await navigator.bluetooth?.getDevices?.().catch(() => []);
-  const last = localStorage.getItem('openosc-panel.ble');
-  const device = list?.find((d) => d.id === last) ?? list?.[0];
-  if (!device?.watchAdvertisements) return device ?? null;
+
+// Scopes the browser still allows from earlier visits (Chrome/Brave with the Web Bluetooth flags; elsewhere none).
+export const allowedBle = async (): Promise<BluetoothDevice[]> => (await navigator.bluetooth?.getDevices?.().catch(() => [])) ?? [];
+
+// Such a device must be heard advertising first, or connect() says "no longer in range". The listening is
+// stopped afterwards: left running, a second attempt in the same page hears nothing.
+export async function heardBle(device: BluetoothDevice): Promise<boolean> {
+  if (!device.watchAdvertisements) return true;
   const stop = new AbortController();
   const heard = new Promise<boolean>((done) => {
     device.addEventListener('advertisementreceived', () => done(true), { once: true });
@@ -140,7 +140,7 @@ export async function knownBle(): Promise<BluetoothDevice | null> {
   await device.watchAdvertisements({ signal: stop.signal }).catch(() => {});
   const seen = await heard;
   stop.abort();
-  return seen ? device : null;
+  return seen;
 }
 // The module notifies only on an encrypted, authenticated link: the browser asks for the PIN the meter shows.
 export async function blePipe(device: BluetoothDevice): Promise<Transport> {
