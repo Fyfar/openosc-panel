@@ -1,13 +1,14 @@
 import { clsx } from 'clsx';
 import { Crosshair, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { measKindOff, measSources, shownMeasPicks, toggleMeasPick, useDevice } from './screens';
+import { measGroups, measSources, shownMeasPicks, toggleMeasPick, useDevice } from './screens';
+import { MeasIcon } from './measIcons';
 import { approxFreq, hasMarks, type MeasKey, type MeasStat } from '../meas';
 import { mathUnit } from '../frame';
 import { stdDev } from '../stats';
 import { fmtStable } from '../format';
 import * as io from '../io';
-import { MEAS_MAX, MEAS_PICKS, mathShown, set, useDev, type MeasPick, type State } from '../store';
+import { MEAS_MAX, mathShown, set, useDev, type MeasPick, type State } from '../store';
 import { MATH_COLOR } from './ScopeMath';
 import { CH_COLOR } from '../ui';
 import { N_, t } from '../i18n';
@@ -174,64 +175,69 @@ function StatCells({ spec, st, exp }: { spec: Spec; st?: MeasStat; exp: number }
   );
 }
 
-const KINDS = [...new Set(MEAS_PICKS.map((p) => split(p)[1]))];
-
-// Every readout of both channels with its current value; the ticked ones (at most MEAS_MAX) show
-// under the trace with statistics. Inside the plot area: the trace stays visible around it.
+// One source at a time (tabs; none with one input), its readouts as tiles by group with their current values. The picked
+// ones (at most MEAS_MAX) show under the trace with statistics. Inside the plot area: the trace stays visible around it.
 export function MeasPicker({ onClose }: { onClose: () => void }) {
   useFrameTick();
   const picks = useDev((st) => st.scopeMeas);
   const { on, m } = useSources();
   const dev = useDevice();
-  const srcs: Src[] = measSources(dev); // one input: no CH2 and MATH columns
+  const srcs: Src[] = measSources(dev);
   const shown = shownMeasPicks(dev, picks); // CH2/MATH picks of a two-input meter stay saved, unseen and uncounted
   const fcnt = useDev((st) => st.scopeStatus.fcnt);
   const full = shown.length >= MEAS_MAX;
+  const [src, setSrc] = useState<Src>(() => (!on[0] && on[1] && srcs.includes(1) ? 1 : 0));
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  const toggle = (p: MeasPick) => {
-    useDev.getState().set({ scopeMeas: toggleMeasPick(dev, picks, p) });
-  };
+  const color = srcColor(src);
   return (
     <div className="absolute inset-0 z-20 flex items-start justify-center overflow-auto bg-black/60 p-3" onClick={onClose}>
-      <div role="dialog" aria-label={t('Measurements')} className="rounded-lg border border-border bg-panel p-3" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-label={t('Measurements')} className="w-full max-w-2xl rounded-lg border border-border bg-panel p-3" onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-center justify-between gap-4">
           <h2 className="text-sm font-semibold">
-            {t('Measurements')} <span className={clsx('font-normal', full ? 'text-amber' : 'text-muted')}>· {shown.length}/{MEAS_MAX}{full && t(': untick one to add another')}</span>
+            {t('Measurements')} <span className={clsx('font-normal', full ? 'text-amber' : 'text-muted')}>· {shown.length}/{MEAS_MAX}{full && t(': remove one to add another')}</span>
           </h2>
           <button aria-label={t('Close')} onClick={onClose} className="text-muted hover:text-fg"><X size={16} /></button>
         </div>
-        <table className="font-mono text-xs">
-          <thead>
-            <tr><th />{srcs.map((i) => (
-              <th key={i} className="px-2 pb-1 text-left font-bold" style={{ color: srcColor(i) }}>{srcName(i)}{!on[i] && <span className="font-normal text-muted"> {t('(off)')}</span>}</th>
-            ))}</tr>
-          </thead>
-          <tbody>
-            {KINDS.map((k) => (
-              <tr key={k}>
-                {measKindOff(dev, MEAS_PICKS.includes(`0:${k}` as MeasPick)) // phase/delay: CH2 against CH1
-                  ? <td className="pr-2 text-muted opacity-40" title={measKindOff(dev, false)}>{t(SPECS[k].l)}</td>
-                  : <td className="pr-2 text-muted" title={hintText(SPECS[k].hint)}>{t(SPECS[k].l)}</td>}
-                {srcs.map((i) => {
-                  const p = `${i}:${k}` as MeasPick, picked = picks.includes(p);
-                  if (!MEAS_PICKS.includes(p)) return <td key={i} />; // phase/delay: CH2 against CH1, no CH1 box
-                  return (
-                    <td key={i} className="px-2">
-                      <label className={clsx('flex items-center gap-2', !picked && full && 'opacity-40')}>
-                        <input type="checkbox" checked={picked} disabled={!picked && full} onChange={() => toggle(p)} />
-                        <span className="w-[11ch] tabular-nums text-fg">{on[i] ? cell(specOf(i, k, m), current(i, k, fcnt)).text : '—'}</span>
-                      </label>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {srcs.length > 1 && (
+          <div role="tablist" className="mb-3 flex gap-1 border-b border-border">
+            {srcs.map((i) => {
+              const n = shown.filter((p) => split(p)[0] === i).length, active = i === src;
+              return (
+                <button key={i} role="tab" aria-selected={active} onClick={() => setSrc(i)}
+                  className={clsx('-mb-px flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-xs font-bold', !active && 'border-transparent opacity-70 hover:opacity-100')}
+                  style={{ color: srcColor(i), borderColor: active ? srcColor(i) : undefined }}>
+                  {i === 2 ? 'MATH' : srcName(i)}
+                  {!on[i] && <span className="font-normal text-muted">{t('(off)')}</span>}
+                  {n > 0 && <span className="rounded-full px-1.5 text-[10px] leading-4 text-canvas" style={{ background: srcColor(i) }}>{n}</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {measGroups(dev, src).map((g) => (
+          <section key={g.l} className="mb-2 last:mb-0">
+            <h3 className="mb-1 text-[11px] text-muted">{t(g.l)}</h3>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-1.5">
+              {g.tiles.map(({ k, p, off }) => {
+                const picked = picks.includes(p), dim = !!off || (!picked && full);
+                // aria-disabled, not disabled: a disabled button shows no tooltip in some browsers, and the reason is in it.
+                return (
+                  <button key={k} aria-pressed={picked} aria-disabled={dim} title={off ?? hintText(SPECS[k].hint)}
+                    onClick={() => !dim && useDev.getState().set({ scopeMeas: toggleMeasPick(dev, picks, p) })}
+                    className={clsx('flex min-h-11 flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left', dim ? 'cursor-default border-border opacity-40' : picked ? '' : 'border-border hover:border-muted')}
+                    style={picked ? { borderColor: color, background: `color-mix(in srgb, ${color} 15%, transparent)` } : undefined}>
+                    <span className="flex items-center gap-1.5 text-xs text-fg"><MeasIcon k={k} style={{ color: picked ? color : 'var(--color-muted)' }} />{t(SPECS[k].l)}</span>
+                    <span className="font-mono text-[11px] text-muted tabular-nums">{on[src] && !off ? cell(specOf(src, k, m), current(src, k, fcnt)).text : '—'}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))}
       </div>
     </div>
   );
