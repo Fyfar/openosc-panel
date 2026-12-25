@@ -992,5 +992,9 @@
   "Open Scope or Multimeter here to switch it back": "Відкрийте тут Осцилограф або Мультиметр, щоб повернути його",
   "Device shows {mode}": "Пристрій показує {mode}",
   "Timing": "Час",
-  "CH2 vs CH1": "CH2 відносно CH1"
+  "CH2 vs CH1": "CH2 відносно CH1",
+  "Choose another device…": "Вибрати інший пристрій…",
+  "Reconnect to {name}": "Перепідключитися до {name}",
+  "the scope was not heard": "осцилограф не знайдено",
+  "Reconnect failed. Is the scope on and not connected to another device? If the pairing was removed, turn Bluetooth off and on in the meter.": "Не вдалося перепідключитися. Осцилограф увімкнено і не підключено до іншого пристрою? Якщо сполучення видалено, вимкніть і знову увімкніть Bluetooth у приладі."
 }

@@ -992,5 +992,9 @@
   "Open Scope or Multimeter here to switch it back": "Apri qui Oscilloscopio o Multimetro per tornarci",
   "Device shows {mode}": "Il dispositivo mostra {mode}",
   "Timing": "Tempo",
-  "CH2 vs CH1": "CH2 rispetto a CH1"
+  "CH2 vs CH1": "CH2 rispetto a CH1",
+  "Choose another device…": "Scegli un altro dispositivo…",
+  "Reconnect to {name}": "Riconnetti a {name}",
+  "the scope was not heard": "l’oscilloscopio non è stato rilevato",
+  "Reconnect failed. Is the scope on and not connected to another device? If the pairing was removed, turn Bluetooth off and on in the meter.": "Riconnessione non riuscita. L’oscilloscopio è acceso e non collegato a un altro dispositivo? Se l’abbinamento è stato rimosso, spegni e riaccendi il Bluetooth sullo strumento."
 }
