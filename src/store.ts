@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { SIGNAL_NONE, WORKSPACES, type Persist, type ServoSpan, type Coupling, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Profile, type GenFunc, type Signal, type Slope, type TrigType, type VoltWarn, type TrigWhen, type Workspace, type Reduction } from './device';
 import { DEC_DEFAULTS, type Decoder, type DecSetup } from './decoder';
+import type { DecLogStatus } from './declog';
 import { emptyStats, type DmmStats } from './stats';
 import { IMP_R, type BodePt } from './bodeMath';
 import { NO_SAVED, type BodeKey, type BodeSaved } from './bodeRefs';
@@ -140,6 +141,8 @@ export type State = {
   fftMarkers: boolean;
   fftHarm: boolean; // the harmonics table under the spectrum
   decoder: Decoder | null; // null: not read yet on the Decoder workspace
+  decLog: DecLogStatus | null; // a running decoder log (io/declog.ts), null when none
+  decLogLast: { folder: string; names: string[] } | null; // where the last log went, until the next Start or reload
   xy: boolean; // the scope plots CH2 against CH1 (the meter itself stays Y-T); off on every load
   xyStyle: XyStyle;
   xyAxes: { x: XySrc; y: XySrc }; // what each X-Y axis plots (view-only, CH1/CH2 on every load)
@@ -228,8 +231,9 @@ export type State = {
 export type BodeRan = { start: number; stop: number; n: number; ppd: number | null };
 
 // Finished Bode results are kept (bodeSaved.ts): only a running sweep would be lost, or any result once storing failed.
+// A decoder log's open file lands on disk only when it is closed.
 export const unsavedData = (s: State) =>
-  s.dstats.n > 0 || s.bode.running || (s.bodeUnstored && (s.bode.points.length > 0 || s.bode.zPoints.length > 0));
+  s.dstats.n > 0 || s.decLog !== null || s.bode.running || (s.bodeUnstored && (s.bode.points.length > 0 || s.bode.zPoints.length > 0));
 
 // Why MATH can't be shown now, null when it can. MATH pairs both channels of one WAV:FRAM? acquisition (as X-Y):
 // slower records come per channel, two acquisitions while running.
@@ -308,6 +312,8 @@ export const useDev = create<State>((set) => ({
   fftMarkers: false,
   fftHarm: false,
   decoder: null,
+  decLog: null,
+  decLogLast: null,
   xy: false,
   xyStyle: 'dots',
   xyAxes: { x: 'CH1', y: 'CH2' },

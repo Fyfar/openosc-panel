@@ -6,9 +6,10 @@ import { Download, Keyboard } from 'lucide-react';
 import { useState } from 'react';
 import { DEC_FIELDS, DEC_GROUPS, decDetails, decFields, decMatch, decProtocol, decRefusal, sbusChannels, ws2812Led, type DecField, type DecKey, type DecRes } from '../decoder';
 import { decFieldOptions, decoderOffText, decoderSetup, decProtocolChoices, useDevice, type Device } from './screens';
-import { fmtTime, parseSI } from '../format';
+import { fmtDuration, fmtTime, parseSI } from '../format';
 import * as io from '../io';
 import { useDev, type State } from '../store';
+import type { DecLogStatus } from '../declog';
 import { Btn, CH_COLOR, Panel, Refusal, Row, Seg, Select, SIDE, SiField, SPLIT, Toggle, useToast } from '../ui';
 import { CAPTURE_KEYS_HELP, CaptureButtons, ChannelSwitch, Coupling, HorizontalFold, TriggerFold, useScopeKeys } from './ScopeCapture';
 import { N_, t } from '../i18n';
@@ -27,6 +28,7 @@ export function ScopeDecoder() {
         </div>
         {connected ? <>
           <Setup />
+          <Log />
           {/* A later lane (events on a time axis, high/low edges) goes here, between the setup and the table. */}
           <Events />
         </> : <Panel title={t('Decoder')}><p className="text-sm text-muted">{t('Not connected: connect a meter to read its decoder.')}</p></Panel>}
@@ -121,6 +123,54 @@ function Settings() {
       })}
       <Refusal text={note} className="text-xs sm:col-span-2" />
     </div>
+  );
+}
+
+// The decoder log (io/declog.ts): hourly pcapng files in a picked folder, desktop Chrome/Edge only. The rules
+// stand in for safeguards: a hidden or closed tab, or a sleeping PC, is the user's to avoid.
+function Log() {
+  const on = useDev((s) => s.decoder?.on ?? false), prot = useDev((s) => s.dec.prot), st = useDev((s) => s.decLog), last = useDev((s) => s.decLogLast);
+  const [fdl, setFdl] = useState(false);
+  if (!on || prot === 'OFF') return null;
+  const can = io.canLog(), uartLike = io.FDL_PROTOCOLS.includes(prot);
+  return (
+    <Panel
+      title={t('Log')}
+      right={st
+        ? <Btn tone="danger" onClick={() => void io.stopDecLog()}>{t('Stop')}</Btn>
+        : <Btn tone="accent" disabled={!can} title={can ? t('Pick a folder: the log is written there as one pcapng file an hour') : t('Logging needs desktop Chrome or Edge (writing files to a folder)')}
+            onClick={() => void io.startDecLog(fdl && uartLike)}>{t('Start log')}</Btn>}
+    >
+      <div className="space-y-2 text-xs">
+        {uartLike && <Toggle on={st ? st.fdl : fdl} disabled={!!st} onChange={setFdl} label={t('PROFIBUS telegrams (split and check FDL frames)')} />}
+        {st && <LogStatus st={st} />}
+        {(st ?? last) && <Where folder={(st ?? last)!.folder} names={(st ?? last)!.names} running={!!st} />}
+        <p className="text-muted">{t('For a long log: keep this tab open and in front on the Decoder, turn off PC sleep, prefer USB, and press Stop before closing the tab (the open hour is written only then).')}</p>
+      </div>
+    </Panel>
+  );
+}
+
+function LogStatus({ st }: { st: DecLogStatus }) {
+  const cover = st.spanUs > 0 ? `${((100 * st.coveredUs) / st.spanUs).toFixed(1)} %` : '—';
+  return (
+    <p className="font-mono tabular-nums">
+      {fmtDuration((Date.now() - st.startedAt) / 1000)} · {t('coverage {pct}', { pct: cover })} · {t('{n} packets', { n: st.packets })}
+      {st.flagged > 0 && <span className="text-amber"> · {t('{n} flagged', { n: st.flagged })}</span>}
+      {' '}· {t('{n} gaps', { n: st.gaps })}{st.dropped > 0 && <span className="text-amber"> · {t('{n} dropped', { n: st.dropped })}</span>}
+      {' '}· {t('{n} files, {mb} MB', { n: st.names.length, mb: (st.bytes / 1e6).toFixed(1) })}
+    </p>
+  );
+}
+
+// The browser gives the page the picked folder's name only, never its full path.
+function Where({ folder, names, running }: { folder: string; names: string[]; running: boolean }) {
+  const files = names.length > 2 ? `${names[0]} … ${names[names.length - 1]}` : names.join(', ');
+  return (
+    <p className="break-all">
+      {running ? t('Writing to the folder "{folder}" you picked', { folder }) : t('Last log saved in the folder "{folder}" you picked', { folder })}
+      {files && <>: <span className="font-mono">{files}</span></>}
+    </p>
   );
 }
 

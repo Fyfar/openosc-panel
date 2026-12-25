@@ -188,6 +188,10 @@ export function ws2812Led(e: DecEvent) {
 export const sbusChannels = (e: DecEvent) =>
   e.kind === 'sbus_frame' && /^[0-9A-F]{4}( [0-9A-F]{4})*$/i.test(e.hex) ? e.hex.split(' ').map((h) => parseInt(h, 16)).join(' ') : null;
 
+// One DEC:DATA? CSV line's cells: only data_ascii is quoted (RFC 4180 doubled quotes).
+const CELL = /("(?:[^"]|"")*"|[^,]*)(?:,|$)/g;
+export const csvCells = (line: string) => Array.from(line.matchAll(CELL), ([, c]) => (c.startsWith('"') ? c.slice(1, -1).replaceAll('""', '"') : c));
+
 export const decDetails = (extra: Record<string, string>) => Object.entries(extra).map(([k, v]) => `${k}=${v}`).join(' ');
 
 // The table filter: `text` in any shown cell (start time aside), case ignored; `flagged`: only rows with flags.
