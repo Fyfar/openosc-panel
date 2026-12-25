@@ -210,13 +210,13 @@ async function pickPort() {
 
 // What a failed connect() or Reconnect says.
 function connectFailed(e: unknown, kind: LinkKind, scope?: string) {
-    const m = errText(e);
-    if (/No port selected|cancelled the requestDevice/i.test(m)) return; // the user closed the browser's chooser
-    if (e instanceof Error && e.cause instanceof Refused) return fail(m); // the device itself, not the port
-	if (scope) console.warn('[openosc] reconnect:', m);
-	if (scope) return fail(t("Reconnect failed. Is the scope on and not connected to another device? If the pairing was removed, turn Bluetooth off and on in the meter."), 15000);
-    if (kind !== 'usb' || skipGranted) return fail(t('Connect failed: {error}.', { error: m }));
-    fail(t('Connect failed: {error}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.', { error: m }));
+  const m = errText(e);
+  if (/No port selected|cancelled the requestDevice/i.test(m)) return; // the user closed the browser's chooser
+  if (e instanceof Error && e.cause instanceof Refused) return fail(m); // the device itself, not the port
+  if (scope) console.warn('[openosc] reconnect:', m);
+  if (scope) return fail(t("Reconnect failed. Is the scope on and not connected to another device? If the pairing was removed, turn Bluetooth off and on in the meter."), 15000);
+  if (kind !== 'usb' || skipGranted) return fail(t('Connect failed: {error}.', { error: m }));
+  fail(t('Connect failed: {error}. On Linux add yourself to the dialout group; check Settings → Files & USB on the device.', { error: m }));
 }
 
 export async function connect(kind: LinkKind = 'usb', scope?: string) {
