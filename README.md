@@ -1,7 +1,7 @@
 # OpenOSC Panel
 
 **Your ZOYI ZT703S, ZT702S or ZT706S on OpenOSC firmware, driven from the browser.** Oscilloscope, signal
-generator, Bode plotter and multimeter on a big screen, over USB or Wi-Fi, in eight languages. No
+generator, Bode plotter and multimeter on a big screen, over USB, Wi-Fi or Bluetooth, in eight languages. No
 drivers, no install, no backend. Your data never leaves your machine.
 
 [![Build](https://img.shields.io/github/actions/workflow/status/Fyfar/openosc-panel/ci.yml?branch=main&label=build)](https://github.com/Fyfar/openosc-panel/actions/workflows/ci.yml)
@@ -45,6 +45,7 @@ OpenOSC 0.23.7 or newer the status bar shows the signal level and warns you when
 **Over Bluetooth** use Chrome or Edge and **OpenOSC 0.23.20 or newer** on the meter and the Wireless
 Module; older module firmware answers only the first connection after pairing. On iPhone and iPad
 open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy** browser (Safari has no Bluetooth).
+After a Disconnect, **Reconnect** takes you back to the same meter without the device list.
 
 > [!NOTE]
 > Wireless is slower and less precise than USB because of the protocol's limits. Expect roughly
@@ -60,14 +61,18 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
 - **Your measurements are safe.** After a page reload, a tab or browser crash or a power cut, the
   panel offers to restore the recording and you carry on logging.
 - **Start and stop logging on the reading itself**: log only while a current is above or a
-  voltage below a value you set, once or every time it happens. No need to watch the meter.
-- Trend chart, histogram and statistics describe exactly the readings you logged; one click
-  exports them as CSV.
+  voltage below a value you set, once or every time it happens. The levels show on the chart, each run
+  counts as a lap, and a beep tells you when logging starts and stops.
+- Trend chart you can zoom, histogram and statistics describe exactly the readings you logged; one
+  click exports them as CSV.
 - **Battery capacity and drain tests**: a DC current log counts the charge in mAh / Ah, by the
   same rule as the meter's own counter.
 - **Pass/Fail testing of parts**: check resistors, diodes and capacitors against a reference and a
   tolerance, with an optional beep. Each part becomes a row, the batch gets its yield and
   statistics, and the list exports as CSV.
+- **4-20 mA current loop** (OpenOSC 0.23.30 or newer): the loop as a percentage or in your own units
+  (°C, psi, ppm and so on), with open-loop and NAMUR fault states.
+- **AC level in dB**: dBm at 50 or 600 Ω, dBu, dBV, or relative to a reference you set.
 - **Thermocouple types B, E, J, N, R, S and T**, besides type K. On OpenOSC 0.22.12 or newer the
   meter converts them itself; on older firmware the panel converts the meter's millivolts
   (NIST ITS-90) with a cold-junction temperature you enter.
@@ -76,18 +81,20 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
 
 ### Oscilloscope
 
-- **Up to 8 readouts of your choice** out of 15 (frequency, Vpp, RMS, duty, pulse widths and more),
-  each with min, max, mean and σ. They come from the device's own measurements, and the hardware
-  frequency counter runs on each channel.
+- **Up to 8 readouts of your choice** out of 19 (frequency, Vpp, RMS, duty, pulse widths and more),
+  each with min, max, mean and σ, from the device's own measurements. Tap a readout to see on the trace
+  where it was measured.
 - **An FFT you can measure on:** peak frequency and level, two markers for differences, and plain
   notes on the panel when a spectrum can't be trusted.
 - **Catch glitches and bad pulses** with Pulse width, Runt and Rise/fall triggers: set the
   polarity, the levels and a time limit like `50us` (OpenOSC 0.21.19 or newer).
-- **Protocol decoder:** pick the protocol and its settings in the panel's Decoder workspace (UART,
-  I²C, SPI, CAN and CAN FD, LIN, RS-232, RS-485/422, DMX512, and from OpenOSC 0.23.7 also 1-Wire,
-  Modbus RTU, WS2812, IR and MDIO). Every decoded event lands in a table you can filter (WS2812 LEDs
-  show their number and colour), and you can save the meter's own CSV. Needs OpenOSC 0.22.12 or newer; on older firmware you set the decoder up
-  on the meter and the panel shows its results.
+- **Protocol decoder:** set up 23 protocols from the panel (OpenOSC 0.22.12 or newer): UART, RS-232, RS-485,
+  I²C, SPI, 1-Wire, CAN and CAN FD, LIN, Modbus RTU, DMX512, SBUS, CRSF, DShot, MAVLink, SWD, WS2812, IR and
+  more. Newer ones need newer firmware. Events land in a table you can filter and save as CSV, with readable
+  values (`addr 1 fn 03 Read Holding Registers`, LED colours, RC channels) or as plain text.
+- **Decoder log:** record decoded events for hours into pcapng files, one per hour, to line up with a Wireshark
+  capture. The meter can't capture while it decodes, so gaps are marked. Desktop Chrome or Edge.
+- **MATH:** add, subtract, multiply or divide the channels, or take the integral, derivative or moving average of one.
 - **Step back through the last 100 frames** while stopped, with readouts and MATH for each, or keep old
   traces fading on screen with persistence, as on the meter.
 - **Two reference traces:** freeze the trace on screen, or load a CSV you exported earlier, and
@@ -99,18 +106,14 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
   newer): Peak keeps every glitch, HD mean draws a clean, thin trace of a noisy signal, and Auto picks
   between them as the meter does. HD mean is best over USB; over Wi-Fi it updates a few times a second.
 - **Guided scope calibration** (More → Scope calibration, OpenOSC 0.23.28 or newer): runs the meter's own
-  gain calibration one channel and range at a time, and its hardware zero, with the error before and after
-  and what the meter has stored for each range.
+  gain and zero calibration step by step, with the error before and after.
 - **Smooth fast traces:** when samples are wider apart than a pixel, the trace is drawn with Sinc as
   on the meter, or Spline or Linear if you prefer (Acquisition → Interpolation).
-- **XY mode:** plot CH2 against CH1 for Lissajous figures, component curves or vector art. Anything with
-  two analog outputs can draw on it, like a clock face from an ESP32 driving its two DACs into CH1 and CH2.
-  Dots or lines; needs both channels on and OpenOSC 0.21.9 or newer. Each axis can show CH1, CH2 or MATH,
-  and hovering (or tapping) the curve reads its values there.
+- **XY mode:** plot CH2 against CH1 for Lissajous figures, component curves or vector art, like a clock face
+  drawn by an ESP32's two DACs. Hover or tap the curve to read its values (OpenOSC 0.21.9 or newer).
 - **Curve tracer:** one click turns XY into a component tester. With a resistor between CH1 and CH2, the
-  generator sweeps a diode, LED or resistor and the panel plots its current against its voltage, with
-  V ÷ I at any point. The bare generator is enough (about 0–2.6 V on the ZT703S); an external amplifier is
-  optional for larger sweeps. MATH ÷ R also turns CH1−CH2 into a current in Y-T.
+  generator sweeps a diode, LED or resistor and the panel plots its current against its voltage. The bare
+  generator is enough (about 0–2.6 V on the ZT703S).
 - **Keyboard shortcuts**, so your hands can stay on the probes: Space Run/Stop, S Single, ←/→ time/div,
   ↑/↓ volts/div, 1/2 pick the channel the arrows change. The keyboard icon on the scope lists them.
 
@@ -124,7 +127,9 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
 - **The same results as the device's own Bode:** peak or notch, both −3 dB corners and the
   bandwidth, gain and phase margin, and the roll-off in dB per decade.
 - **A and B cursors** that snap to measured points and read frequency, gain and phase at each, plus
-  the difference between them. Hover for any point, drag to zoom, export every point as CSV.
+  the difference between them. Hover for any point, drag to zoom, export as CSV or PNG.
+- **Compare sweeps:** keep up to two as references under the live one, or subtract one to take your cables
+  and probes out of the result. References and your last sweep survive a reload.
 - **Impedance analyzer:** with a known resistor in series, the same sweep measures a capacitor, inductor or
   resistor: |Z| and phase, ESR, C with D or L with Q, and the series resonance. It suggests a better resistor
   when yours is far off, and shows low losses as limits rather than made-up values.
@@ -138,6 +143,9 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
 - **Arbitrary waveforms (AWG):** build a table from a CSV file, a preset (sinc, exponential decay,
   staircase, noise, a heartbeat and more) or a scope trace, preview it, upload it and set its sample
   rate (OpenOSC 0.22.12 or newer, ZT703S and ZT706S).
+- **Test signals for the decoder:** play your own UART text, an SBUS frame or an IR remote code into a scope
+  channel. SBUS needs the ZT703S.
+- **Servo tester:** set the pulse width or the angle of an RC servo.
 - For fun, Heart, Duck and Shark presets draw filled pictures on the scope:
 
   ![The Duck, Shark and Heart AWG presets drawn on the scope](./images/awg-art.png)
@@ -160,7 +168,8 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
 - **Your firmware stays untouched.** The panel never uploads firmware or restarts the device into
   Recovery, and refuses those commands in any spelling, from the console or from a script or AI
   agent driving the panel, so nobody can brick a device by accident.
-- Dark and light colour themes. By default the panel follows your system's setting.
+- Dark and light colour themes, and a choice of font for the multimeter's digits. By default the panel follows
+  your system's setting.
 - **Languages:** English, German, Spanish, French, Italian, Russian, Ukrainian and Simplified
   Chinese (globe button next to the theme button; the browser's language is the default). The text
   of commands (SCPI), units, file exports and the device-style readouts stay English. On the
@@ -183,7 +192,8 @@ open the [live app](https://fyfar.github.io/openosc-panel/) in the free **Bluefy
   short glitches stay visible on long captures, and the measurements come from the device
   itself. 0.22.12 speeds up the scope again and lets you set up the decoder from the panel.
   0.23.7 adds more decoder protocols and the Wi-Fi signal level. 0.23.28 adds scope calibration and HD
-  mean, 0.23.30 faster and more precise Bode sweeps.
+  mean, 0.23.30 faster and more precise Bode sweeps and the current loop, 0.24 the newest decoders (SWD, I³C,
+  SMBus, DCF77 and more).
 - On the device: USB on in *Settings → Files & USB*, and performance profile 200/100 (faster
   profiles switch USB off).
 - **USB:** Chrome, Edge, Opera or Firefox 151+ on desktop. Safari and iOS have no Web Serial.
@@ -216,7 +226,7 @@ The stock firmware has no remote control, so the panel can't connect to it. Two 
 - The panel remembers its own view settings between visits: colour theme, scope cursors, trace
   interpolation and open sidebar sections, FFT window/scale/span, the Bode range and points, and the multimeter chart's time
   window and manual Y range. The device's settings stay on the device. The multimeter recording is
-  saved too; scope captures and Bode results start fresh.
+  saved too, and so are your last Bode sweep and its references. Scope captures start fresh.
 - Each online launch loads the latest version. If a new one comes out while the panel is open,
   it asks first (**Update** / **Later**) and never reloads on its own, so an unsaved log is safe.
 - One device, one tab: the serial port is exclusive.
@@ -247,6 +257,9 @@ On GitHub: fork the repo, set *Settings → Pages → Source* to **GitHub Action
 
 Issues and pull requests are welcome, ZT702S and ZT706S reports most of all. Before sending code, run
 `npm run build`, `npm run check` and `npx fallow`.
+
+Writing firmware for another device? [COMMANDS.md](./COMMANDS.md) (a draft) lists what it has to answer to work
+with the panel.
 
 ## Support
 
