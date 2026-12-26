@@ -11,6 +11,7 @@ import { isPairOp, perROp, type Interp, type MathOp, type MathSet, type XySrc } 
 import { N_, t } from './i18n';
 import type { TcType } from './thermocouple';
 import { CAL_NONE, type CalView } from './cal';
+import { PATTERN_DEFAULT, type Pattern } from './arbPatterns';
 import type { Caps } from './caps';
 import { msgText, noDevice } from './caps';
 import { derivedOff } from './caps/derive';
@@ -121,7 +122,8 @@ export type State = {
   // switches: from/preset/trace are the choices it was built from.
   arb: {
     source: 'NONE' | 'FILE' | 'REM'; points: number; loaded: Uint16Array | null; pending: Uint16Array | null;
-    low: number; high: number; count: number; from: 'csv' | 'preset' | 'trace'; preset: string; trace: string;
+    low: number; high: number; count: number; from: 'csv' | 'preset' | 'trace' | 'pattern'; preset: string; trace: string;
+    pattern: Pattern; pendingRate: number | null; // a pattern's own rate, sent with its upload in place of gen.arbRate
   };
   trendWin: number;
   // DMM readout's dB level in AC V/mV (panel-computed, kept) and dB rel's reference in volts (session only).
@@ -296,7 +298,7 @@ export const useDev = create<State>((set) => ({
   scopeMark: null,
   workspace: {},
   test: { refs: {}, rows: [], captured: 0, dropped: 0, sound: false, phase: 'none' },
-  arb: { source: 'NONE', points: 0, loaded: null, pending: null, low: 0, high: 4095, count: 200, from: 'preset', preset: 'sine', trace: 'r0' },
+  arb: { source: 'NONE', points: 0, loaded: null, pending: null, low: 0, high: 4095, count: 200, from: 'preset', preset: 'sine', trace: 'r0', pattern: PATTERN_DEFAULT, pendingRate: null },
   trendWin: 60,
   dmmDb: 'dBm50',
   dmmFont: 'MONO',

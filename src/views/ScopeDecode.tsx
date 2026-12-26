@@ -4,7 +4,7 @@
 import { clsx } from 'clsx';
 import { Download, Keyboard } from 'lucide-react';
 import { useState } from 'react';
-import { DEC_FIELDS, DEC_GROUPS, decDetails, decFields, decMatch, decProtocol, decRefusal, sbusChannels, ws2812Led, type DecField, type DecKey, type DecRes } from '../decoder';
+import { DEC_FIELDS, DEC_GROUPS, decDetails, decFields, decMatch, decProtocol, decRefusal, eventValue, asciiText, ws2812Led, type DecEvent, type DecField, type DecKey, type DecRes } from '../decoder';
 import { decFieldOptions, decoderOffText, decoderSetup, decProtocolChoices, useDevice, type Device } from './screens';
 import { fmtDuration, fmtTime, parseSI } from '../format';
 import * as io from '../io';
@@ -204,18 +204,68 @@ function EventsTitle({ r, shown, total }: { r: DecRes | null | undefined; shown:
   return <>{t('Events')}{r && <span className="ml-2 font-mono text-xs font-normal text-muted">{r.protocol} · {n}{counts && <span className="text-amber"> · {counts}</span>}</span>}</>;
 }
 
+function EventRow({ e, i, prev, ids, more }: { e: DecEvent; i: number; prev: DecEvent | undefined; ids: boolean; more: boolean }) {
+  const ws = ws2812Led(e), value = eventValue(e), dt = e.start - (prev?.start ?? NaN);
+  return (
+    <tr className="border-t border-border/50">
+      <td className="pr-3 text-muted">{i}</td>
+      <td className="whitespace-nowrap pr-3">{Number.isFinite(e.start) ? fmtTime(e.start) : ''}</td>
+      <td className="whitespace-nowrap pr-3 text-muted">{Number.isFinite(dt) ? fmtTime(dt) : ''}</td>
+      <td className="pr-3">{e.kind}</td>
+      {ids && <td className="pr-3" title={ws ? t('LED number') : undefined}>{ws ? ws.led : e.id}</td>}
+      {ws ? (
+        <td className="whitespace-nowrap pr-3" title={t('G R B as sent: {hex}', { hex: e.hex })}>
+          <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm border border-border align-[-1px]" style={{ background: ws.rgb }} />{ws.rgb}
+        </td>
+      ) : <td className={clsx('pr-3', (value ?? e.hex).length > HEX_LINE ? 'min-w-[47ch]' : 'whitespace-nowrap')} title={value !== null ? t('As sent: {hex}', { hex: e.hex }) : undefined}>{value ?? e.hex}</td>}
+      <td className="whitespace-pre pr-3">{e.ascii}</td>
+      <td className="pr-3 text-amber">{e.flags}</td>
+      {more && <td className="text-muted">{decDetails(e.extra)}</td>}
+    </tr>
+  );
+}
+
+function EventTable({ rows, events }: { rows: Rows; events: DecEvent[] }) {
+  const ids = events.some((e) => e.id); // I2C address, CAN ID, Modbus address…: only when there are any
+  const more = events.some((e) => Object.keys(e.extra).length);
+  return (
+    <div className="max-h-96 overflow-auto">
+      <table className="font-mono text-xs">
+        <thead className="sticky top-0 bg-panel text-left text-muted">
+          <tr>
+            <th className="pr-3 font-normal">#</th><th className="pr-3 font-normal">{t('Start')}</th><th className="pr-3 font-normal">Δt</th><th className="pr-3 font-normal">{t('Kind')}</th>
+            {ids && <th className="pr-3 font-normal">ID</th>}<th className="pr-3 font-normal">Hex</th><th className="pr-3 font-normal">ASCII</th>
+            <th className="pr-3 font-normal">{t('Flags')}</th>{more && <th className="font-normal">{t('Details')}</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([e, i]) => <EventRow key={i} e={e} i={i} prev={events[i - 1]} ids={ids} more={more} />)}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+type Rows = (readonly [DecEvent, number])[];
+function EventList({ rows, events, asText }: { rows: Rows; events: DecEvent[]; asText: boolean }) {
+  if (!rows.length) return <p className="text-sm text-muted">{t('No event matches the filter.')}</p>;
+  if (!asText) return <EventTable rows={rows} events={events} />;
+  // One click selects it all (select-all): navigator.clipboard doesn't exist on the module's http page.
+  return <pre className="max-h-96 select-all overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-canvas p-2 font-mono text-xs">{asciiText(rows.map(([e]) => e.ascii))}</pre>;
+}
+
 function Events() {
   const d = useDev((s) => s.decoder);
   const dev = useDevice(), setup = decoderSetup(dev);
   const [text, setText] = useState('');
   const [flagged, setFlagged] = useState(false);
+  const [asText, setAsText] = useState(false);
   if (setup && !d?.on) return null; // the protocol list says it
   const r = d?.res, msg = message(d, dev), events = d?.table?.events ?? [];
-  const ids = events.some((e) => e.id); // I2C address, CAN ID, Modbus address…: only when there are any
-  const more = events.some((e) => Object.keys(e.extra).length);
   const filtering = flagged || text.trim() !== '';
   // ≤ 512 events: filtering on each render is cheap. The index is the result's, so a row keeps its number.
   const rows = events.map((e, i) => [e, i] as const).filter(([e]) => decMatch(e, text, flagged));
+  const ascii = events.some((e) => e.ascii), textView = ascii && asText;
   return (
     <Panel
       title={<EventsTitle r={r} shown={filtering ? rows.length : null} total={events.length} />}
@@ -232,38 +282,9 @@ function Events() {
             className="w-64 rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-fg"
           />
           <Toggle on={flagged} onChange={setFlagged} label={t('Flagged only')} />
+          {ascii && <Seg size="xs" value={textView ? 'text' : 'table'} options={[{ id: 'table', label: t('Table') }, { id: 'text', label: t('Text') }]} onChange={(v) => setAsText(v === 'text')} />}
         </div>
-        {!rows.length ? <p className="text-sm text-muted">{t('No event matches the filter.')}</p> : (
-        <div className="max-h-96 overflow-auto">
-          <table className="font-mono text-xs">
-            <thead className="sticky top-0 bg-panel text-left text-muted">
-              <tr>
-                <th className="pr-3 font-normal">#</th><th className="pr-3 font-normal">{t('Start')}</th><th className="pr-3 font-normal">{t('Kind')}</th>
-                {ids && <th className="pr-3 font-normal">ID</th>}<th className="pr-3 font-normal">Hex</th><th className="pr-3 font-normal">ASCII</th>
-                <th className="pr-3 font-normal">{t('Flags')}</th>{more && <th className="font-normal">{t('Details')}</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(([e, i]) => { const ws = ws2812Led(e), sbus = sbusChannels(e); return (
-                <tr key={i} className="border-t border-border/50">
-                  <td className="pr-3 text-muted">{i}</td>
-                  <td className="whitespace-nowrap pr-3">{Number.isFinite(e.start) ? fmtTime(e.start) : ''}</td>
-                  <td className="pr-3">{e.kind}</td>
-                  {ids && <td className="pr-3" title={ws ? t('LED number') : undefined}>{ws ? ws.led : e.id}</td>}
-                  {ws ? (
-                    <td className="whitespace-nowrap pr-3" title={t('G R B as sent: {hex}', { hex: e.hex })}>
-                      <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm border border-border align-[-1px]" style={{ background: ws.rgb }} />{ws.rgb}
-                    </td>
-                  ) : <td className={clsx('pr-3', e.hex.length > HEX_LINE ? 'min-w-[47ch]' : 'whitespace-nowrap')} title={sbus ? `Channels 1–16 in decimal; as sent: ${e.hex}` : undefined}>{sbus ?? e.hex}</td>}
-                  <td className="whitespace-pre pr-3">{e.ascii}</td>
-                  <td className="pr-3 text-amber">{e.flags}</td>
-                  {more && <td className="text-muted">{decDetails(e.extra)}</td>}
-                </tr>
-              ); })}
-            </tbody>
-          </table>
-        </div>
-        )}
+        <EventList rows={rows} events={events} asText={textView} />
       </>}
     </Panel>
   );
