@@ -3,6 +3,7 @@
 import { bodeEta, bodeMaxHz, dmmFormatter, genHalvesScope, TRIG_TYPES, type DmmFunc, type LinkKind, type Mode, type Shape, type Workspace } from '../device';
 import { fmtHz } from '../format';
 import { decOptions, decProtocols, type DecField } from '../decoder';
+import type { IrFormat } from '../arbPatterns';
 import { N_, t } from '../i18n';
 import { MEAS_MAX, MEAS_PICKS, useDev, type MeasPick, type State } from '../store';
 import { allowOf, msgText, need, NOT_REPORTED, type Caps, type Feature } from '../caps';
@@ -102,6 +103,8 @@ export const fixedLevelLabel = (d: Device) => msgText(gen(d).fixedLabel ?? undef
 export const fixedLevelNote = (d: Device) => msgText(gen(d).fixedNote ?? undefined);
 export const arbLimits = (d: Device) => d.gen?.arb ?? null;
 export const arbNote = (d: Device) => msgText(gen(d).arbNote ?? undefined) ?? null;
+// Decoder test patterns: RC-5 and RC-6 need a decoder that reads them.
+export const irFormats = (d: Device): IrFormat[] => (d.decoder?.irRc ? ['NEC', 'RC5', 'RC6'] : ['NEC']);
 
 // Bode
 export const bodeSineMax = (d: Device, amp: number) => bodeMaxHz(gen(d), amp);

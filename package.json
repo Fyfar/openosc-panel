@@ -54,7 +54,9 @@
     "check:screens": "node --import ./scripts/ts-resolve.mjs scripts/check-screens.mts",
     "check:trace": "node --import ./scripts/ts-resolve.mjs scripts/check-trace.mts",
     "check:caps": "node --import ./scripts/ts-resolve.mjs scripts/check-caps.mts",
-    "check:contract": "node --import ./scripts/ts-resolve.mjs scripts/check-contract.mts"
+    "check:contract": "node --import ./scripts/ts-resolve.mjs scripts/check-contract.mts",
+    "check:arb": "node --import ./scripts/ts-resolve.mjs scripts/check-arb-patterns.mts",
+    "check:decvalues": "node --import ./scripts/ts-resolve.mjs scripts/check-decoder-values.mts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
