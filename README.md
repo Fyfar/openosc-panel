@@ -15,9 +15,10 @@ drivers, no install, no backend. Your data never leaves your machine.
 ### **[Open the app →](https://fyfar.github.io/openosc-panel/)** · [User guide →](https://github.com/Fyfar/openosc-panel/wiki)
 
 > [!IMPORTANT]
-> This panel works **only with the [OpenOSC](https://github.com/bve/OpenOSC) firmware**. The
+> This panel is made for the **[OpenOSC](https://github.com/bve/OpenOSC) firmware**. The
 > stock ZOYI firmware has no remote control over USB. Still on stock firmware? See
-> [below](#stock-firmware).
+> [below](#stock-firmware). Hantek 2C42, 2C72, 2D42 and 2D72 scopes work too, with
+> [their own open firmware](#hantek-scopes).
 
 ## How to run it
 
@@ -205,6 +206,16 @@ After a Disconnect, **Reconnect** takes you back to the same meter without the d
 > **The USB port is not isolated.** Probe ground is tied to your computer's ground. Never
 > measure mains while the cable is in.
 
+## Hantek scopes
+
+The Hantek **2C42, 2C72, 2D42 and 2D72** work with the panel when they run
+[hantek2xx2-fw](https://github.com/anarsoul/hantek2xx2-fw), an open firmware by anarsoul. Hantek's stock firmware
+doesn't work. Turn on **Show all serial ports (other firmware)** on the connect screen, then connect over USB.
+
+You get the scope, FFT, exports, multimeter and generator, and Bode on the 2D models. The protocol decoder, arbitrary
+waveforms, scope calibration and Files are off. It's tested on a real 2C72 by the firmware's author; reports from
+the other models are welcome. [More in the wiki](https://github.com/Fyfar/openosc-panel/wiki/Hantek-Scopes).
+
 ## Stock firmware?
 
 The stock firmware has no remote control, so the panel can't connect to it. Two options:
@@ -259,7 +270,7 @@ Issues and pull requests are welcome, ZT702S and ZT706S reports most of all. Bef
 `npm run build`, `npm run check` and `npx fallow`.
 
 Writing firmware for another device? [COMMANDS.md](./COMMANDS.md) (a draft) lists what it has to answer to work
-with the panel.
+with the panel, as the Hantek firmware does.
 
 ## Support
 
