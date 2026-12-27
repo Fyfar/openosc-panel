@@ -659,7 +659,7 @@
   "The USB port is <b>not isolated</b>. Probe ground is tied to your computer's ground. Never measure mains while the cable is connected.": "El puerto USB <b>no está aislado</b>. La masa de la sonda está unida a la masa de su equipo. No mida nunca la red eléctrica con el cable conectado.",
   "The whole record": "El registro completo",
   "The whole record: drag the box to pan, its edges to resize, press elsewhere to jump": "Registro completo: arrastre el recuadro para desplazar, sus bordes para redimensionar, pulse en otro punto para saltar",
-  "the Wireless Module refused Wi-Fi SCPI. Turn on Wi-Fi SCPI in Settings → Wireless Module and close any other wireless client": "el módulo inalámbrico rechazó Wi-Fi SCPI. Active Wi-Fi SCPI en Settings → Wireless Module y cierre cualquier otro cliente inalámbrico",
+  "the Wireless Module refused Wi-Fi SCPI: another wireless client holds it, or Wi-Fi SCPI is off in Settings → Wireless Module. After a lost connection the module needs up to 30 s: try again then": "el módulo inalámbrico rechazó Wi-Fi SCPI: otro cliente inalámbrico lo ocupa o Wi-Fi SCPI está desactivado en Settings → Wireless Module. Tras perder la conexión, el módulo necesita hasta 30 s: inténtelo de nuevo entonces",
   "The ZT702S generator puts out a square wave at a fixed logic level of about 3 V. Its level can't be set.": "El generador del ZT702S entrega una onda cuadrada a un nivel lógico fijo de unos 3 V. Su nivel no se puede ajustar.",
   "The ZT702S has one input": "El ZT702S tiene una sola entrada",
   "Theme": "Tema",

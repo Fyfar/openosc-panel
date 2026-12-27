@@ -659,7 +659,7 @@
   "The USB port is <b>not isolated</b>. Probe ground is tied to your computer's ground. Never measure mains while the cable is connected.": "USB-порт <b>не изолирован</b>. Земля щупа соединена с землёй вашего компьютера. Никогда не измеряйте сетевое напряжение при подключённом кабеле.",
   "The whole record": "Вся запись",
   "The whole record: drag the box to pan, its edges to resize, press elsewhere to jump": "Вся запись: перетащите рамку для прокрутки, края — для изменения размера, нажмите в другом месте для перехода",
-  "the Wireless Module refused Wi-Fi SCPI. Turn on Wi-Fi SCPI in Settings → Wireless Module and close any other wireless client": "беспроводной модуль отклонил Wi-Fi SCPI. Включите Wi-Fi SCPI в Settings → Wireless Module и закройте любой другой беспроводной клиент",
+  "the Wireless Module refused Wi-Fi SCPI: another wireless client holds it, or Wi-Fi SCPI is off in Settings → Wireless Module. After a lost connection the module needs up to 30 s: try again then": "беспроводной модуль отклонил Wi-Fi SCPI: его занимает другой беспроводной клиент или Wi-Fi SCPI выключен в Settings → Wireless Module. После обрыва связи модулю нужно до 30 с: затем повторите попытку",
   "The ZT702S generator puts out a square wave at a fixed logic level of about 3 V. Its level can't be set.": "Генератор ZT702S выдаёт меандр с фиксированным логическим уровнем около 3 V. Уровень не настраивается.",
   "The ZT702S has one input": "У ZT702S один вход",
   "Theme": "Тема",
