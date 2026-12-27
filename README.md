@@ -1,8 +1,9 @@
 # OpenOSC Panel
 
-**Your ZOYI ZT703S, ZT702S or ZT706S on OpenOSC firmware, driven from the browser.** Oscilloscope, signal
-generator, Bode plotter and multimeter on a big screen, over USB, Wi-Fi or Bluetooth, in eight languages. No
-drivers, no install, no backend. Your data never leaves your machine.
+**Control your ZOYI ZT703S, ZT706S or ZT702S with OpenOSC firmware from a computer, tablet or phone.** You get
+the oscilloscope, signal generator, Bode plotter and multimeter on a big screen, over USB, Wi-Fi or Bluetooth. The
+panel opens in your browser, with no drivers and nothing to install. It also **works without internet**, and your
+measurements stay on your device. In eight languages.
 
 [![Build](https://img.shields.io/github/actions/workflow/status/Fyfar/openosc-panel/ci.yml?branch=main&label=build)](https://github.com/Fyfar/openosc-panel/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/github/package-json/v/Fyfar/openosc-panel?label=version&color=3b82f6)](https://github.com/Fyfar/openosc-panel/blob/main/package.json)
@@ -20,28 +21,51 @@ drivers, no install, no backend. Your data never leaves your machine.
 > [below](#stock-firmware). Hantek 2C42, 2C72, 2D42 and 2D72 scopes work too, with
 > [their own open firmware](#hantek-scopes).
 
+## Have the Wireless Module? You already have this panel
+
+OpenOSC's optional [Wireless Module](https://github.com/bve/OpenOSC/wiki/Mod-ESP32-C3-Wireless-Module) (an ESP32 board
+you add to a ZT703S or ZT706S) comes with this panel built in. There is nothing to download, and no internet is needed:
+
+1. On the meter, open *Settings → Wireless Module* and turn on **Wi-Fi SCPI**.
+2. Put your computer, tablet or phone on the same Wi-Fi as the module. No router? Set the module to **Access point**
+   and join its own `OpenOSC-…` network.
+3. Open [`http://openosc.local/panel/`](http://openosc.local/panel/). If that doesn't open, use the module's IP address:
+   [`http://192.168.4.1/panel/`](http://192.168.4.1/panel/) in Access point mode.
+
+The built-in panel can be a little older than the latest one here. It is updated together with the module's firmware.
+
+No module? USB works on every supported meter, see below.
+
+## Does it need internet?
+
+No. It opens in a browser, but it runs on your own device and talks straight to the meter. Your measurements are not
+sent anywhere, and there is no account.
+
+| How you open it | Internet | Connects over |
+|---|---|---|
+| [Live app](https://fyfar.github.io/openosc-panel/) | Only the first time, and for updates | USB, Bluetooth |
+| [Downloaded file](https://github.com/Fyfar/openosc-panel/releases/latest/download/openosc-panel.html) | Only to download it | USB, Bluetooth |
+| Built into the Wireless Module | Never | Wi-Fi |
+
 ## How to run it
 
 **Over USB** use **Chrome, Edge, Opera or Firefox 151+** on a desktop (not Safari). Plug the
 device in, then pick one:
 
-1. **Open the [live app](https://fyfar.github.io/openosc-panel/).** Nothing to install. Optional:
-   install it from the address bar and it gets its own window and icon, works offline, and
-   offers updates when you're online.
+1. **Open the [live app](https://fyfar.github.io/openosc-panel/).** After the first visit it also opens
+   offline, at the same address. Optional: install it from the address bar and it gets its own window
+   and icon.
 2. **Download one file:**
    [`openosc-panel.html`](https://github.com/Fyfar/openosc-panel/releases/latest/download/openosc-panel.html)
-   from the latest release and open it in Chrome or Edge. It needs no internet and no server,
-   and works from a USB stick too. It doesn't update itself: download it again for a newer
-   version.
+   and open it in Chrome or Edge. It is the whole panel, so it works on a computer that is never online, even
+   from a USB stick. It doesn't update itself: download it again for a newer version.
 
-Then click **Connect device** and choose the meter's serial port.
+Then click **Connect over USB** and choose the meter's serial port.
 
-**Over Wi-Fi** any browser works, Safari and every browser on iPhone and iPad included. You need
-the OpenOSC Wireless Module with **Wi-Fi SCPI** on (*Settings → Wireless Module*). Pick
-**Wi-Fi** in the panel and it opens the panel your module serves,
-[`http://openosc.local/panel/`](http://openosc.local/panel/), which connects over Wi-Fi. One
-wireless client at a time; USB takes priority. A dropped connection comes back by itself, and on
-OpenOSC 0.23.7 or newer the status bar shows the signal level and warns you when it gets weak.
+**Over Wi-Fi** use the panel built into the [Wireless Module](#have-the-wireless-module-you-already-have-this-panel).
+Any browser works, Safari and every browser on iPhone and iPad included. One wireless client at a time; USB takes
+priority. A dropped connection comes back by itself, and on OpenOSC 0.23.7 or newer the status bar shows the
+signal level and warns you when it gets weak.
 
 **Over Bluetooth** use Chrome or Edge and **OpenOSC 0.23.20 or newer** on the meter and the Wireless
 Module; older module firmware answers only the first connection after pairing. On iPhone and iPad
@@ -74,9 +98,8 @@ After a Disconnect, **Reconnect** takes you back to the same meter without the d
 - **4-20 mA current loop** (OpenOSC 0.23.30 or newer): the loop as a percentage or in your own units
   (°C, psi, ppm and so on), with open-loop and NAMUR fault states.
 - **AC level in dB**: dBm at 50 or 600 Ω, dBu, dBV, or relative to a reference you set.
-- **Thermocouple types B, E, J, N, R, S and T**, besides type K. On OpenOSC 0.22.12 or newer the
-  meter converts them itself; on older firmware the panel converts the meter's millivolts
-  (NIST ITS-90) with a cold-junction temperature you enter.
+- **Thermocouple types B, E, J, N, R, S and T**, besides type K (OpenOSC 0.22.12 or newer; older
+  firmware has type K only).
 - **Safety reminders**: a red warning above 60 V DC or 30 V AC (or at the meter's own thresholds on
   OpenOSC 0.23.7 or newer), and a reminder to move the red lead when you leave the current ranges.
 
@@ -173,11 +196,9 @@ After a Disconnect, **Reconnect** takes you back to the same meter without the d
   your system's setting.
 - **Languages:** English, German, Spanish, French, Italian, Russian, Ukrainian and Simplified
   Chinese (globe button next to the theme button; the browser's language is the default). The text
-  of commands (SCPI), units, file exports and the device-style readouts stay English. On the
-  Wireless Module's page the language file is fetched from GitHub Pages once and kept in the
-  browser, so it works offline afterwards; without it that page stays English.
-- Install it as an app from the browser's address bar: no installer, and it works offline once
-  you've opened it online.
+  of commands (SCPI), units, file exports and the device-style readouts stay English. In the
+  panel built into the Wireless Module, a language other than English needs internet once to download; after that
+  it works offline.
 
 ## What you need
 
@@ -238,7 +259,7 @@ The stock firmware has no remote control, so the panel can't connect to it. Two 
   interpolation and open sidebar sections, FFT window/scale/span, the Bode range and points, and the multimeter chart's time
   window and manual Y range. The device's settings stay on the device. The multimeter recording is
   saved too, and so are your last Bode sweep and its references. Scope captures start fresh.
-- Each online launch loads the latest version. If a new one comes out while the panel is open,
+- Each time you open the live app online, it loads the latest version. If a new one comes out while the panel is open,
   it asks first (**Update** / **Later**) and never reloads on its own, so an unsaved log is safe.
 - One device, one tab: the serial port is exclusive.
 

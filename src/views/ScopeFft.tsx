@@ -73,7 +73,7 @@ function analyse(f: Frame, win: FftWindow) {
   return cache;
 }
 
-// Harmonics once per data frame and fundamental (~25 ms on 65 536 samples).
+// Harmonics once per data frame and fundamental (up to ~20 ms on 65 536 samples).
 let thdCache: { f: Frame; hz: number; thd: Thd } | null = null;
 function thdOf(f: Frame, hz: number) {
   if (thdCache?.f !== f || thdCache.hz !== hz) thdCache = { f, hz, thd: harmonics(f, hz) };

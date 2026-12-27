@@ -211,33 +211,21 @@ function HoldPanel() {
   );
 }
 
-// K is the meter's own conversion (its manual junction is a meter setting). The other types: on the 0.22
-// level the meter's too, with its junction; below it DC mV converted here with a junction that stays in the panel.
+// The meter converts, with its own junction (the manual one is a meter setting); below the 0.22 level type K only.
 function ThermocouplePanel() {
   const shown = useDev((s) => shownFunc(s).func === 'TEMP' || s.junctionNeeded);
   const tc = useDev((s) => shownFunc(s).tc);
   const native = useDev((s) => dmmNativeTc(deviceOf(s)));
   const noTemp = useDev((s) => native && shownFunc(s).func === 'TEMP' && !!liveReading(s)?.blank);
   const cj = useDev((s) => s.dmm.cj);
-  const tcCj = useDev((s) => s.tcCj);
   const patch = useDev((s) => s.patch);
-  const setView = useDev((s) => s.set);
   if (!shown) return null;
   return (
     <Panel title={t('Thermocouple')}>
       <div className="space-y-2">
-        <Seg size="xs" className="w-full" value={tc ?? 'K'} options={TC_TYPES.map((id) => ({ id, label: id }))} onChange={setThermocouple} />
-        {tc && !native ? (
-          <>
-            <JunctionField label={t('Junction °C')} value={tcCj} onCommit={(v) => setView({ tcCj: v })} />
-            <p className="text-[11px] text-muted">{t('The meter measures DC mV; the panel converts it (NIST ITS-90) with this junction temperature, which stays in the panel.')}</p>
-          </>
-        ) : (
-          <>
-            <JunctionField label={t('Manual junction °C')} value={cj} onCommit={(v) => patch('dmm', { cj: v })} />
-            <p className="text-[11px] text-muted">{t('Entering a value switches the meter to this manual junction. Back to the built-in sensor: MENU → Measurement → Junction source on the meter.')}</p>
-          </>
-        )}
+        <Seg size="xs" className="w-full" value={tc ?? 'K'} options={(native ? TC_TYPES : TC_TYPES.slice(0, 1)).map((id) => ({ id, label: id }))} onChange={setThermocouple} />
+        <JunctionField label={t('Manual junction °C')} value={cj} onCommit={(v) => patch('dmm', { cj: v })} />
+        <p className="text-[11px] text-muted">{t('Entering a value switches the meter to this manual junction. Back to the built-in sensor: MENU → Measurement → Junction source on the meter.')}</p>
         {noTemp && <p role="alert" className="text-[11px] text-amber">{noTempHint(tc ?? 'K')}</p>}
       </div>
     </Panel>
@@ -252,9 +240,8 @@ function noTempHint(type: 'K' | TcType): string {
   return t("No temperature: for type {type} the meter's cold junction, manual or its own sensor, must be from {from} to {to} °C.", { type, from: w[0], to: w[1] });
 }
 
-// The firmware's junction range and step, −50.0 … 100.0 °C in 0.1 °C (TemperatureSettings, else -222);
-// the app's junction keeps the same. Empty input keeps the value; junk or a value out of range keeps it
-// and says so. The field then shows what is used.
+// The firmware's junction range and step, −50.0 … 100.0 °C in 0.1 °C (TemperatureSettings, else -222).
+// Empty input keeps the value; junk or a value out of range keeps it and says so. The field then shows what is used.
 function JunctionField({ label, value, onCommit }: { label: string; value: number | null; onCommit: (v: number) => void }) {
   const [note, setNote] = useState<string | null>(null);
   return (
