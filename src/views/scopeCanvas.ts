@@ -30,7 +30,7 @@ type MarkView = { ch: 0 | 1 | 2; key: MeasKey; meas: Meas; marks: Marks | null }
 // of the live one, trigger-relative like a reference (math then is its MATH); the live frame still sets the axis.
 export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: Refs, math: MathTrace | null, cur: Cur, cursors: CursorMode, xy: XyView | null, zoom: Zoom, interp: Interp, samples: number, persist: Persistence | null, hist: Frame[] | null, rollTb: number, mark: MarkView | null, hoffMoves = false) {
   const { g, W, H, dpr } = fitCanvas(c);
-  drawGrid(g, W, H, dpr);
+  if (W && H) g.drawImage(gridImage(W, H, dpr), 0, 0); // a canvas without a size throws as a source
   if (xy) {
     if (!drawXy(g, W, H, s, frames, xy, dpr)) waiting(g, W, H, dpr);
     return;
@@ -139,6 +139,23 @@ function recordGaps(g: CanvasRenderingContext2D, W: number, H: number, w: Record
     g.fillStyle = c.muted;
     if (name) g.fillText(name, (x0 + x1 - g.measureText(name).width) / 2, H / 2 - 6 * dpr);
   }
+}
+
+// The grid drawn once per size and theme: stroking it took about as long as a trace, every frame.
+const grid = { canvas: null as HTMLCanvasElement | null, key: '' };
+function gridImage(W: number, H: number, dpr: number) {
+  if (!grid.canvas) {
+    grid.canvas = document.createElement('canvas');
+    grid.canvas.addEventListener('contextrestored', () => { grid.key = ''; }); // a GPU reset blanks it
+  }
+  const key = [W, H, dpr, colors().grid, colors().axis].join();
+  if (grid.key !== key) {
+    grid.key = key;
+    grid.canvas.width = W; // resizing clears it and resets the context
+    grid.canvas.height = H;
+    drawGrid(grid.canvas.getContext('2d')!, W, H, dpr);
+  }
+  return grid.canvas;
 }
 
 function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number) {

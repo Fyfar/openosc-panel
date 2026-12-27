@@ -960,6 +960,9 @@ const thdOf = (f: Frame, periods: number) => harmonics(f, (periods + 0.3) / (f.v
   }
   // 300 periods in 65 536: averaged in blocks of 8, H10 at 0.37 cycles per block (gain 0.80, divided out).
   near(thdOf(sig(65536, 300, 100, { 10: 0.01 }), 300).rel[10], 0.01, 0.0005, 'block averaging is corrected at H10');
+  // A fast signal is fitted on every sample of the record: a second tone 3 resolutions away is not one periodic signal.
+  near(thdOf(sig(65536, 1500.3, 100, { 2: 0.02 }), 1500.3).pct, 2, 0.05, '2 % H2 at 1500 periods');
+  assert.equal(thdOf(sig(65536, 1500.3, 75, {}, 1e-6, (t) => 40 * Math.sin((t * 1503.3) / 1500.3)), 1500.3).why, 'aperiodic', 'two close tones, fast');
   // A square's odd harmonics to H9 (1/h): 42.9 %, the rest (~22 % of H1) left over but periodic.
   const square = thdOf(sig(65536, 20.37, 90, {}, 1e-6, (t) => 90 * ((Math.PI / 4) * Math.sign(Math.sin(t + 0.3)) - Math.sin(t + 0.3))), 20.37);
   near(square.pct, 100 * Math.hypot(1 / 3, 1 / 5, 1 / 7, 1 / 9), 1.5, 'square wave');
