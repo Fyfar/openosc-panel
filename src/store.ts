@@ -174,11 +174,8 @@ export type State = {
   dmm: { func: DmmFunc; auto: boolean; range: number; hold: boolean; holdMode: HoldMode; rel: boolean; cj: number | null; tcType: TcType | null };
   ranges: number[]; // SI maxima from SYST:DMM:RANG:LIST?
   fahrenheit: boolean; // SYST:DMM:TEMP:UNIT?
-  // App-only: the thermocouple type the app converts DC mV as (null = none; type K is the meter's TEMP),
-  // and its cold junction in °C (never sent: the meter's CJUN is for its own type K).
-  tc: TcType | null;
-  tcCj: number;
-  // `func`/`tc`: what the meter measured it as (`RES?` field 0, the app type), which lags a click by the CONF.
+  tc: TcType | null; // the thermocouple type shown: the one picked until the meter confirms it (null: K)
+  // `func`/`tc`: what the meter measured it as (`RES?` field 0, the type), which lags a click by the CONF.
   reading: { v: number | null; over: boolean; blank: boolean; sec: number | null; seq: number; func?: DmmFunc; tc?: TcType | null } | null;
   previewRev: number; // moves on every change of the armed preview (dmmlog.ts `dmmPreview`)
   recRev: number; // moves on every change of the recording (dmmlog.ts `dmmRec`, kept out of the store)
@@ -335,7 +332,6 @@ export const useDev = create<State>((set) => ({
   ranges: [],
   fahrenheit: false,
   tc: null,
-  tcCj: 25,
   reading: null,
   previewRev: 0,
   recRev: 0,

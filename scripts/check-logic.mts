@@ -27,7 +27,7 @@ import { initialTheme, mathBlocker, MEAS_MAX, MEAS_PICKS, resolveTheme, THEMES, 
 import { loadPrefs, parsePrefs } from '../src/prefs.ts';
 import { setSound, setTestRef } from '../src/dmmtest.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
-import { junctionWindow, tcCelsius, tcEmf, tcOf } from '../src/thermocouple.ts';
+import { junctionWindow, tcOf } from '../src/thermocouple.ts';
 import { chartKey, measuredAs } from '../src/dmmlog.ts';
 import { addRecord, clearPersistence, colourize, newPersistence, PERSIST_COLS, PERSIST_ROWS } from '../src/persist.ts';
 import { dragPatch, plotHandles } from '../src/views/plotHandles.ts';
@@ -232,11 +232,10 @@ assert.deepEqual([dmmScale('TEMP', undefined, true).unit, dmmScale('DIOD', undef
     [dmmValueText, dmmValueText, dmmRangeText, dmmRangeText, dmmRangeText], 'per value only for R and C, where the device has it');
 }
 
-// --- measuredAs: the panel's type other than K is DC mV below the 0.22 level, the meter's TEMP on it; the
-// other function never carries it (below the level the meter's own TEMP is type K, not the panel's J)
+// --- measuredAs: only the meter's temperature has a type
 assert.deepEqual(
-  [measuredAs('MVDC', 'J', false), measuredAs('TEMP', 'J', false), measuredAs('TEMP', 'J', true), measuredAs('MVDC', 'J', true), measuredAs('TEMP', null, true)],
-  [{ func: 'TEMP', tc: 'J' }, { func: 'TEMP', tc: null }, { func: 'TEMP', tc: 'J' }, { func: 'MVDC', tc: null }, { func: 'TEMP', tc: null }],
+  [measuredAs('TEMP', 'J'), measuredAs('MVDC', 'J'), measuredAs('TEMP', null)],
+  [{ func: 'TEMP', tc: 'J' }, { func: 'MVDC', tc: null }, { func: 'TEMP', tc: null }],
 );
 
 // --- dB rel reference: kept on AC V <-> AC mV (both volts), cleared on any other function ---------
@@ -1915,23 +1914,6 @@ for (const [func, v, over, top, want] of [
   assert.ok(hazard('VDC', -57, false, false, at60, true), '…and at 57 V');
   assert.equal(hazard('VDC', 56.9, false, false, at60, true), null, '…and goes below 57 V');
   assert.equal(hazard('VDC', 59.9, false, false, null, true), null, 'pre-0.23: no hold, 60 V DC fixed');
-}
-
-// --- thermocouples the app converts: NIST ITS-90 table values (SRD 60), junction compensation, limits ---
-for (const [type, c, mv] of [['J', 100, 5.269], ['T', 100, 4.279], ['E', 100, 6.319], ['N', 100, 2.774], ['R', 100, 0.647], ['S', 100, 0.646], ['B', 1000, 4.834], ['J', -100, -4.633], ['T', -100, -3.379], ['E', 900, 68.787], ['N', 1200, 43.846], ['R', 1700, 20.222], ['S', 1500, 15.582], ['J', 1000, 57.953]] as const) {
-  near(tcEmf(type, c), mv, 0.0006, `type ${type} at ${c} °C`);
-  // The table rounds to 1 µV: its inverse is good to 0.6 µV over the sensitivity (type R: ~6 µV/°C at 100 °C).
-  const perC = (tcEmf(type, c + 1) - tcEmf(type, c - 1)) / 2;
-  near(tcCelsius(type, mv / 1000, 0) ?? NaN, c, 0.0006 / perC, `type ${type} ${mv} mV inverts`);
-  near(tcCelsius(type, tcEmf(type, c) / 1000, 0) ?? NaN, c, 0.01, `type ${type} ${c} °C round trip`);
-}
-near(tcCelsius('T', (tcEmf('T', 100) - tcEmf('T', 25)) / 1000, 25) ?? NaN, 100, 0.01, 'type T with the junction at 25 °C');
-near(tcCelsius('J', (tcEmf('J', -50) - tcEmf('J', 22.4)) / 1000, 22.4) ?? NaN, -50, 0.01, 'type J below the junction');
-for (const [type, volts, junction, what] of [
-  ['B', tcEmf('B', 100) / 1000, 25, 'type B below 250 °C'], ['J', 0.1, 25, 'type J above 1200 °C'], ['T', 0.03, 0, 'type T above 400 °C'],
-  ['R', -0.001, 25, 'type R below −50 °C'], ['J', NaN, 25, 'no reading'],
-] as const) {
-  assert.equal(tcCelsius(type, volts, junction), null, what);
 }
 
 // --- X-Y: CH1 → x over 10 divisions, CH2 → y over 8 (the meter's ui/scope/xy.cpp); 0 V at its offset ----
