@@ -333,15 +333,20 @@ export function Slider({ label, value, min, max, step, show, onChange, color, re
   );
 }
 
-// Without CSS anchor positioning (Safari < 26) the menu would open in the middle of the screen (index.css):
-// place it under its button by hand, its right edge on the button's.
-function placeMenu(menu: HTMLElement, id: string) {
+// Without CSS anchor positioning (Safari < 26) the menu would open in the middle of the screen (index.css). Like the
+// anchor, this keeps it under its button while open (scroll, rotation, a header that re-fits) and inside the window.
+function followButton(menu: HTMLElement) {
   if (CSS.supports('position-area', 'bottom span-left')) return;
-  const button = document.querySelector(`[popovertarget="${id}"]`);
-  if (!button) return;
-  const b = button.getBoundingClientRect(), top = b.bottom + 4, width = menu.offsetWidth;
-  const left = Math.max(8, Math.min(b.right - width, window.innerWidth - width - 8));
-  Object.assign(menu.style, { inset: `${top}px auto auto ${left}px`, margin: '0', maxHeight: `calc(100dvh - ${top + 8}px)` });
+  const button = document.querySelector(`[popovertarget="${menu.id}"]`);
+  const place = () => {
+    if (!button || !menu.matches(':popover-open')) return;
+    const b = button.getBoundingClientRect();
+    const top = Math.max(8, Math.min(b.bottom + 4, window.innerHeight - menu.offsetHeight - 8));
+    const left = Math.max(8, Math.min(b.right, window.innerWidth - 8) - menu.offsetWidth);
+    menu.style.inset = `${top}px auto auto ${left}px`;
+    requestAnimationFrame(place);
+  };
+  requestAnimationFrame(place); // the first frame it is open: placed before it is painted
 }
 
 // A native popover menu under its button: Escape or a click outside closes it. `className`: width and text size;
@@ -353,7 +358,7 @@ export function Menu({ id, trigger, title, className, btnClass, disabled, childr
     <>
       <Btn popoverTarget={id} title={title} style={{ anchorName: `--${id}` }} className={btnClass} disabled={disabled}>{trigger}</Btn>
       <div id={id} popover="auto" style={{ positionAnchor: `--${id}` }}
-        onToggle={(e) => { if (e.newState === 'open') placeMenu(e.currentTarget, id); }}
+        onBeforeToggle={(e) => { if (e.newState === 'open') followButton(e.currentTarget); }}
         className={clsx('inset-auto mt-1 mr-0 rounded-md border border-border bg-panel p-1 font-normal text-fg shadow-xl [position-area:bottom_span-left]', className)}>
         {children}
       </div>

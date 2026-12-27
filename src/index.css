@@ -176,7 +176,7 @@ body {
 .dmm-legend[data-kind='line'] .u-series:nth-child(3) { display: none; }
 
 /* Menus sit under their button by CSS anchor positioning. Browsers without it (Safari < 26, older Firefox)
-   would leave an open menu off screen: centre it instead. */
+   would leave an open menu off screen: centred here, then moved under its button by followButton (ui.tsx). */
 @supports not (position-area: bottom span-left) {
   [popover]:popover-open {
     inset: 0;
