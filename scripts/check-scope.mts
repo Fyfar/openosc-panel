@@ -710,7 +710,7 @@ await withScope({ fft: false, fw: '0.22.15', cfg: { 'TRIG:STAT?': 'STOP' } }, as
   assert.equal(freq()?.n, 1, '0.22, stopped: counted once');
 });
 
-// --- no new record (Normal without a trigger): the meter answers NAN only after 1 s + the record + the larger of
+// --- no new record (a long trigger holdoff): the meter answers NAN only after 1 s + the record + the larger of
 // 1 s and a quarter of the record (0.23.13). The panel takes that answer; timing out before it costs a resync.
 await withScope({ fft: false, fw: '0.23.31' }, async (s) => {
   await until(() => scopeData.frames.length === 2, 'live frames before the trigger stops');
