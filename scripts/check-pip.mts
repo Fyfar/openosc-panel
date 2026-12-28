@@ -64,6 +64,10 @@ const reading = { title: 'DC V', tags: [LIVE] as (typeof LIVE | typeof HOLD)[], 
 const hide = showPicture(() => reading);
 
 useDev.setState({ link: 'connected' });
+clock = 345_000;
+reading.data = null;
+assert.equal(has(drawn(), 'No new data'), false, 'no reading yet: the time the page has been open is not a stall');
+reading.data = {};
 let texts = drawn();
 assert.deepEqual([has(texts, '229.87'), has(texts, 'LIVE'), has(texts, 'Range: 250 V'), has(texts, 'No new data')], [true, true, true, false], 'a live reading');
 
@@ -90,6 +94,11 @@ Object.assign(reading, { tags: [HOLD], frozen: true });
 clock += 60_000;
 texts = drawn();
 assert.deepEqual([has(texts, 'HOLD'), has(texts, 'No new data')], [true, false], 'HOLD is said and is not a stall');
+Object.assign(reading, { tags: [LIVE], frozen: false });
+clock += 100;
+assert.equal(has(drawn(), 'No new data'), false, 'HOLD released: the held time is not a stall');
+clock += 4000;
+assert.equal(has(drawn(), 'No new data for 4 s'), true, 'readings that do not come back after HOLD are');
 Object.assign(reading, { tags: [], frozen: false, data: {}, reading: { text: 'OL', unit: 'V', tone: 'danger' }, alerts: [{ text: 'Hazardous voltage', tone: 'danger' }] });
 texts = drawn();
 assert.deepEqual([has(texts, 'OL'), has(texts, 'Hazardous voltage'), has(texts, 'LIVE')], [true, true, false], 'overload and high voltage');

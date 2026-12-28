@@ -19,7 +19,7 @@ type Picture = {
 };
 
 let shown: (() => Picture) | null = null;
-let seen: { data: unknown; at: number } = { data: null, at: 0 };
+let seen: { data: unknown; at: number } = { data: undefined, at: 0 };
 
 export function showPicture(picture: () => Picture) {
   shown = picture;
@@ -113,7 +113,7 @@ function dimmed<T>(g: Pen, dim: boolean, draw: () => T): T {
 }
 
 function staleTag(p: Picture): Tag | null {
-  if (p.data !== seen.data) seen = { data: p.data, at: performance.now() };
+  if (p.frozen || p.data !== seen.data) seen = { data: p.data, at: performance.now() };
   const age = performance.now() - seen.at;
   return !p.frozen && age > STALE_MS ? { text: t('No new data for {n} s', { n: Math.floor(age / 1000) }), tone: 'amber' } : null;
 }
@@ -147,7 +147,7 @@ async function open() {
     set({ pip: false });
   };
   try {
-    seen = { data: null, at: 0 };
+    seen = { data: undefined, at: 0 };
     paint(g);
     video.muted = true;
     video.srcObject = stream;
