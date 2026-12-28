@@ -1002,5 +1002,9 @@
   "Address": "Adresse",
   "Command": "Befehl",
   "The pattern's own rate: Upload sends it.": "Die eigene Rate des Musters: Hochladen sendet sie.",
-  "As sent: {hex}": "Wie gesendet: {hex}"
+  "As sent: {hex}": "Wie gesendet: {hex}",
+  "Picture-in-picture": "Bild-im-Bild",
+  "Not connected": "Nicht verbunden",
+  "No picture-in-picture for this view yet": "Für diese Ansicht gibt es noch kein Bild-im-Bild",
+  "No new data for {n} s": "Seit {n} s keine neuen Daten"
 }

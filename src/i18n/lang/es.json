@@ -1002,5 +1002,9 @@
   "Address": "Dirección",
   "Command": "Comando",
   "The pattern's own rate: Upload sends it.": "La tasa propia del patrón: Subir la envía.",
-  "As sent: {hex}": "Tal como se envió: {hex}"
+  "As sent: {hex}": "Tal como se envió: {hex}",
+  "Picture-in-picture": "Imagen en imagen",
+  "Not connected": "Sin conexión",
+  "No picture-in-picture for this view yet": "Esta vista aún no tiene imagen en imagen",
+  "No new data for {n} s": "Sin datos nuevos desde hace {n} s"
 }

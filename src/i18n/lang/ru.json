@@ -1002,5 +1002,9 @@
   "Address": "Адрес",
   "Command": "Команда",
   "The pattern's own rate: Upload sends it.": "Собственная частота шаблона: «Загрузить» отправит её.",
-  "As sent: {hex}": "Как отправлено: {hex}"
+  "As sent: {hex}": "Как отправлено: {hex}",
+  "Picture-in-picture": "Картинка в картинке",
+  "Not connected": "Нет подключения",
+  "No picture-in-picture for this view yet": "Для этого раздела картинки в картинке пока нет",
+  "No new data for {n} s": "Нет новых данных {n} с"
 }

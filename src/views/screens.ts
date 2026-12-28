@@ -14,6 +14,9 @@ export type Device = Caps;
 export const deviceOf = (s: Pick<State, 'caps'>): Device => s.caps;
 export const useDevice = () => useDev(deviceOf);
 
+// While the link is switching or reconnecting setMode ignores a click: say why instead.
+export const linkBusy = (s: State) => (s.link === 'reconnecting' ? t('Device link lost, reconnecting…') : s.link === 'switching' ? t('Switching instrument profile…') : null);
+
 type Gen = State['gen'];
 type Ch = { on: boolean }[];
 // The device's own reason when it gave one, else a plain one: a control is off by its capability, never by a reason.

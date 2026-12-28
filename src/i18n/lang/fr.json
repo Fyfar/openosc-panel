@@ -1002,5 +1002,9 @@
   "Address": "Adresse",
   "Command": "Commande",
   "The pattern's own rate: Upload sends it.": "Le débit propre au motif : Envoyer le transmet.",
-  "As sent: {hex}": "Tel qu’envoyé : {hex}"
+  "As sent: {hex}": "Tel qu’envoyé : {hex}",
+  "Picture-in-picture": "Image dans l’image",
+  "Not connected": "Non connecté",
+  "No picture-in-picture for this view yet": "Pas encore d’image dans l’image pour cette vue",
+  "No new data for {n} s": "Aucune nouvelle donnée depuis {n} s"
 }
