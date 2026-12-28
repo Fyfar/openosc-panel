@@ -258,6 +258,9 @@ export function geoKey() {
 // How long a fresh record can take: its own duration, or the screen at the timebase now set (a
 // change not yet applied leaves the old record's geometry, e.g. 10 ms/div → 1 s/div).
 const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * get().scope.tb);
+// Past the firmware's own wait for one (waitFrame, 0.23.13: 1 s + the record + the larger of 1 s and a quarter of
+// it, then NAN): giving up first costs a resync.
+const freshMs = (record: number) => 1500 + record + Math.max(1000, record / 4);
 
 // Both channels of one acquisition in one block (firmware ≥ 0.21.9). `view` (0.22.7): WAV:VIEW? sends `pts`
 // min/max pairs in the same format but releases the record once staged, so the meter keeps capturing while
@@ -275,7 +278,7 @@ async function fetchFrame(geo: Geo, pts: number, mode: PointMode, view = false, 
   const windowOf = (f: Frame) => screenWindow(geo.samples, geo.interval, origin0(f), s, zoom);
   const placed = (f: Frame[]) => { const v = f.length ? windowOf(f[0]) : w; return v.first === w.first && v.end === w.end; };
   const m = bucketMode(mode, strideOf(w.end - w.first, pts));
-  const timeout = 1500 + recordMs(geo); // a fresh record: the firmware waits 1 s + its duration
+  const timeout = freshMs(recordMs(geo));
   const n = early ? WIRELESS_VIEWS : 1;
   const read = view ? Array<string>(n).fill(`WAV:VIEW? ${pts}`) : [`WAV:POIN ${pts}`, ...modeCmd(m), ...Array<string>(n).fill('WAV:FRAM?')];
   // The geometry is the record's, not the settings': a Single after a stopped record shown at another

@@ -57,7 +57,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, mean: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, shift: false, mixed: false, meas2: '', clip1: false, chSeq: false }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
+  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, shift: false, mixed: false, meas2: '', clip1: false, chSeq: false, noRecord: 0 }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -83,7 +83,9 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     if (!w.poin) { bytes[7] = knob.rail; reads.push({ at: performance.now(), src: w.src, star: w.star, stop: w.stop }); }
     return block(bytes);
   };
-  const frame = (buckets = 0) => {
+  const waits: number[] = []; // when each read that finds no new record (knob.noRecord: ms until its NAN) was asked
+  const frame = (buckets = 0): Answer => {
+    if (knob.noRecord) { waits.push(performance.now()); return { after: knob.noRecord, reply: 'NAN' }; }
     if (cfg['TRIG:STAT?'] !== 'STOP' && !knob.roll) w.seq++; // a held record keeps its sequence
     // shift: a qualified trigger, elsewhere in every other record. mixed: Auto, every other record untriggered (origin
     // 0), the rest triggered at the firmware's pretrigger point ((65536 − 1)·500/1000, floored).
@@ -127,7 +129,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     },
   };
   const dev = tableDevice(setting, wave, cfg, decAnswer);
-  return { dev, cfg, reads, knob, decoder, views };
+  return { dev, cfg, reads, knob, decoder, views, waits };
 }
 
 // The firmware rule a second WAV:PRE? on a channel breaks: it releases that channel's record and
@@ -703,6 +705,17 @@ await withScope({ fft: false, fw: '0.22.15', cfg: { 'TRIG:STAT?': 'STOP' } }, as
   await until(() => previews(s.dev.written) >= 2 && s.dev.written.filter((c) => c === 'WAV:MEAS? SCR').length >= 1, '0.22, stopped: previews of the held record', 4000);
   await sleep(600); // more FRAM? passes with readouts due
   assert.equal(freq()?.n, 1, '0.22, stopped: counted once');
+});
+
+// --- no new record (Normal without a trigger): the meter answers NAN only after 1 s + the record + the larger of
+// 1 s and a quarter of the record (0.23.13). The panel takes that answer; timing out before it costs a resync.
+await withScope({ fft: false, fw: '0.23.31' }, async (s) => {
+  await until(() => scopeData.frames.length === 2, 'live frames before the trigger stops');
+  s.knob.noRecord = 2050;
+  const syncs = () => s.dev.written.filter((c) => c === '*ESE?').length, y0 = syncs(), waits0 = s.waits.length;
+  await until(() => s.waits.length >= waits0 + 2, 'asked again after the empty answer', 8000);
+  assert.equal(syncs(), y0, 'no resync while the meter waits for a record');
+  s.knob.noRecord = 0;
 });
 
 // --- full-record export (CSV, .sr): every channel in one transaction from one held record. A running scope is
