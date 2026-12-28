@@ -188,6 +188,9 @@ After a Disconnect, **Reconnect** takes you back to the same meter without the d
 - **Your saved files, on your computer:** list the device's screenshots, logs, captures, decoder
   and FRA files and download them, compressed captures unpacked (OpenOSC 0.21.9 or newer).
   Read-only by design: nothing is deleted or overwritten.
+- **Picture-in-picture:** keep the scope's plot or the multimeter's reading in a small window on top of your
+  other programs (More menu, in Chrome and Edge). A lost link or a reading that stopped is said there, so an
+  old value never looks live.
 - For advanced users: a console to send the firmware's text commands (SCPI) directly.
 - **Your firmware stays untouched.** The panel never uploads firmware or restarts the device into
   Recovery, and refuses those commands in any spelling, from the console or from a script or AI

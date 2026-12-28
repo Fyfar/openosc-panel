@@ -1002,5 +1002,9 @@
   "Address": "Indirizzo",
   "Command": "Comando",
   "The pattern's own rate: Upload sends it.": "La frequenza propria del pattern: Carica la invia.",
-  "As sent: {hex}": "Come inviato: {hex}"
+  "As sent: {hex}": "Come inviato: {hex}",
+  "Picture-in-picture": "Picture-in-picture",
+  "Not connected": "Non connesso",
+  "No picture-in-picture for this view yet": "Picture-in-picture non ancora disponibile per questa vista",
+  "No new data for {n} s": "Nessun nuovo dato da {n} s"
 }

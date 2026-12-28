@@ -1002,5 +1002,9 @@
   "Address": "地址",
   "Command": "命令",
   "The pattern's own rate: Upload sends it.": "图案自带的采样率：上传时发送。",
-  "As sent: {hex}": "原始数据：{hex}"
+  "As sent: {hex}": "原始数据：{hex}",
+  "Picture-in-picture": "画中画",
+  "Not connected": "未连接",
+  "No picture-in-picture for this view yet": "此视图暂不支持画中画",
+  "No new data for {n} s": "{n} 秒无新数据"
 }
