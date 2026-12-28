@@ -2,7 +2,7 @@
 // real ZT703S. Pickers use these lists
 // because the firmware rejects off-step V/div (-222) — never offer free entry for them.
 import { N_, t } from './i18n';
-import { dmmRangeText, dmmValueText, fmtHz, type DmmFormat } from './format';
+import { dmmRangeText, dmmValueText, fmtHz, parseSI, type DmmFormat } from './format';
 import { tcRange, type TcType } from './thermocouple';
 import type { Caps, GenCaps, Steps } from './caps';
 
@@ -132,6 +132,17 @@ export type TrigWhen = 'ANY' | 'LESS' | 'GRE' | 'INS' | 'OUTS';
 // Runt and Rise/fall trigger on a band (TRIG:LEV:LOW/HIGH), the others on TRIG:EDGE:LEV.
 export const isBand = (x: TrigType) => x === 'RUNT' || x === 'SLOP';
 export const TRIG_TIME = { min: 1e-9, max: 1 }; // TRIG:TIME:LOW/UPP, seconds (TriggerSettings)
+const HOLDOFF = { min: 1e-4, max: 10 }; // TRIG:HOLD, seconds, in 1 µs steps; 0 is off
+// Typed trigger holdoff: 0 or "off" is off, else 100 µs to 10 s to the microsecond, rounded before the limits as the
+// meter does. Null for anything else.
+export function parseHoldoff(text: string): number | null {
+  const word = text.trim().toLowerCase();
+  if (word === 'off' || word === t('Off').toLowerCase()) return 0;
+  const v = parseSI(text, 's');
+  if (v === null) return null;
+  const s = Math.round(v * 1e6) / 1e6;
+  return v === 0 || (s >= HOLDOFF.min && s <= HOLDOFF.max) ? s : null;
+}
 export type Coupling = 'DC' | 'AC' | 'GND';
 export const coupOf = (r: string): Coupling => (['AC', 'GND'] as const).find((c) => r.toUpperCase() === c) ?? 'DC';
 // The band level a Runt or Rise/fall trigger decides on (firmware docs/SCOPE_TRIGGERS.md): a positive runt

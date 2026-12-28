@@ -13,7 +13,7 @@ import { colors } from '../theme';
 import { Btn, CH_COLOR, Columns, M, Menu, MenuItem, Panel, Row, Seg, SegOrSelect, Select, Slider, Stepper, Toggle, SIDE, SPLIT, useChangedDraw, useToast } from '../ui';
 import { CaptureButtons, ChannelSwitch, Coupling, Fold, HorizontalFold, KEYS_HELP, statTone, TriggerFold, useFold, useScopeKeys } from './ScopeCapture';
 import { fftPngText, SpectrumPanel, SpectrumReadout } from './ScopeFft';
-import { trigText } from './ScopeTrigger';
+import { trigText } from './trigText';
 import { MeasPicker, MeasTable, useFrameTick } from './ScopeMeas';
 import { OFFSET_STEP, offsetRange } from './plotHandles';
 import { MATH_COLOR, MathControls, MathFold, mathLabel } from './ScopeMath';
@@ -149,7 +149,7 @@ function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; ha
   const tdiv = useDev(tdivText), zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);
   const rollTb = useDevice().scope.rollTb;
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between px-3 py-1.5 font-mono text-[11px] text-muted">
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-between gap-3 px-3 py-1.5 font-mono text-[11px] text-muted">
       <span>
         <span className={clsx(zoomed && 'text-accent')}>{tdiv}</span> · {fmtSps(srate)}{halved && <span className="text-amber" title={t(HALVED_NOTE)}> {t('(GEN: max /2)')}</span>} · {t('{n}K pts', { n: (s.mdepth / 1024).toFixed(0) })}
         {!back && !isRolling(s, rollTb) && s.mdepth / srate > 1 && <CaptureAge />}

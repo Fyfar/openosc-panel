@@ -453,7 +453,7 @@
   "Peak (f0)": "Pic (f0)",
   "Peak to peak": "Crête à crête",
   "pending, {n} points (not uploaded)": "en attente, {n} points (non téléversés)",
-  "Performance profile 200/100 (USB is off in faster profiles)": "Profil performance 200/100 (l’USB est désactivé dans les profils plus rapides)",
+  "Any performance profile from OpenOSC 0.24.5; on older firmware 200/100 (USB is off in faster ones)": "N’importe quel profil de performance à partir d’OpenOSC 0.24.5 ; avec un firmware plus ancien, 200/100 (l’USB est désactivé dans les plus rapides)",
   "Period": "Période",
   "PERSIST": "PERSIST.",
   "Persistence and reference waveforms": "Persistance et courbes de référence",
@@ -1006,5 +1006,10 @@
   "Picture-in-picture": "Image dans l’image",
   "Not connected": "Non connecté",
   "No picture-in-picture for this view yet": "Pas encore d’image dans l’image pour cette vue",
-  "No new data for {n} s": "Aucune nouvelle donnée depuis {n} s"
+  "No new data for {n} s": "Aucune nouvelle donnée depuis {n} s",
+  "This device has no trigger holdoff": "Cet appareil n’a pas de holdoff de déclenchement",
+  "holdoff {time}": "holdoff {time}",
+  "Holdoff": "Holdoff",
+  "\"{text}\" is not a holdoff: type 100 µs to 10 s, or 0 for Off.": "« {text} » n’est pas un holdoff : saisissez de 100 µs à 10 s, ou 0 pour le désactiver.",
+  "Longer than a burst, shorter than the time between burst starts. A long one means fewer records, also for the decoder.": "Plus long qu’une salve, plus court que le temps entre deux débuts de salve. S’il est long, il y a moins d’enregistrements, aussi pour le décodeur."
 }

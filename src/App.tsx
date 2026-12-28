@@ -547,7 +547,7 @@ function OtherDevices({ kind, secure }: { kind: LinkKind; secure: boolean }) {
 
 function Checklist({ kind, away }: { kind: LinkKind; away: boolean }) {
   const items = kind === 'usb'
-    ? [rich(t('USB enabled: {path}'), { path: <span className="text-muted">{t('Settings → Files & USB')}</span> }), t('Performance profile 200/100 (USB is off in faster profiles)')]
+    ? [rich(t('USB enabled: {path}'), { path: <span className="text-muted">{t('Settings → Files & USB')}</span> }), t('Any performance profile from OpenOSC 0.24.5; on older firmware 200/100 (USB is off in faster ones)')]
     : kind === 'wifi'
       ? [rich(t('Wireless Module with <b>Wi-Fi SCPI</b> on: {path}'), { path: <span className="text-muted">{t('Settings → Wireless Module')}</span> }), t('One wireless client at a time; USB takes priority'),
         ...(away ? [rich(t('This opens the panel your Wireless Module serves: {url}'), { url: <span className="text-muted">{MODULE_PANEL}</span> }),

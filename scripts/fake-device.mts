@@ -157,6 +157,24 @@ export const ACQ_SETT_FIELDS = [
   'CHAN2:DISP', 'CHAN2:COUP', 'CHAN2:PROB', 'CHAN2:SCAL', 'CHAN2:OFFS',
   'TRIG:MODE', 'TRIG:WHEN', 'TRIG:TIME:LOW', 'TRIG:TIME:UPP', 'TRIG:LEV:LOW', 'TRIG:LEV:HIGH',
 ];
+// 0.24.6 appends each channel's unit (v0.24.6 SettingFields); the holdoff is not among them.
+export const ACQ_SETT_FIELDS_0246 = [...ACQ_SETT_FIELDS, 'CHAN1:UNIT', 'CHAN2:UNIT'];
+// TRIG:HOLD (v0.24.7 scpi/scope.cpp): seconds, 0 off, else 100 µs to 10 s after rounding to 1 µs, or -222; AUToscale
+// clears it. `answer` returns undefined for anything else; SYST:ERR? only after a TRIG:HOLD command.
+export function fakeHoldoff() {
+  const h = { s: 0, nan: false, err: null as string | null };
+  const answer = (c: string): Answer | undefined => {
+    if (c === 'AUToscale') { h.s = 0; h.err = '0,"No error"'; return null; }
+    if (c === 'TRIG:HOLD?') return h.nan ? 'NAN' : h.s.toExponential(11);
+    if (c === 'SYST:ERR?' && h.err) { const e = h.err; h.err = null; return e; }
+    if (!c.startsWith('TRIG:HOLD ')) return undefined;
+    const v = +c.slice(10), us = Math.round(v * 1e6), ok = v === 0 || (us >= 100 && us <= 10_000_000);
+    if (ok) h.s = us / 1e6;
+    h.err = ok ? '0,"No error"' : '-222,"Data out of range"';
+    return null;
+  };
+  return { h, answer };
+}
 // One grouped reply from the device's own answers to the single queries.
 export const grouped = (fields: string[], ask: (q: string) => string | undefined) => fields.map((f) => ask(`${f}?`) ?? 'NAN').join('|');
 

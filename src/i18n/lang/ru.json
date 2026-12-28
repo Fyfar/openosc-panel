@@ -453,7 +453,7 @@
   "Peak (f0)": "Пик (f0)",
   "Peak to peak": "Размах",
   "pending, {n} points (not uploaded)": "ожидает, {n} точек (не загружено)",
-  "Performance profile 200/100 (USB is off in faster profiles)": "Профиль производительности 200/100 (в более быстрых профилях USB выключен)",
+  "Any performance profile from OpenOSC 0.24.5; on older firmware 200/100 (USB is off in faster ones)": "Любой профиль производительности начиная с OpenOSC 0.24.5; на более старой прошивке 200/100 (в более быстрых USB выключен)",
   "Period": "Период",
   "PERSIST": "ПОСЛЕСВ.",
   "Persistence and reference waveforms": "Послесвечение и опорные кривые",
@@ -1006,5 +1006,10 @@
   "Picture-in-picture": "Картинка в картинке",
   "Not connected": "Нет подключения",
   "No picture-in-picture for this view yet": "Для этого раздела картинки в картинке пока нет",
-  "No new data for {n} s": "Нет новых данных {n} с"
+  "No new data for {n} s": "Нет новых данных {n} с",
+  "This device has no trigger holdoff": "У этого устройства нет удержания запуска",
+  "holdoff {time}": "удержание {time}",
+  "Holdoff": "Удержание",
+  "\"{text}\" is not a holdoff: type 100 µs to 10 s, or 0 for Off.": "«{text}» не подходит для удержания: введите от 100 мкс до 10 с или 0, чтобы выключить.",
+  "Longer than a burst, shorter than the time between burst starts. A long one means fewer records, also for the decoder.": "Длиннее пакета, но короче времени между началами пакетов. При долгом удержании записей меньше, в том числе для декодера."
 }

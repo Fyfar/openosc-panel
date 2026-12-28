@@ -45,6 +45,7 @@ type Sweep = 'AUTO' | 'NORM' | 'SING';
 export type ScopeTrig = {
   type: TrigType; src: 1 | 2; slope: Slope; level: number; nrej: boolean; pos: number;
   when: TrigWhen; tLow: number; tUpp: number; lvLow: number; lvHigh: number;
+  hold: number; // holdoff (TRIG:HOLD), seconds, 0 = off; the scope's `hoff` is the horizontal offset
 };
 export const CURSOR_MODES = ['OFF', 'T', 'V', 'TV'] as const; // the device's Off / Time / Level / Time+Level
 export type CursorMode = (typeof CURSOR_MODES)[number];
@@ -351,7 +352,7 @@ export const useDev = create<State>((set) => ({
     ],
     tb: 1e-3,
     hoff: 0,
-    trig: { type: 'EDGE', src: 1, slope: 'POS', level: 0, nrej: false, pos: 50, when: 'GRE', tLow: 1e-6, tUpp: 1e-5, lvLow: 0, lvHigh: 0 },
+    trig: { type: 'EDGE', src: 1, slope: 'POS', level: 0, nrej: false, pos: 50, when: 'GRE', tLow: 1e-6, tUpp: 1e-5, lvLow: 0, lvHigh: 0, hold: 0 },
     mdepth: 131072,
     roll: false,
     interleave: 'OFF',

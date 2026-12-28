@@ -114,7 +114,7 @@ async function readScope(force = false, settings = true, lease = false) {
   const r = await readScopeReplies(settings, lease ? ['WAV:SEQ?'] : []);
   if (!r) return;
   const swe = r.status.swe.toUpperCase();
-  if (r.settings) remote('scope', { ...settingsOf(r.settings, r.qual, r.view), sweep: sweepOf(swe) }, force);
+  if (r.settings) remote('scope', { ...settingsOf(r.settings, r.qual, r.view, r.hold), sweep: sweepOf(swe) }, force);
   else if (swe !== 'NAN') remote('scope', { sweep: sweepOf(swe) }, force);
   applyStatus(r.status, swe);
 }
@@ -731,7 +731,7 @@ export const scopeForce = async () => { await ctl(['TFORce']); readSoon(); };
 // reports success either way, so pause reads and compare settings ourselves.
 export function scopeAuto(): Promise<string> {
   return withReadsPaused(async () => {
-    const key = () => { const s = get().scope; return JSON.stringify([s.tb, s.ch[0].vdivMv, s.ch[1].vdivMv, s.trig.level]); };
+    const key = () => { const s = get().scope; return JSON.stringify([s.tb, s.ch[0].vdivMv, s.ch[1].vdivMv, s.trig.level, s.trig.hold]); };
     const before = key();
     const err = await ctl(['AUToscale', '*OPC?'], 60000);
     await readScope(true, true, true).catch(() => {});
@@ -744,6 +744,19 @@ export function scopeAuto(): Promise<string> {
 // a record it hasn't read yet, and a repeated WAV:PRE? waits ≤ 1 s for one (NAN for slower records): so a
 // running scope is stopped for the read, then started again as it was (Single re-armed). Stopped, every read is
 // of the record on hold, so CH1 and CH2 match; a mismatch means the record changed on the device itself.
+// STOP may let the running capture finish first, for up to 2 s with nothing held (deep records: firmware HoldWaitMs),
+// and WAV:PRE? gives up after 1 s.
+const STOP_TRIES = 3;
+async function heldChannel(i: 0 | 1, tries: number, run: Run): Promise<Frame> {
+  for (;;) {
+    try {
+      return await fetchChannel(i, 0, 30000, true, 'STR', run);
+    } catch (e) {
+      if (--tries <= 0 || !errText(e).startsWith('preamble "NAN')) throw e;
+    }
+  }
+}
+
 function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
   return link.tx(async (run) => {
     const [stat] = await run(['TRIG:STAT?'], 1500);
@@ -752,7 +765,7 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
     try {
       if (adapter) return await adapter.wholeCapture(chans, run);
       const got: Frame[] = [];
-      for (const i of chans) got.push(await fetchChannel(i, 0, 30000, true, 'STR', run));
+      for (const i of chans) got.push(await heldChannel(i, wasRunning && !got.length ? STOP_TRIES : 1, run));
       if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error(t('channels came from different frames'));
       return got;
     } finally {

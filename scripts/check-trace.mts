@@ -18,7 +18,7 @@ import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, distinct, fakePort, fakeSerial, group
 
 const FILE = new URL('./trace.snapshot.txt', import.meta.url);
 const BOARDS: Model[] = ['ZT702S', 'ZT703S', 'ZT706S'];
-const LEVELS = ['0.21.9', '0.22.12', '0.23.31'];
+const LEVELS = ['0.21.9', '0.22.12', '0.23.31', '0.24.6'];
 const CAP: Record<Model, string> = {
   ZT702S: 'CHAN=1,REC=32768,GEN=PIN,DMM=9999,INTL=NONE',
   ZT703S: 'CHAN=2,REC=524288,GEN=DAC,DMM=25000,INTL=SEL,PAR=1,UPL=1,INST=1,DATA=WAVE;ENV;VIEW;MEAS;SPEC;BODE;DEC;CONT;MENU;LOOKS;BODECTL;TONE,CAL=ZERO;GAIN;INT',

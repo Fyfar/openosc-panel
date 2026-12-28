@@ -10,7 +10,7 @@ import type { State } from '../store';
 import { ctl, errText, fail, get, link, nearest, num, on, onOff, serves, set, slowLink } from './core';
 import { filesIdle } from './files';
 import { readGen, SHAPE_CMD, toSine } from './gen';
-import { byKey, QUAL_Q, readScopeReplies, SETTINGS_Q, STATUS_Q } from './scopeSettings';
+import { byKey, holdQ, QUAL_Q, readScopeReplies, SETTINGS_Q, STATUS_Q } from './scopeSettings';
 import { fetchChannel, forgetWav, wavRun } from './scope';
 import { adapter } from './adapter';
 
@@ -37,8 +37,10 @@ export const pointCmds = (f: number, tb: number, lastTb?: number) => [`SOUR:FREQ
 // The scope's own readback list plus run state: a new scope setting is read here too, but still needs
 // its own line in scopeRestore.
 const SAVE_Q = { ...SETTINGS_Q, swe: STATUS_Q.swe, stat: STATUS_Q.stat };
-// mode: TRIG:MODE?, read on FW.qualTrig only ('' before).
-export type Saved = Record<keyof typeof SAVE_Q, string> & { mode: string };
+// mode: TRIG:MODE?, read on FW.qualTrig only ('' before); hold: TRIG:HOLD?, on FW.holdoff.
+export type Saved = Record<keyof typeof SAVE_Q, string> & { mode: string; hold: string };
+// Every fresh record would wait the holdoff out. One the meter didn't report is left alone: it couldn't be put back.
+export const clearHold = (s: Saved) => (num(s.hold) > 0 ? ['TRIG:HOLD 0'] : []);
 
 // Puts the scope back as it was before the sweep. Values the device didn't report are skipped.
 export function scopeRestore(s: Saved): string[] {
@@ -60,6 +62,7 @@ export function scopeRestore(s: Saved): string[] {
     ...val('TIM:SCAL', s.tb), ...val('TIM:OFFS', s.hoff),
     `TRIG:EDGE:SOUR CHAN${s.src.endsWith('2') ? 2 : 1}`,
     `TRIG:EDGE:SLOP ${slopeOf(s.slope)}`, `TRIG:EDGE:NREJ ${onOff(on(s.nrej))}`,
+    ...(num(s.hold) > 0 ? [`TRIG:HOLD ${num(s.hold)}`] : []),
     // The raw level after the channels are back (it is in ADC codes), still in Edge; the type last, so the
     // band's other level, untouched in Edge, keeps its codes and so its voltage.
     ...val('TRIG:EDGE:LEV', s.lev), ...((TRIG_READ_TYPES as string[]).includes(s.mode.toUpperCase()) ? [`TRIG:MODE ${s.mode.toUpperCase()}`] : []),
@@ -313,12 +316,12 @@ export async function readSaved(qual: boolean): Promise<Saved> {
   let head = ['WAV:SEQ?'];
   if (get().caps.scope.grouped) {
     const r = await readScopeReplies(true, head); // grouped: run state is in ACQ:STAT?
-    if (r?.settings) return { ...r.settings, swe: r.status.swe, stat: r.status.stat, mode: r.qual?.type ?? '' };
+    if (r?.settings) return { ...r.settings, swe: r.status.swe, stat: r.status.stat, mode: r.qual?.type ?? '', hold: r.hold };
     head = []; // that read failed, but its WAV:SEQ? still holds the record; a second would wait ≤ 1 s for a newer one
   }
   const save = Object.values(SAVE_Q);
-  const vals = (await link.texts([...head, ...save, ...(qual ? [QUAL_Q.type] : [])])).slice(head.length);
-  return { ...byKey(SAVE_Q, vals), mode: qual ? vals[save.length] : '' };
+  const vals = (await link.texts([...head, ...save, ...(qual ? [QUAL_Q.type] : []), ...holdQ()])).slice(head.length);
+  return { ...byKey(SAVE_Q, vals), mode: qual ? vals[save.length] : '', hold: vals[save.length + +qual] ?? '' };
 }
 
 function startError(max: number): string | null {
@@ -361,7 +364,7 @@ export async function bodeSweep() {
     forgetWav();
     // From AWG a first SOUR:FREQ would set AWG's rate (-221 with no table): toSine leaves it first.
     const sine = toSine(g0.shape, gen, freqs[0]);
-    const setup = () => [...sine, 'OUTP ON', ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`];
+    const setup = () => [...sine, 'OUTP ON', ...clearHold(saved), ...sweepScope(qual), `CHAN1:SCAL ${vdiv[0]}`, `CHAN2:SCAL ${vdiv[1]}`];
     await send(setup(), t('setup refused'));
     for (let k = 0; k < freqs.length && sweeping(); k++) {
       get().patch('bode', { at: freqs[k] });
