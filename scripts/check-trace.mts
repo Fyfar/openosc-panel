@@ -14,7 +14,7 @@ import { decDiff } from '../src/io/decoder.ts';
 import { TIMEBASES } from '../src/device.ts';
 import { useDev, type State } from '../src/store.ts';
 import { FW, fwHas, openoscCaps, type Model } from '../src/caps/openosc.ts';
-import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, distinct, fakePort, fakeSerial, grouped } from './fake-device.mts';
+import { ACQ_SETT_FIELDS, ACQ_SETT_FIELDS_0246, ACQ_STAT_FIELDS, distinct, fakePort, fakeSerial, grouped } from './fake-device.mts';
 
 const FILE = new URL('./trace.snapshot.txt', import.meta.url);
 const BOARDS: Model[] = ['ZT702S', 'ZT703S', 'ZT706S'];
@@ -37,7 +37,7 @@ async function session(model: Model, fw: string, mode: 'scope' | 'dmm' | 'gen'):
     if (c === 'SYST:CAP?') return `MODEL=${model},FW=${fw},${CAP[model]}`;
     if (c === 'SOUR:VOLT?') return model === 'ZT706S' ? '3e+0' : 'NAN';
     if (c === 'SYST:ERR?') return '0,"No error"';
-    if (c === 'ACQ:STAT?' || c === 'ACQ:SETT?') return grouped(c === 'ACQ:STAT?' ? ACQ_STAT_FIELDS : ACQ_SETT_FIELDS, () => '0');
+    if (c === 'ACQ:STAT?' || c === 'ACQ:SETT?') return grouped(c === 'ACQ:STAT?' ? ACQ_STAT_FIELDS : fwHas(fw, 'ampUnit') ? ACQ_SETT_FIELDS_0246 : ACQ_SETT_FIELDS, () => '0');
     return c.includes('?') ? '0' : null;
   });
   fakeSerial(dev.port);

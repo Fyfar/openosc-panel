@@ -11,8 +11,9 @@ import { heldZoom, nextZoom, screenWindow, zoomScope } from '../src/io/scopeZoom
 import { scopeDiff, swapGrouped } from '../src/io/scopeSettings.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
 import { FW, openoscCaps } from '../src/caps/openosc.ts';
+import { typeChange } from '../src/views/screens.ts';
 import { PERSIST_INFINITE, REDUCTIONS, TIMEBASES } from '../src/device.ts';
-import { ACQ_SETT_FIELDS, ACQ_SETT_FIELDS_0246, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecoder, fakeHoldoff, fakePort, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
+import { ACQ_SETT_FIELDS, ACQ_SETT_FIELDS_0246, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecoder, fakeHoldoff, fakeUnits, fakePort, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
 
 // --- record zoom: the window of a stopped record in the screenWindow shape; 1-2-5 steps around the pointer, an
 // unsnapped Fit, clamps at the record's ends, at 10 samples and at the normal screen when that is longer
@@ -57,10 +58,10 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, mean: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, shift: false, mixed: false, meas2: '', clip1: false, chSeq: false, noRecord: 0, stopWait: 0, units: false }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
+  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, shift: false, mixed: false, meas2: '', clip1: false, chSeq: false, noRecord: 0, stopWait: 0, units: false, onFrame: null as (() => void) | null }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
-    '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
+    'CHAN1:UNIT?': 'VOLT', 'CHAN2:UNIT?': 'VOLT', '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
     'CHAN1:DISP?': '1', 'CHAN2:DISP?': '1', 'CHAN1:PROB?': '1', 'CHAN2:PROB?': '1', 'CHAN1:SCAL?': '1', 'CHAN2:SCAL?': '1',
     'CHAN1:OFFS?': '0', 'CHAN2:OFFS?': '0', 'TRIG:STAT?': 'TD', 'TRIG:SWE?': 'AUTO', 'TRIG:EDGE:SOUR?': 'CHAN1',
     'CHAN1:FCNT?': '1000.5', 'CHAN2:FCNT?': 'NAN', 'ACQ:INT:STAT?': '0,12', 'ACQ:PROG?': '0,7,0,0',
@@ -85,6 +86,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   };
   const waits: number[] = []; // when each read that finds no new record (knob.noRecord: ms until its NAN) was asked
   const frame = (buckets = 0): Answer => {
+    knob.onFrame?.(); // units: 0.24.6's CHAN:UNIT rules and its two fields in ACQ:SETT?; onFrame: as a record is asked for
     if (knob.noRecord) { waits.push(performance.now()); return { after: knob.noRecord, reply: 'NAN' }; }
     if (cfg['TRIG:STAT?'] !== 'STOP' && !knob.roll) w.seq++; // a held record keeps its sequence
     // shift: a qualified trigger, elsewhere in every other record. mixed: Auto, every other record untriggered (origin
@@ -126,13 +128,14 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, (q) => cfg[q]),
     'ACQ:SETT?': () => {
       if (knob.nanOnce) return (knob.nanOnce = false), 'NAN'; // the query failed this once (busy)
-      const sent = knob.units ? ACQ_SETT_FIELDS_0246 : knob.extraField ? [...ACQ_SETT_FIELDS, 'X'] : ACQ_SETT_FIELDS.slice(0, ACQ_SETT_FIELDS.length - knob.cutField);
+      const all = knob.units ? ACQ_SETT_FIELDS_0246 : ACQ_SETT_FIELDS, sent = knob.extraField ? [...all, 'X'] : all.slice(0, all.length - knob.cutField);
       return grouped(sent, (q) => cfg[q]);
     },
   };
   const { h: hold, answer: holdAnswer } = fakeHoldoff();
-  const dev = tableDevice(setting, wave, cfg, (c) => { const a = holdAnswer(c); return a === undefined ? decAnswer(c) : a; });
-  return { dev, hold, cfg, reads, knob, decoder, views, waits };
+  const units = fakeUnits(cfg);
+  const dev = tableDevice(setting, wave, cfg, (c) => { const a = (knob.units ? units.answer(c) : undefined) ?? holdAnswer(c); return a === undefined ? decAnswer(c) : a; });
+  return { dev, units, hold, cfg, reads, knob, decoder, views, waits };
 }
 
 // The firmware rule a second WAV:PRE? on a channel breaks: it releases that channel's record and
@@ -304,7 +307,8 @@ for (const [what, knobs] of [['grouped', {}], ['single queries', { cutField: 1 }
   const st = { stat: 'TD', swe: 'AUTO', srate: '1e8', ist: '0,12', prog: '0,7,0,0', fc1: '1', fc2: '2', qual: 'NAN', rem: '0' };
   const se = { tb: '2e-5', hoff: '0', src: 'CHAN2', slope: 'POS', lev: '0', nrej: '0', pos: '50', mdep: '65536', roll: '0', int: '0',
     d1: '1', c1: 'DC', p1: '1', s1: '1', o1: '0', d2: '0', c2: 'AC', p2: '10', s2: '0.2', o2: '0.4' };
-  const r = swapGrouped({ status: st, settings: se, qual: null });
+  const r = swapGrouped({ status: st, settings: se, qual: null, units: ['VOLT', 'AMP'], view: [], hold: '' });
+  assert.deepEqual(r.units, ['AMP', 'VOLT'], 'the types trade places too');
   assert.deepEqual([r.status.fc1, r.status.fc2], ['2', '1']);
   assert.deepEqual([r.settings!.d1, r.settings!.c1, r.settings!.p1, r.settings!.s1, r.settings!.o1], ['0', 'AC', '10', '0.2', '0.4']);
   assert.deepEqual([r.settings!.d2, r.settings!.c2, r.settings!.p2, r.settings!.s2, r.settings!.o2], ['1', 'DC', '1', '1', '0']);
@@ -820,6 +824,117 @@ await withScope({ fft: false, fw: '0.24.5' }, async (s) => {
   await until(() => storeHold() === 0, '0.24.5: no holdoff, so Off');
   assert.ok(!s.dev.written.some((c) => HOLD.test(c)), '0.24.5 never gets TRIG:HOLD');
 });
+
+// --- channel type (0.24.6): read on both paths and swapped, never echoed; the edit in the order the meter needs
+const units = () => useDev.getState().scope.ch.map((c) => c.unit).join('');
+const unitSets = (s: Fake) => s.dev.written.filter((c) => /^CHAN[12]:(UNIT|PROB|SCAL) /.test(c));
+const CH_V = () => useDev.setState((st) => ({ scope: { ...st.scope, ch: st.scope.ch.map((c) => ({ ...c, unit: 'V', probe: 1 })) as typeof st.scope.ch } }));
+const meterSets = (s: Fake, c: string) => assert.ok(s.units.set(c) && !s.units.u.errs.length, c);
+for (const [what, knobs, swapped] of [['grouped', { units: true }, false], ['single queries', { units: true, cutField: 3 }, false], ['swapped', { units: true }, true]] as const) {
+  CH_V();
+  await withScope({ fft: false, fw: '0.24.6', cfg: { '*OPC?': '1', 'CHAN2:PROB?': '20', 'CHAN2:SCAL?': '2' } }, async (s) => {
+    Object.assign(s.knob, knobs);
+    link.swapped = swapped;
+    await until(() => scopeData.frames.length > 0, `${what}: running`);
+    meterSets(s, 'CHAN1:UNIT AMP'); // the meter's input 1
+    const own = swapped ? 1 : 0;
+    await until(() => units() === (swapped ? 'VA' : 'AV'), `${what}: the type set on the meter, on the right channel`, 4000);
+    assert.deepEqual([useDev.getState().scope.ch[own].probe, useDev.getState().scope.ch[own].vdivMv, unitSets(s)], [10, 1000, []], `${what}: at 100 mV/A, nothing sent back`);
+    assert.equal(s.dev.written.includes('CHAN1:UNIT?'), what === 'single queries', `${what}: the path meant`);
+    if (what !== 'grouped') return;
+    useDev.setState({ link: 'connected' });
+    const set = (unit: 'V' | 'A') => { const { scope, caps, patch } = useDev.getState(); patch('scope', { ch: [scope.ch[0], { ...scope.ch[1], ...typeChange(caps, scope.ch[1], unit) }] }); };
+    set('A');
+    await until(() => s.cfg['CHAN2:SCAL?'] === '1' && s.cfg['CHAN2:UNIT?'] === 'AMP', '×20 at 100 mV → 100 mV/A, 1 A/div');
+    await sleep(1900); // past the edit's guard: a settings read keeps the ratio to go back to
+    set('V');
+    await until(() => s.cfg['CHAN2:SCAL?'] === '2' && s.cfg['CHAN2:UNIT?'] === 'VOLT', 'and back at ×20');
+    await sleep(700); // a settings read later
+    assert.deepEqual([units(), s.units.u.errs, unitSets(s)], ['AV', [], ['CHAN2:UNIT AMP', 'CHAN2:PROB 10', 'CHAN2:SCAL 1', 'CHAN2:UNIT VOLT', 'CHAN2:PROB 20', 'CHAN2:SCAL 2']], 'type, ratio, scale; the meter refuses none');
+    meterSets(s, 'CHAN2:UNIT AMP');
+    await until(() => units() === 'AA', 'changed on the meter', 4000);
+    assert.equal(useDev.getState().scope.ch[1].probeWas, undefined, "the panel's own ratio to go back to is gone");
+    meterSets(s, 'CHAN2:UNIT VOLT');
+    await until(() => units() === 'AV', 'and back there', 4000);
+    // A reply without the two fields, then types that can't be read: the last ones stay, grouped reads too.
+    const reads = () => s.dev.written.filter((c) => c === 'ACQ:SETT?').length;
+    for (const spoil of [() => (s.knob.units = false), () => { s.knob.units = true; s.cfg['CHAN1:UNIT?'] = 'NAN'; }]) {
+      spoil();
+      const n = reads();
+      await until(() => reads() >= n + 2, 'grouped settings reads go on', 4000);
+      assert.deepEqual([units(), s.dev.written.includes('CHAN1:UNIT?')], ['AV', false], 'types kept');
+    }
+    useDev.setState({ link: 'disconnected' });
+  }).finally(() => { link.swapped = false; });
+}
+await withScope({ fft: false, fw: '0.24.5' }, async (s) => { // CH1 left Current by the meter before
+  await until(() => units() === 'VV', '0.24.5: every channel in V');
+  assert.ok(!s.dev.written.some((c) => c.includes(':UNIT')), '0.24.5 never gets CHAN:UNIT');
+});
+
+// A type change while a record is on its way: that record is in the old unit and stays out of the history; the next
+// ones go in. MATH restarts on the new scale; P, S and PF appear with it and take part in the statistics.
+await withScope({ fft: false, fw: '0.24.6' }, async (s) => {
+  s.knob.units = true;
+  const seq = () => scopeData.frames[0]?.seq, oldest = () => scopeData.history[0]?.[0].seq;
+  useDev.setState({ math: { op: 'MUL', scale: 5, offsetDiv: 2, perR: false } });
+  await until(() => scopeData.history.length >= 3 && !!scopeData.math, 'running, with a history');
+  assert.deepEqual([scopeData.meas[2]?.p, scopeData.stats.has('2:p')], [undefined, false], 'V × V: no power');
+  let at = NaN;
+  s.knob.onFrame = () => {
+    s.knob.onFrame = null;
+    at = seq()!;
+    meterSets(s, 'CHAN2:UNIT AMP');
+    const { scope } = useDev.getState();
+    remote('scope', { ch: [scope.ch[0], { ...scope.ch[1], unit: 'A', probe: 10 }] }); // as a settings read would
+  };
+  await until(() => seq()! > at + 3, 'records after the change');
+  assert.ok(scopeData.history.length >= 1 && oldest()! > at + 1, `kept from ${oldest()}, changed while ${at + 1} was read`);
+  assert.deepEqual([useDev.getState().math.scale, useDev.getState().math.offsetDiv], [10, 0], 'MATH: 1 V × 10 A a division');
+  await until(() => !!scopeData.stats.get('2:p'), 'power readouts in the statistics');
+  assert.ok(Number.isFinite(scopeData.meas[2]?.p), `flat traces: over the whole screen (${scopeData.meas[2]?.p})`);
+  const n = scopeData.stats.get('2:p')!.run.n;
+  s.knob.clip1 = true;
+  await until(() => scopeData.meas[2]?.clipped === true, 'CH1 clips');
+  const { run, skipped } = scopeData.stats.get('2:p')!;
+  assert.ok(run.n >= n && skipped > 0, 'a clipped power is left out, counted');
+  s.knob.clip1 = false;
+  await until(() => scopeData.meas[2]?.clipped === false, 'the clip is over'); // before STOP: a held record is measured once
+  s.cfg['TRIG:STAT?'] = 'STOP';
+  await until(() => useDev.getState().scopeStatus.stat === 'STOP', 'stopped');
+  await sleep(700); // the held record's own reading
+  const held = scopeData.stats.get('2:p')!.run.n;
+  await sleep(700); // two readout periods
+  assert.equal(scopeData.stats.get('2:p')!.run.n, held, 'a stopped record counts once');
+  showHistory(1);
+  assert.deepEqual([useDev.getState().scopeHistory, Number.isFinite(shownMeas()[2]?.p), shownMeas()[2] !== scopeData.meas[2]], [1, true, true], 'an older record has its own power');
+  showHistory(0);
+  useDev.setState({ math: { op: 'OFF', scale: 1, offsetDiv: 0, perR: false } });
+});
+
+// The strip of a stopped record holds a current channel's amperes: read again on a type or ratio change of one, never for a voltage's.
+CH_V();
+await withScope({ fft: false, fw: '0.24.6', cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
+  s.knob.units = true;
+  const envs = () => s.dev.written.filter((c) => c.startsWith('WAV:ENV?')).length;
+  const at = async (c: string, n: number, what: string) => { meterSets(s, c); await sleep(1300); assert.equal(envs(), n, what); };
+  await until(() => scopeData.overview?.frames.length === 2, 'the overview read');
+  await at('CHAN1:PROB 10', 1, 'a voltage channel\'s ratio: as before this feature');
+  await at('CHAN1:UNIT AMP', 2, 'to Current: read again');
+  await at('CHAN1:PROB 100', 3, 'a current ratio: read again');
+});
+
+// An export asks for the types itself: one changed on the meter just before still names its column.
+CH_V();
+await withScope({ fft: false, fw: '0.24.6', cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
+  s.knob.units = true;
+  await until(() => scopeData.frames.length === 2, 'held frames');
+  meterSets(s, 'CHAN2:UNIT AMP');
+  assert.equal(units(), 'VV', 'the panel has not read it');
+  const { file } = await exported(s, 'csv');
+  assert.equal((await file!.blob.text()).split('\n')[0], 'time_s,CH1_V,CH2_A');
+});
+CH_V();
 
 // --- measurement statistics: a stopped scope repeats its record, counted once; a setting change restarts them
 await withScope({ fft: false, pulse: true, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
@@ -1386,7 +1501,11 @@ await withScope({ fft: false }, async (s) => {
   const g0 = useDev.getState().gen;
   remote('gen', { ...g0, shape: 'TRI', freq: 20, prof: 'CUST', low: 0, high: 4095 }, true); // a stale read: the meter moved since
   useDev.setState({ link: 'connected', mathAc: true }); // AC remembered from an earlier MATH
-  const from = dev.written.length;
+  const from = dev.written.length, v = useDev.getState().scope;
+  useDev.setState({ scope: { ...v, ch: [v.ch[0], { ...v.ch[1], on: false, unit: 'A' }] } });
+  await curveTrace();
+  assert.deepEqual(dev.written.slice(from), [], 'CH2 Current, though off: nothing read or sent');
+  useDev.setState({ scope: v });
   await curveTrace();
   await until(() => dev.written.slice(from).includes('SOUR:FUNC TRIangle'), 'the triangle is sent although the store said TRI');
   const sent = dev.written.slice(from);

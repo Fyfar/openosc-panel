@@ -54,12 +54,13 @@ export function loadBodeSaved() {
         fail(t('Bode references and the last sweep could not be stored: they last until the page is reloaded.'));
       }
     }
-    if (s.bode.running === prev.bode.running) return;
     const key = bodeKey(s.workspace.bode); // the tabs are locked while a sweep runs
-    if (s.bode.running) {
+    if (s.bode.running && s.bode[key] !== prev.bode[key] && s.bodeRestored[key]) {
       const { [key]: _, ...rest } = s.bodeRestored;
       s.set({ bodeRestored: rest });
-    } else if (s.bode[key].length) {
+    }
+    // A sweep refused before its first point leaves the last result as it was: not a new one.
+    if (prev.bode.running && !s.bode.running && s.bode[key].length && s.bode[key] !== s.bodeSaved.last[key]?.pts) {
       const last = { pts: s.bode[key], ran: s.bode.ran[key], time: Date.now(), ...(key === 'zPoints' ? { r: s.bodeR } : {}) };
       s.set({ bodeSaved: { ...s.bodeSaved, last: { ...s.bodeSaved.last, [key]: last } } });
     }

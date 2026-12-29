@@ -159,6 +159,32 @@ export const ACQ_SETT_FIELDS = [
 ];
 // 0.24.6 appends each channel's unit (v0.24.6 SettingFields); the holdoff is not among them.
 export const ACQ_SETT_FIELDS_0246 = [...ACQ_SETT_FIELDS, 'CHAN1:UNIT', 'CHAN2:UNIT'];
+// CHAN<n>:UNIT (v0.24.6 ScopeRequest::setProbeKind): a ratio both types have stays, else the new type's first; the step at
+// the input stays. PROB and SCAL off the type's list: -222, nothing changed. `cfg` holds the answers; `set` is also the
+// meter's own menu.
+const RATIOS: Record<string, number[]> = { VOLT: [1, 10, 20, 50, 100, 200, 500, 1000, 10000], AMP: [10, 100, 1000] };
+const INPUT_V = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
+export function fakeUnits(cfg: Record<string, string>) {
+  const u = { err: null as string | null, errs: [] as string[] };
+  const set = (c: string) => {
+    const [, n, what, arg] = /^CHAN([12]):(UNIT|PROB|SCAL) (\S+)$/.exec(c) ?? [];
+    if (!n) return false;
+    const q = (w: string) => `CHAN${n}:${w}?`, unit = cfg[q('UNIT')], probe = +cfg[q('PROB')], input = +cfg[q('SCAL')] / probe;
+    let next: Record<string, string> | null = null;
+    if (what === 'UNIT' && arg in RATIOS) { const p = RATIOS[arg].includes(probe) ? probe : RATIOS[arg][0]; next = { UNIT: arg, PROB: `${p}`, SCAL: `${input * p}` }; }
+    if (what === 'PROB' && RATIOS[unit].includes(+arg)) next = { PROB: arg, SCAL: `${input * +arg}` };
+    if (what === 'SCAL' && INPUT_V.some((v) => Math.abs((v * probe) / +arg - 1) < 1e-6)) next = { SCAL: arg };
+    for (const [k, v] of Object.entries(next ?? {})) cfg[q(k)] = v;
+    u.err = next ? '0,"No error"' : '-222,"Data out of range"';
+    if (!next) u.errs.push(c);
+    return true;
+  };
+  const answer = (c: string): Answer | undefined => {
+    if (c === 'SYST:ERR?' && u.err) { const e = u.err; u.err = null; return e; }
+    return set(c) ? null : undefined;
+  };
+  return { u, set, answer };
+}
 // TRIG:HOLD (v0.24.7 scpi/scope.cpp): seconds, 0 off, else 100 µs to 10 s after rounding to 1 µs, or -222; AUToscale
 // clears it. `answer` returns undefined for anything else; SYST:ERR? only after a TRIG:HOLD command.
 export function fakeHoldoff() {

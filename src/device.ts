@@ -2,7 +2,7 @@
 // real ZT703S. Pickers use these lists
 // because the firmware rejects off-step V/div (-222) — never offer free entry for them.
 import { N_, t } from './i18n';
-import { dmmRangeText, dmmValueText, fmtHz, parseSI, type DmmFormat } from './format';
+import { dmmRangeText, dmmValueText, fmtHz, fmtVolt, parseSI, type DmmFormat } from './format';
 import { tcRange, type TcType } from './thermocouple';
 import type { Caps, GenCaps, Steps } from './caps';
 
@@ -302,6 +302,11 @@ export const HOLD_MODES = ['MAN', 'DEL', 'STAB', 'AUTO'] as const;
 export type HoldMode = (typeof HOLD_MODES)[number];
 
 export const vdiv = (c: { vdivMv: number; probe: number }) => (c.vdivMv * c.probe) / 1000;
+// What a channel measures: volts, or amperes through a current probe (its ratio is then A per V).
+export type Unit = 'V' | 'A';
+type Scaled = { vdivMv: number; probe: number; unit: Unit };
+export const perDivText = (c: Scaled) => `${fmtVolt(vdiv(c), c.unit)}/div`;
+export const probeText = (probe: number, unit: Unit) => (unit === 'A' ? `${1000 / probe} mV/A` : `×${probe}`);
 
 // Hazardous live voltage (common touch limits: 60 V DC, 30 V AC rms). OL on the top V range is above
 // 1000 V. The firmware warns about neither (upstream #42).

@@ -1,25 +1,24 @@
 import { clsx } from 'clsx';
 import { Crosshair, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { measGroups, measSources, shownMeasPicks, toggleMeasPick, useDevice } from './screens';
+import { isPower, measGroups, measSources, shownMeasPicks, toggleMeasPick, useDevice } from './screens';
 import { MeasIcon } from './measIcons';
-import { approxFreq, hasMarks, type MeasKey, type MeasStat } from '../meas';
-import { mathUnit } from '../frame';
+import { approxFreq, hasMarks, type MeasKey, type MeasStat, type PowerKey } from '../meas';
 import { stdDev } from '../stats';
 import { fmtStable } from '../format';
 import * as io from '../io';
-import { MEAS_MAX, mathShown, set, useDev, type MeasPick, type State } from '../store';
+import { MEAS_MAX, mathShown, mathUnitOf, powerBlocker, powerShown, set, useDev, type MeasPick } from '../store';
 import { MATH_COLOR } from './ScopeMath';
 import { CH_COLOR } from '../ui';
 import { N_, t } from '../i18n';
 
-type Kind = MeasKey | 'fc';
+type Kind = MeasKey | PowerKey | 'fc';
 type Spec = { l: string; unit: string; digits: number; hint?: string };
 
 const SPECS: Record<Kind, Spec> = {
   freq: { l: N_('Freq'), unit: 'Hz', digits: 5 },
   period: { l: N_('Period'), unit: 's', digits: 4 },
-  fc: { l: 'FC', unit: 'Hz', digits: 5, hint: N_('hardware frequency counter (current value only)') },
+  fc: { l: 'FC', unit: 'Hz', digits: 5, hint: N_('hardware frequency counter, without statistics') },
   vpp: { l: N_('Vpp'), unit: 'V', digits: 4 },
   max: { l: 'Max', unit: 'V', digits: 4 },
   min: { l: 'Min', unit: 'V', digits: 4 },
@@ -32,10 +31,13 @@ const SPECS: Record<Kind, Spec> = {
   duty: { l: N_('Duty'), unit: '%', digits: 1 },
   edges: { l: N_('Edges'), unit: '', digits: 0, hint: N_('rising edges in the window') },
   rise: { l: 'Rise', unit: 's', digits: 4, hint: N_('10–90 %; an edge sharper than one screen point reads about one point') },
-  pwid: { l: '+Width', unit: 's', digits: 4, hint: N_('rising to falling edge at 50 %, mean of complete high pulses; about one screen point precise') },
-  nwid: { l: '−Width', unit: 's', digits: 4, hint: N_('falling to rising edge at 50 %, mean of complete low pulses; about one screen point precise') },
-  phase: { l: 'Phase', unit: '°', digits: 1, hint: N_('CH2 vs CH1, lag negative (as Bode), ±180°. From rising edges, about one screen point precise. On a square wave it is the edge delay, not the phase Bode shows. — when the channels come from different records.') },
-  delay: { l: N_('Delay'), unit: 's', digits: 4, hint: N_('CH2 rise minus CH1 rise, positive when CH2 is later. From rising edges, about one screen point precise. On a square wave it is the edge delay, not the phase Bode shows. — when the channels come from different records.') },
+  pwid: { l: N_('+Width'), unit: 's', digits: 4, hint: N_('rising to falling edge at 50 %, mean of complete high pulses; about one screen point precise') },
+  nwid: { l: N_('−Width'), unit: 's', digits: 4, hint: N_('falling to rising edge at 50 %, mean of complete low pulses; about one screen point precise') },
+  phase: { l: 'Phase', unit: '°', digits: 1, hint: N_('CH2 against CH1 by their rising edges; negative: CH2 lags') },
+  delay: { l: N_('Delay'), unit: 's', digits: 4, hint: N_('CH2 rise minus CH1 rise; positive: CH2 is later') },
+  p: { l: 'P', unit: 'W', digits: 4, hint: N_('Real power, over whole cycles') },
+  s: { l: 'S', unit: 'VA', digits: 4, hint: N_('Apparent power: RMS voltage × RMS current') },
+  pf: { l: 'PF', unit: '', digits: 3, hint: N_('Power factor P ÷ S; negative: power flows back or the clamp is reversed') },
 };
 
 const SRC_HINT: Record<string, string> = {
@@ -69,11 +71,15 @@ type Src = 0 | 1 | 2;
 const split = (p: MeasPick) => [+p[0] as Src, p.slice(2) as Kind] as const;
 const srcName = (i: Src) => (i === 2 ? 'M' : `CH${i + 1}`);
 const srcColor = (i: Src) => (i === 2 ? MATH_COLOR : CH_COLOR[i]);
-const specOf = (i: Src, k: Kind, m: Pick<State['math'], 'op' | 'perR'>): Spec => (i === 2 ? { ...SPECS[k], unit: mathUnit(m.op, m.perR) } : SPECS[k]);
+function specOf(i: Src, k: Kind, units: string[]): Spec {
+  const s = SPECS[k];
+  if (isPower(k) || (i < 2 && (s.unit !== 'V' || units[i] === 'V'))) return s;
+  return { ...s, unit: units[i], ...(i < 2 && k === 'vpp' && { l: N_('Ipp') }) }; // the meter's name for a current's
+}
 // Which sources show: the channels that are on, MATH while its trace is shown.
 function useSources() {
-  const ch = useDev((st) => st.scope.ch), math = useDev(mathShown), m = useDev((st) => st.math);
-  return { on: [ch[0].on, ch[1].on, math], m };
+  const ch = useDev((st) => st.scope.ch), math = useDev(mathShown), mu = useDev(mathUnitOf), power = useDev(powerShown), powerWhy = useDev(powerBlocker);
+  return { on: [ch[0].on, ch[1].on, math], units: [ch[0].unit, ch[1].unit, mu], power, powerWhy };
 }
 
 // `exp` keeps an SI prefix (fmtStable); σ passes none and gets its own, with fewer digits.
@@ -105,6 +111,15 @@ export function useFrameTick() {
   }, []);
 }
 
+// Why a picked P, S or PF reads "—", and what to change.
+function powerNote(kinds: Kind[], units: string[]): string | null {
+  const m = io.shownMeas()[2], ch = m?.weak;
+  if (!m || m.p === undefined || !kinds.some(isPower)) return null;
+  if (Number.isNaN(m.p)) return t('P, S and PF need a whole cycle on screen: use a slower timebase.');
+  if (ch === undefined || !kinds.includes('pf')) return null;
+  return t('PF: CH{n} is too small on screen, lower its {scale}.', { n: ch + 1, scale: units[ch] === 'A' ? t('Amps/div') : t('Volts/div') });
+}
+
 const TH = 'px-2 py-1 text-right font-normal text-muted';
 const TD = 'px-2 py-0.5 text-right tabular-nums whitespace-nowrap';
 
@@ -113,30 +128,32 @@ export function MeasTable() {
   const picks = useDev((st) => st.scopeMeas);
   const chans = useDev((st) => st.scope.ch);
   const mark = useDev((st) => st.scopeMark);
-  const { on, m } = useSources();
+  const { on, units, power } = useSources();
   const { fcnt, qual } = useDev((st) => st.scopeStatus);
   const trigSrc = useDev((st) => st.scope.trig.src);
   const zoomed = useDev((st) => io.heldZoom(st) !== null), back = useDev((st) => st.scopeHistory);
   const exps = useRef(new Map<string, number>()); // sticky SI prefix per row
-  const rows = picks.map(split).filter(([ch]) => on[ch]);
+  const rows = picks.map(split).filter(([ch, k]) => on[ch] && (power || !isPower(k)));
   const meas = io.shownMeas(), hist = io.scopeData.hist;
   if (!meas.some(Boolean)) return <span className="text-muted">{t('No frame yet')}</span>;
   if (!rows.length) return <span className="text-muted">{t('No readout chosen for a channel that is on: pick some with Measure.')}</span>;
+  const note = powerNote(rows.map(([, k]) => k), units);
   const clipped = ([0, 1] as const).filter((ch) => chans[ch].on && meas[ch]?.clipped);
   return (
     <div className="overflow-x-auto">
-      {hist ? <p className="text-accent" title={t("Statistics, the counter and the FFT stay the held record's")}>{t("History −{back}: current values from that frame ({n} points, the browser's)", { back, n: hist.frames[0].volts.length })}</p>
+      {hist ? <p className="text-accent" title={t("Statistics, the counter and the FFT stay the held record's")}>{t("History −{back}: values from that frame ({n} points)", { back, n: hist.frames[0].volts.length })}</p>
         : zoomed && <p className="text-accent" title={t("Readouts, statistics and the FFT are of the zoomed part of the record")}>{t('Zoomed: readouts of the part on screen')}</p>}
       {clipped.map((ch) => (
-        <p key={ch} className="text-danger"><b>CH{ch + 1} {t('CLIP')}</b>{t(": the ADC clipped. Levels, rise time, pulse widths and CH2's phase and delay read wrong and stay out of the statistics.")}</p>
+        <p key={ch} className="text-danger"><b>CH{ch + 1} {t('CLIP')}</b>{t(": readouts can be wrong and are left out of the statistics. Raise its scale or move the trace.")}</p>
       ))}
+      {note && <p role="status" className="text-amber">{note}</p>}
       <table className="w-full font-mono text-xs">
         <thead>
-          <tr><th />{['Current', 'Min', 'Max', 'Mean', 'σ'].map((h) => <th key={h} className={TH}>{t(h)}</th>)}<th className={TH}>n</th></tr>
+          <tr><th />{[N_('Now'), 'Min', 'Max', 'Mean', 'σ'].map((h) => <th key={h} className={TH}>{t(h)}</th>)}<th className={TH}>n</th></tr>
         </thead>
         <tbody>
           {rows.map(([ch, k]) => {
-            const id = `${ch}:${k}`, spec = specOf(ch, k, m), v = current(ch, k, fcnt), now = cell(spec, v, exps.current.get(id));
+            const id = `${ch}:${k}`, spec = specOf(ch, k, units), v = current(ch, k, fcnt), now = cell(spec, v, exps.current.get(id));
             exps.current.set(id, now.exp);
             const st = k === 'fc' ? undefined : io.scopeData.stats.get(id);
             const src = meas[ch]?.src ?? '';
@@ -180,7 +197,7 @@ function StatCells({ spec, st, exp }: { spec: Spec; st?: MeasStat; exp: number }
 export function MeasPicker({ onClose }: { onClose: () => void }) {
   useFrameTick();
   const picks = useDev((st) => st.scopeMeas);
-  const { on, m } = useSources();
+  const { on, units, power, powerWhy } = useSources();
   const dev = useDevice();
   const srcs: Src[] = measSources(dev);
   const shown = shownMeasPicks(dev, picks); // CH2/MATH picks of a two-input meter stay saved, unseen and uncounted
@@ -193,6 +210,12 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   const color = srcColor(src);
+  // P, S and PF come with MATH CH1×CH2: a tap turns it on, and picks. A saved pick only shows then: it isn't taken away.
+  const pick = (k: Kind, p: MeasPick, picked: boolean) => {
+    const start = isPower(k) && !power && !powerWhy;
+    if (start) io.startMath({ op: 'MUL' });
+    if (!start || !picked) set({ scopeMeas: toggleMeasPick(dev, picks, p) });
+  };
   return (
     <div className="absolute inset-0 z-20 flex items-start justify-center overflow-auto bg-black/60 p-3" onClick={onClose}>
       <div role="dialog" aria-label={t('Measurements')} className="w-full max-w-2xl rounded-lg border border-border bg-panel p-3" onClick={(e) => e.stopPropagation()}>
@@ -218,20 +241,20 @@ export function MeasPicker({ onClose }: { onClose: () => void }) {
             })}
           </div>
         )}
-        {measGroups(dev, src).map((g) => (
+        {measGroups(dev, src, powerWhy).map((g) => (
           <section key={g.l} className="mb-2 last:mb-0">
-            <h3 className="mb-1 text-[11px] text-muted">{t(g.l)}</h3>
+            <h3 className="mb-1 text-[11px] text-muted">{t(g.l)}{g.why && ` · ${g.why}`}</h3>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-1.5">
               {g.tiles.map(({ k, p, off }) => {
-                const picked = picks.includes(p), dim = !!off || (!picked && full);
+                const picked = picks.includes(p), dim = !!off || (!picked && full), locked = !picked && dim; // a saved pick can go even while its readout is off
                 // aria-disabled, not disabled: a disabled button shows no tooltip in some browsers, and the reason is in it.
                 return (
-                  <button key={k} aria-pressed={picked} aria-disabled={dim} title={off ?? hintText(SPECS[k].hint)}
-                    onClick={() => !dim && useDev.getState().set({ scopeMeas: toggleMeasPick(dev, picks, p) })}
-                    className={clsx('flex min-h-11 flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left', dim ? 'cursor-default border-border opacity-40' : picked ? '' : 'border-border hover:border-muted')}
+                  <button key={k} aria-pressed={picked} aria-disabled={locked} title={off ?? hintText(SPECS[k].hint)}
+                    onClick={() => !locked && pick(k, p, picked)}
+                    className={clsx('flex min-h-11 flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left', dim ? clsx('opacity-40', locked && 'cursor-default border-border') : picked ? '' : 'border-border hover:border-muted')}
                     style={picked ? { borderColor: color, background: `color-mix(in srgb, ${color} 15%, transparent)` } : undefined}>
-                    <span className="flex items-center gap-1.5 text-xs text-fg"><MeasIcon k={k} style={{ color: picked ? color : 'var(--color-muted)' }} />{t(SPECS[k].l)}</span>
-                    <span className="font-mono text-[11px] text-muted tabular-nums">{on[src] && !off ? cell(specOf(src, k, m), current(src, k, fcnt)).text : '—'}</span>
+                    <span className="flex items-center gap-1.5 text-xs text-fg"><MeasIcon k={k} style={{ color: picked ? color : 'var(--color-muted)' }} />{t(specOf(src, k, units).l)}</span>
+                    <span className="font-mono text-[11px] text-muted tabular-nums">{on[src] && !off ? cell(specOf(src, k, units), current(src, k, fcnt)).text : '—'}</span>
                   </button>
                 );
               })}
