@@ -14,7 +14,7 @@ import { decLogTick } from './declog';
 import { alive, ctl, download, downloadCsv, errText, fail, get, link, now, num, slowLink, on, remote, set } from './core';
 import { clamp } from '../format';
 import { LIVE_PTS, heldZoom, nap, resetZoom, screenWindow } from './scopeZoom';
-import { captureOf, interleaveState, readScopeReplies, readUnits, scopeDiff, settingsOf, sweepOf, type StatusReply, unitQ } from './scopeSettings';
+import { captureOf, interleaveState, meterKs, readScopeReplies, readUnits, scopeDiff, settingsOf, shuntKs, shuntQ, sweepOf, type StatusReply, unitQ } from './scopeSettings';
 import { clearHistory, keepRecord, mathOf, mathReadouts, scopeData, traceKey, unitsKey } from './scopeData';
 import { adapter } from './adapter';
 
@@ -159,10 +159,11 @@ async function readWaiting() {
 // (min,max byte pairs, points = buckets), type 2 = MEAN (min, max, int16 mean). For the whole record (WAV:POIN 0) points = samples,
 // xinc = sample interval and xorigin = −interval·triggerIndex when triggered, else 0 (waveform.cpp).
 type Pre = { type: number; points: number; xinc: number; xorig: number; yinc: number; zero: number; yref: number };
-function parsePre(text: string): Pre {
+// k: the channel's meterK (here, not in toFrame: a frame's own scale goes through that again).
+function parsePre(text: string, k: number): Pre {
   const [, type, points, , xinc, xorig, , yinc, zero, yref] = text.split(',').map(Number);
   if (!(points > 0 && xinc > 0)) throw new Error(`preamble "${text}"`);
-  return { type, points, xinc, xorig, yinc, zero, yref };
+  return { type, points, xinc, xorig, yinc: yinc / k, zero, yref };
 }
 
 function toFrame(ch: 0 | 1, seq: number, p: Pre, b: Uint8Array): Frame {
@@ -188,7 +189,7 @@ function toFrame(ch: 0 | 1, seq: number, p: Pre, b: Uint8Array): Frame {
 
 // WAV:FRAM? payload: "seq,count\n", one "CHANn,<preamble of the points sent>\n" per channel, then
 // each channel's points in that order (SCPI_DESKTOP.md).
-export function parseFrame(bin: Uint8Array, swapped = false): Frame[] {
+export function parseFrame(bin: Uint8Array, swapped = false, ks = [1, 1]): Frame[] {
   let at = 0;
   const line = () => {
     const i = bin.indexOf(0x0a, at);
@@ -201,8 +202,8 @@ export function parseFrame(bin: Uint8Array, swapped = false): Frame[] {
   const heads: { ch: 0 | 1; pre: Pre }[] = [];
   for (let k = 0; k < count; k++) {
     const text = line(), comma = text.indexOf(',');
-    const input = text.startsWith('CHAN2') ? 1 : 0;
-    heads.push({ ch: swapped ? (input ? 0 : 1) : input, pre: parsePre(text.slice(comma + 1)) }); // swapped: as the screen numbers it
+    const input = text.startsWith('CHAN2') ? 1 : 0, ch = swapped ? (input ? 0 : 1) : input; // swapped: as the screen numbers it
+    heads.push({ ch, pre: parsePre(text.slice(comma + 1), ks[ch]) });
   }
   return heads.map(({ ch, pre }) => {
     const n = pre.points * (pre.type === 2 ? 4 : pre.type === 1 ? 2 : 1), bytes = bin.subarray(at, at + n);
@@ -229,10 +230,10 @@ export const bucketMode = (mode: PointMode, stride: number) => (stride > 1 ? mod
 // when the window is decimated (firmware ≥ 0.21.9), so narrow pulses survive.
 // One transaction: a command slipped in between (WAV:SOUR, CHAN:SCAL) would mislabel the frame. `tx`: the
 // caller's, when it reads more inside one.
-export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = false, mode: PointMode = 'STR', tx?: Run): Promise<Frame> {
+export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = false, mode: PointMode = 'STR', tx?: Run, k = meterKs()[i]): Promise<Frame> {
   const go = async (run: Run) => {
     const [pre] = await wavRun([`WAV:SOUR CHAN${i + 1}`, 'WAV:POIN 0', 'WAV:PRE?'], timeout, run);
-    const rec = parsePre(pre.text ?? '');
+    const rec = parsePre(pre.text ?? '', k);
     lastRecord = { samples: rec.points, interval: rec.xinc, origin0: rec.xorig };
     const w = full ? { first: 0, end: rec.points, start: 0, len: rec.points } : screenWindow(rec.points, rec.xinc, rec.xorig, get().scope, heldZoom(get()));
     const n = pts, stride = strideOf(w.end - w.first, n), m = desktop() ? bucketMode(mode, stride) : 'STR';
@@ -286,7 +287,7 @@ async function fetchFrame(geo: Geo, pts: number, mode: PointMode, view = false, 
   const xinc = geo.interval * strideOf(w.end - w.first, pts);
   const framesOf = (r: Reply) => {
     if (!r.bin) throw new Error(t('{cmd} gave "{text}"', { cmd: String(read.at(-1)), text: r.text ?? '' }));
-    const frames = parseFrame(r.bin, link.swapped);
+    const frames = parseFrame(r.bin, link.swapped, meterKs());
     if (frames.some((f) => Math.abs(f.xinc / xinc - 1) > 0.01)) throw new Error(t('the record changed its sample interval'));
     return frames.map((f) => ({ ...f, win: { ...w, interval: geo.interval } }));
   };
@@ -322,13 +323,13 @@ async function reread(geo: Geo, got: Frame[], w: ReturnType<typeof screenWindow>
 
 // WAV:MEAS? fields (SCPI_DESKTOP.md): freq, Vpp, RMS, period, mean, min, max, AC RMS, duty, rising
 // edges, reserved, counter, amplitude, top, bottom, clipped 0|1, frequency source. NAN = unknown.
-export function parseMeas(text: string): Meas | null {
+export function parseMeas(text: string, k = 1): Meas | null {
   const f = text.split(',');
   if (f.length < 17) return null;
   const n = f.map(num);
   return {
-    freq: n[0], vpp: n[1], rms: n[2], period: n[3], mean: n[4], min: n[5], max: n[6], acRms: n[7], duty: n[8],
-    edges: n[9], amp: n[12], top: n[13], base: n[14], rise: NaN, pwid: NaN, nwid: NaN, pt: NaN, clipped: f[15] === '1', src: f[16].trim(),
+    freq: n[0], vpp: n[1] / k, rms: n[2] / k, period: n[3], mean: n[4] / k, min: n[5] / k, max: n[6] / k, acRms: n[7] / k, duty: n[8],
+    edges: n[9], amp: n[12] / k, top: n[13] / k, base: n[14] / k, rise: NaN, pwid: NaN, nwid: NaN, pt: NaN, clipped: f[15] === '1', src: f[16].trim(),
     phase: NaN, delay: NaN,
   };
 }
@@ -352,7 +353,7 @@ export function resetMeasStats() {
 // The meter's readouts with the browser's rise time and pulse widths merged in (all the browser's without a
 // reply), and where the browser measured them.
 function channelMeas(f: Frame, reply: string) {
-  const { meas: host, marks } = measureWithMarks(f), dev = parseMeas(reply);
+  const { meas: host, marks } = measureWithMarks(f), dev = parseMeas(reply, meterKs()[f.ch]);
   return { marks, meas: dev ? { ...dev, rise: host.rise, pwid: host.pwid, nwid: host.nwid, pt: host.pt } : host };
 }
 
@@ -658,7 +659,7 @@ async function readOverview(seq: number) {
   const o = { seq, key: overviewKey(), frames: [] as Frame[] };
   scopeData.overview = o;
   const [r] = await link.run([`WAV:ENV? ${overviewN}`], OVERVIEW_MS);
-  const frames = r.bin ? parseFrame(r.bin, link.swapped) : [];
+  const frames = r.bin ? parseFrame(r.bin, link.swapped, meterKs()) : [];
   if (frames[0]?.seq === seq) scopeData.overview = { ...o, frames };
 }
 
@@ -745,10 +746,10 @@ export function scopeAuto(): Promise<string> {
 // STOP may let the running capture finish first, for up to 2 s with nothing held (deep records: firmware HoldWaitMs),
 // and WAV:PRE? gives up after 1 s.
 const STOP_TRIES = 3;
-async function heldChannel(i: 0 | 1, tries: number, run: Run): Promise<Frame> {
+async function heldChannel(i: 0 | 1, tries: number, run: Run, k: number): Promise<Frame> {
   for (;;) {
     try {
-      return await fetchChannel(i, 0, 30000, true, 'STR', run);
+      return await fetchChannel(i, 0, 30000, true, 'STR', run, k);
     } catch (e) {
       if (--tries <= 0 || !errText(e).startsWith('preamble "NAN')) throw e;
     }
@@ -764,8 +765,9 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
       if (adapter) return await adapter.wholeCapture(chans, run);
       // Asked here: a type just changed on the meter would name a file's column wrong for good.
       const units = readUnits(unitQ().length ? (await run(unitQ(), 1500)).map((r) => r.text ?? '') : []);
+      const ks = shuntKs(units, (await run(shuntQ(), 1500)).map((r) => r.text ?? ''));
       const got: Frame[] = [];
-      for (const i of chans) got.push({ ...await heldChannel(i, wasRunning && !got.length ? STOP_TRIES : 1, run), unit: units[i] });
+      for (const i of chans) got.push({ ...await heldChannel(i, wasRunning && !got.length ? STOP_TRIES : 1, run, ks[i]), unit: units[i] });
       if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error(t('channels came from different frames'));
       return got;
     } finally {

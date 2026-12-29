@@ -3,7 +3,7 @@ import { avgThin, isPairOp, mathFrame, mathScaleNear, trigShift, type Frame, typ
 import { measureWithMarks, phaseDelay, powerOf, type Marks, type Meas, type MeasStat } from '../meas';
 import { mathPerR, mathSet, mathShown, powerShown, type State, unitsOf, useDev } from '../store';
 import { get, set } from './core';
-import { isRolling, vdiv, type Unit } from '../device';
+import { isRolling, meterK, vdiv, type Unit } from '../device';
 import { newPersistence } from '../persist';
 import { refsFromCsv } from '../scopeCsv';
 
@@ -51,7 +51,7 @@ export function freezeRef(ch: 0 | 1) {
 const HISTORY_N = 100;
 // What a frame is (not where it's drawn: V/div, timebase, trigger keep the history, drawn on the current scale).
 export const unitsKey = () => unitsOf(get().scope.ch).join('');
-const historyKey = () => { const st = get(); return JSON.stringify([st.scope.ch.map((c) => c.on), unitsKey(), st.xy, mathShown(st) && [st.math.op, st.mathIn, st.mathPts, st.mathAc]]); };
+const historyKey = () => { const st = get(); return JSON.stringify([st.scope.ch.map((c) => [c.on, meterK(c)]), unitsKey(), st.xy, mathShown(st) && [st.math.op, st.mathIn, st.mathPts, st.mathAc]]); };
 let historyKeyNow = '';
 
 export function clearHistory() {
@@ -147,10 +147,10 @@ export function startMath(p: Partial<State['math']>, more: Partial<Pick<State, '
   const st = { ...get(), ...more, math: { ...get().math, ...p } };
   set({ ...more, math: { ...st.math, offsetDiv: 0, scale: mathScaleNear(oneDiv(st) / (mathPerR(st) ? st.mathR : 1)) } });
 }
-// A channel MATH uses changed its type, here or on the meter.
+// A channel MATH uses changed its type, or between a clamp and a shunt, here or on the meter.
 useDev.subscribe((s, was) => {
   if (s.math.op === 'OFF' || s.scope.ch === was.scope.ch) return;
-  const now = unitsOf(s.scope.ch), old = unitsOf(was.scope.ch);
+  const kinds = (st: State) => st.scope.ch.map((c) => c.unit + meterK(c)), now = kinds(s), old = kinds(was);
   if (isPairOp(s.math.op) ? now.join() !== old.join() : now[s.mathIn] !== old[s.mathIn]) startMath({});
 });
 

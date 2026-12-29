@@ -1,6 +1,6 @@
 // The scope's settings over SCPI: edits as commands (scopeDiff), the status/settings queries and their replies.
-import type { State } from '../store';
-import { REDUCTIONS, TRIG_READ_TYPES, coupOf, isBand, slopeOf, type TrigWhen, type Unit, vdiv } from '../device';
+import type { Channel, State } from '../store';
+import { REDUCTIONS, TRIG_READ_TYPES, coupOf, isBand, isShunt, meterK, slopeOf, type TrigWhen, type Unit, vdiv } from '../device';
 import { finite, get, link, nearest, now, num, on, onOff } from './core';
 import type { Units } from '../frame';
 import { swapChan } from '../link';
@@ -12,11 +12,11 @@ type Status = State['scopeStatus'];
 export function scopeDiff(a: Scope, b: Scope): string[] {
   const c: string[] = [];
   b.ch.forEach((B, i) => {
-    const A = a.ch[i], n = `CHAN${i + 1}`, vd = vdiv(B);
+    const A = a.ch[i], n = `CHAN${i + 1}`, k = meterK(B), vd = vdiv({ ...B, probe: B.probe * k });
     if (A.on !== B.on) c.push(`${n}:DISP ${onOff(B.on)}`);
     if (A.coup !== B.coup) c.push(`${n}:COUP ${B.coup}`);
     if (A.unit !== B.unit) c.push(`${n}:UNIT ${B.unit === 'A' ? 'AMP' : 'VOLT'}`); // first: PROB takes the type's own ratios
-    if (A.probe !== B.probe) c.push(`${n}:PROB ${B.probe}`);
+    if (A.probe !== B.probe) c.push(`${n}:PROB ${B.probe * k}`);
     const scal = A.vdivMv !== B.vdivMv || A.probe !== B.probe;
     if (scal) c.push(`${n}:SCAL ${vd}`);
     // ponytail: Rigol sign convention assumed (shown = v + offset); flip here if traces move the wrong way.
@@ -24,7 +24,7 @@ export function scopeDiff(a: Scope, b: Scope): string[] {
   });
   if (a.tb !== b.tb) c.push(`TIM:SCAL ${b.tb}`);
   if (a.hoff !== b.hoff) c.push(`TIM:OFFS ${+b.hoff.toPrecision(4)}`);
-  c.push(...trigDiff(a.trig, b.trig, qualTrig()));
+  c.push(...trigDiff(a.trig, b.trig, qualTrig(), meterK(b.ch[b.trig.src - 1])));
   if (a.sweep !== b.sweep && b.sweep !== 'SING') c.push(`TRIG:SWE ${b.sweep}`);
   if (a.mdepth !== b.mdepth) c.push(`ACQ:MDEP ${b.mdepth}`);
   if (a.roll !== b.roll) c.push(`ACQ:ROLL ${onOff(b.roll)}`);
@@ -42,15 +42,16 @@ const volts = (v: number) => +v.toPrecision(4);
 // TRIG:MODE goes first: the meter may move the levels on a type change (measured 0.21.19), and
 // flushScope's readSoon reads them back. TRIG:EDGE:LEV in a band type writes a raw band end, so the
 // band types set their levels with LEV:LOW/HIGH only.
-export function trigDiff(t: Trig, u: Trig, qual: boolean): string[] {
+// k: the source channel's meterK.
+export function trigDiff(t: Trig, u: Trig, qual: boolean, k = 1): string[] {
   const c: string[] = [];
   const band = qual && isBand(u.type);
   if (qual && t.type !== u.type) c.push(`TRIG:MODE ${u.type}`);
   if (t.src !== u.src) c.push(`TRIG:EDGE:SOUR CHAN${u.src}`);
   if (t.slope !== u.slope) c.push(`TRIG:EDGE:SLOP ${u.slope}`); // also TRIG:POL: one firmware field
   if (qual) c.push(...qualDiff(t, u));
-  if (band) c.push(...bandCmds(t, u));
-  else if (t.level !== u.level) c.push(`TRIG:EDGE:LEV ${volts(u.level)}`);
+  if (band) c.push(...bandCmds(t, u, k));
+  else if (t.level !== u.level) c.push(`TRIG:EDGE:LEV ${volts(u.level * k)}`);
   if (t.nrej !== u.nrej) c.push(`TRIG:EDGE:NREJ ${onOff(u.nrej)}`);
   if (t.pos !== u.pos) c.push(`TRIG:POS ${u.pos}`);
   if (t.hold !== u.hold) c.push(`TRIG:HOLD ${u.hold}`);
@@ -69,9 +70,9 @@ function qualDiff(t: Trig, u: Trig): string[] {
 // The meter refuses (-222) a HIGH below its current LOW, or a LOW above its current HIGH (measured
 // 0.21.19), so the order must keep every intermediate band valid, for a move up, a move down, a widen
 // and a narrow. `t` is what the meter has now, `u` what we want.
-function bandCmds(t: Pick<Trig, 'lvLow' | 'lvHigh'>, u: Pick<Trig, 'lvLow' | 'lvHigh'>): string[] {
-  const low = t.lvLow !== u.lvLow ? [`TRIG:LEV:LOW ${volts(u.lvLow)}`] : [];
-  const high = t.lvHigh !== u.lvHigh ? [`TRIG:LEV:HIGH ${volts(u.lvHigh)}`] : [];
+function bandCmds(t: Pick<Trig, 'lvLow' | 'lvHigh'>, u: Pick<Trig, 'lvLow' | 'lvHigh'>, k: number): string[] {
+  const low = t.lvLow !== u.lvLow ? [`TRIG:LEV:LOW ${volts(u.lvLow * k)}`] : [];
+  const high = t.lvHigh !== u.lvHigh ? [`TRIG:LEV:HIGH ${volts(u.lvHigh * k)}`] : [];
   // Rising, the new high is above the old low; otherwise the new low goes first, below the old high.
   return u.lvHigh > t.lvHigh ? [...high, ...low] : [...low, ...high];
 }
@@ -222,16 +223,23 @@ function fields(reply: string, n: number): string[] | null {
 const TRIG_WHENS: TrigWhen[] = ['ANY', 'LESS', 'GRE', 'INS', 'OUTS'];
 const oneOf = <T extends string>(r: string, all: readonly T[], cur: T) => all.find((x) => x === r.toUpperCase()) ?? cur;
 
-function qualOf(r: QualReply, t: Scope['trig']): Partial<Scope['trig']> {
+function qualOf(r: QualReply, t: Scope['trig'], k: number): Partial<Scope['trig']> {
   return {
     type: oneOf(r.type, TRIG_READ_TYPES, t.type), when: oneOf(r.when, TRIG_WHENS, t.when),
-    tLow: finite(r.tLow, t.tLow), tUpp: finite(r.tUpp, t.tUpp), lvLow: finite(r.lvLow, t.lvLow), lvHigh: finite(r.lvHigh, t.lvHigh),
+    tLow: finite(r.tLow, t.tLow), tUpp: finite(r.tUpp, t.tUpp), lvLow: finite(r.lvLow, t.lvLow * k) / k, lvHigh: finite(r.lvHigh, t.lvHigh * k) / k,
   };
 }
 
 // VOLT or AMP; anything else (NAN, no reply) keeps the last one. Without the capability every channel is a voltage.
 const unitOf = (r: string | undefined, cur: Unit): Unit => (!unitQ().length ? 'V' : r === 'AMP' ? 'A' : r === 'VOLT' ? 'V' : cur);
 export const readUnits = (r: string[]): Units => { const { ch } = get().scope; return [unitOf(r[0], ch[0].unit), unitOf(r[1], ch[1].unit)]; };
+
+// A shunt stays while the meter has the type and ratio it was sent as; anything else was picked on the meter.
+const shuntStays = (c: Channel, unit: Unit, probe: number) => isShunt(c) && unit === 'A' && probe === c.probe * meterK(c);
+export const meterKs = () => get().scope.ch.map(meterK);
+// An export asks the ratios too while there is a shunt: after one just picked on the meter its file would be off by 1000.
+export const shuntQ = () => (get().scope.ch.some(isShunt) ? ['CHAN1:PROB?', 'CHAN2:PROB?'] : []);
+export const shuntKs = (units: Units, probs: string[]) => get().scope.ch.map((c, i) => (shuntStays(c, units[i], num(probs[i] ?? '')) ? meterK(c) : 1));
 
 // r: its `settings`. qual: the qualified trigger replies, null on firmware without them (the fields then keep their value).
 export function settingsOf({ qual: q, units, view, hold }: ScopeReplies, r: Settings): Partial<Scope> {
@@ -245,24 +253,24 @@ export function settingsOf({ qual: q, units, view, hold }: ScopeReplies, r: Sett
       on: on(r[`d${n}` as 'd1']),
       coup: coupOf(r[`c${n}` as 'c1']),
       unit: unit[i],
-      probe: Number.isFinite(probe) ? probe : c.probe,
+      probe: Number.isFinite(probe) && !shuntStays(c, unit[i], probe) ? probe : c.probe,
       vdivMv: Number.isFinite(vd) && Number.isFinite(probe) ? nearest(get().caps.scope.vdivMv, (vd / probe) * 1000) : c.vdivMv,
       offsetDiv: Number.isFinite(offs) && vd > 0 ? +(offs / vd + shiftDiv).toFixed(2) : c.offsetDiv,
       shiftDiv,
       ...(c.probeWas && unit[i] === c.unit && { probeWas: c.probeWas }),
     };
   };
-  const tb = num(r.tb);
+  const tb = num(r.tb), chs: Scope['ch'] = [ch(0), ch(1)], src = r.src.endsWith('2') ? 2 : 1, k = meterK(chs[src - 1]), lev = num(r.lev);
   return {
-    ch: [ch(0), ch(1)],
+    ch: chs,
     ...(Number.isFinite(tb) ? { tb: nearest(get().caps.scope.timebases, tb) } : {}),
     ...(Number.isFinite(num(r.hoff)) ? { hoff: num(r.hoff) } : {}),
     trig: {
       ...cur.trig,
-      ...(q ? qualOf(q, cur.trig) : {}),
-      src: r.src.endsWith('2') ? 2 : 1,
+      ...(q ? qualOf(q, cur.trig, k) : {}),
+      src,
       slope: slopeOf(r.slope),
-      level: Number.isFinite(num(r.lev)) ? num(r.lev) : cur.trig.level,
+      level: Number.isFinite(lev) ? lev / k : cur.trig.level,
       nrej: r.nrej === 'NAN' ? cur.trig.nrej : on(r.nrej),
       pos: Number.isFinite(num(r.pos)) ? num(r.pos) : cur.trig.pos,
       hold: get().caps.scope.holdoff ? finite(hold, cur.trig.hold) : 0,

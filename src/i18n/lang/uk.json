@@ -1083,5 +1083,6 @@
   "Longer than a burst, shorter than the time between burst starts.": "Довше за пачку, коротше за час між початками пачок.",
   "Curve trace: X = CH2, Y = (CH1 − CH2) ÷ R, generator triangle at 20 Hz. The output stays on or off as it was.": "ВАХ: X = CH2, Y = (CH1 − CH2) ÷ R, генератор — трикутник 20 Hz. Стан виходу не змінюється.",
   "The generator alone sweeps {range}: blue and white LEDs or bipolar sweeps need an amplifier before R. Pick R near the part's resistance.": "Сам генератор дає {range}: для синіх і білих світлодіодів або двополярної розгортки потрібен підсилювач перед R. Обирайте R близьким до опору елемента.",
-  "One ground for CH1, CH2 and the generator; mind the input rating with an amplifier. Current without a part: run Scope Zero and DC Gain on the meter.": "Земля CH1, CH2 і генератора спільна; з підсилювачем зважайте на межу входу. Струм без елемента: виконайте Scope Zero і DC Gain на мультиметрі."
+  "One ground for CH1, CH2 and the generator; mind the input rating with an amplifier. Current without a part: run Scope Zero and DC Gain on the meter.": "Земля CH1, CH2 і генератора спільна; з підсилювачем зважайте на межу входу. Струм без елемента: виконайте Scope Zero і DC Gain на мультиметрі.",
+  "The meter's screen shows mA as A.": "Екран приладу показує mA як A."
 }

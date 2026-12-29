@@ -49,13 +49,13 @@ export function toggleMeasPick(d: Device, picks: MeasPick[], p: MeasPick): MeasP
   const kept = picks.filter((x) => !ownPick(d)(x)).slice(0, Math.max(0, MEAS_MAX - next.length));
   return MEAS_PICKS.filter((x) => next.includes(x) || kept.includes(x));
 }
-export const probeChoices = (d: Device, unit: Unit) => (unit === 'A' ? d.scope.ampProbes : d.scope.probes);
+export const probeChoices = (d: Device, unit: Unit) => (unit === 'A' ? [...d.scope.ampProbes, ...d.scope.ampProbes.map((p) => p / 1000)] : d.scope.probes);
 export const ampOff = (d: Device, i: 0 | 1) => (i && ch2Off(d)) || (d.scope.ampProbes.length ? undefined : why(d, 'amp', N_('This device has no current channels')));
 // The ratio this type had before, so ×1 → Current → Voltage is ×1 again; else the meter's own rule
-// (ScopeRequest::setProbeKind): one both types have stays, or the new type's first.
+// (ScopeRequest::setProbeKind): one it has for both types stays (×1 is not 1 Ω), or the new type's first.
 export function typeChange(d: Device, c: Pick<Channel, 'probe' | 'probeWas'>, unit: Unit) {
-  const list = probeChoices(d, unit);
-  return { unit, probe: [c.probeWas, c.probe].find((p) => p && list.includes(p)) ?? list[0], probeWas: c.probe };
+  const own = unit === 'A' ? d.scope.ampProbes : d.scope.probes, was = c.probeWas;
+  return { unit, probe: was && probeChoices(d, unit).includes(was) ? was : own.includes(c.probe) ? c.probe : own[0], probeWas: c.probe };
 }
 export const vdivSteps = (d: Device) => d.scope.vdivMv;
 // The time/div steps offered (s/div); in X-Y only those the meter's X-Y takes.

@@ -306,7 +306,11 @@ export const vdiv = (c: { vdivMv: number; probe: number }) => (c.vdivMv * c.prob
 export type Unit = 'V' | 'A';
 type Scaled = { vdivMv: number; probe: number; unit: Unit };
 export const perDivText = (c: Scaled) => `${fmtVolt(vdiv(c), c.unit)}/div`;
-export const probeText = (probe: number, unit: Unit) => (unit === 'A' ? `${1000 / probe} mV/A` : `×${probe}`);
+export const probeText = (probe: number, unit: Unit) => (unit === 'V' ? `×${probe}` : isShunt({ probe, unit }) ? `${1 / probe} Ω` : `${1000 / probe} mV/A`);
+// The meter takes no shunts (PROB 10, 100, 1000 A/V only). 1, 10 and 100 Ω are those ratios times 1000, so the store has
+// the true A/V and src/io multiplies by meterK on the way out, divides on the way in. The meter's screen reads A for mA.
+export const isShunt = (c: { probe: number; unit: Unit }) => c.unit === 'A' && c.probe <= 1;
+export const meterK = (c: { probe: number; unit: Unit }) => (isShunt(c) ? 1000 : 1);
 
 // Hazardous live voltage (common touch limits: 60 V DC, 30 V AC rms). OL on the top V range is above
 // 1000 V. The firmware warns about neither (upstream #42).

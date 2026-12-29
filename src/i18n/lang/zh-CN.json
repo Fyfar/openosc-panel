@@ -1083,5 +1083,6 @@
   "Longer than a burst, shorter than the time between burst starts.": "长于一个突发，短于相邻突发起点的间隔。",
   "Curve trace: X = CH2, Y = (CH1 − CH2) ÷ R, generator triangle at 20 Hz. The output stays on or off as it was.": "伏安特性：X = CH2，Y = (CH1 − CH2) ÷ R，信号发生器输出 20 Hz 三角波。输出开关状态不变。",
   "The generator alone sweeps {range}: blue and white LEDs or bipolar sweeps need an amplifier before R. Pick R near the part's resistance.": "仅用信号发生器的扫描范围为 {range}：蓝光、白光 LED 或双极性扫描需在 R 前加放大器。R 应接近被测元件的电阻。",
-  "One ground for CH1, CH2 and the generator; mind the input rating with an amplifier. Current without a part: run Scope Zero and DC Gain on the meter.": "CH1、CH2 与信号发生器共地；使用放大器时注意输入上限。未接元件却有电流：请在仪表上运行 Scope Zero 和 DC Gain。"
+  "One ground for CH1, CH2 and the generator; mind the input rating with an amplifier. Current without a part: run Scope Zero and DC Gain on the meter.": "CH1、CH2 与信号发生器共地；使用放大器时注意输入上限。未接元件却有电流：请在仪表上运行 Scope Zero 和 DC Gain。",
+  "The meter's screen shows mA as A.": "仪表屏幕将 mA 显示为 A。"
 }
