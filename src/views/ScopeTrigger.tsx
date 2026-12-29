@@ -71,7 +71,7 @@ function Trigger50({ s, set, say }: { s: Scope; set: SetScope; say: (m: string) 
 function LevelSlider({ s, v, label, onChange }: { s: Scope; v: number; label: string; onChange: (v: number) => void }) {
   return (
     <Slider label={label} value={v} {...levelRange(s)}
-      show={fmtVolt(v)} color={CH_COLOR[s.trig.src - 1]} onChange={onChange} />
+      show={fmtVolt(v, s.ch[s.trig.src - 1].unit)} color={CH_COLOR[s.trig.src - 1]} onChange={onChange} />
   );
 }
 
@@ -111,7 +111,7 @@ function TimeCondition({ tg, setT, say }: { tg: ScopeTrig; setT: (p: Partial<Sco
       {lower && <TimeField label={tg.when === 'GRE' ? t('Longer than') : t('Min')} v={tg.tLow} onCommit={commit('tLow')} />}
       {upper && <TimeField label={tg.when === 'LESS' ? t('Shorter than') : t('Max')} v={tg.tUpp} onCommit={commit('tUpp')} />}
       {(lower || upper) && Number.isFinite(srate) && srate > 0 && (
-        <p className="text-[11px] text-muted">{t('Resolution ≈ {res} (one sample at the current rate)', { res: fmtTime(1 / srate) })}</p>
+        <p className="text-[11px] text-muted">{t('Resolution ≈ {res} (one sample)', { res: fmtTime(1 / srate) })}</p>
       )}
     </div>
   );
@@ -126,7 +126,7 @@ function Holdoff({ v, off, onChange, say }: { v: number; off?: string; onChange:
   return (
     <div className={clsx('space-y-1', off && 'opacity-60')}>
       <TimeField label={t('Holdoff')} v={v} fmt={(s) => (s ? fmtTime(s) : t('Off'))} disabled={!!off} onCommit={commit} />
-      <p className="text-[11px] text-muted">{off ?? t('Longer than a burst, shorter than the time between burst starts. A long one means fewer records, also for the decoder.')}</p>
+      <p className="text-[11px] text-muted">{off ?? t('Longer than a burst, shorter than the time between burst starts.')}</p>
     </div>
   );
 }

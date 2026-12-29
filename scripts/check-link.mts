@@ -7,11 +7,12 @@ import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setM
 import { startDmmLog } from '../src/dmmlog.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
+import { fwHas } from '../src/caps/openosc.ts';
 import { msgText } from '../src/caps/index.ts';
 // The firmware dialog's title while it shows, else null.
 const asked = () => (useDev.getState().fwWarn ? msgText(useDev.getState().caps.firmwareAsk?.title) ?? null : null);
 import { bodePlan, TIMEBASES } from '../src/device.ts';
-import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
+import { ACQ_SETT_FIELDS, ACQ_SETT_FIELDS_0246, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakePort, fakeSerial, fileDevice, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
 import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
 import { curveTrace, readArb, uploadArb } from '../src/io/gen.ts';
 import { arbBlock, codesOf } from '../src/arb.ts';
@@ -223,7 +224,7 @@ await lateSlow(1000, 'late "slow" reply shifted the next answer');
 // frequency set answer NAN; `stuckAt`: all of them; `outOffAt`: that OUTP? query reads 0, `muteAt`: never answers; `pairMissAt`: that CH2 read is of the next record; `amp`: volts
 // peak per channel; `saved`: the V/div CHAN1:SCAL? reports before the sweep.
 function fakeBode() {
-  const st = { hold: '0', mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, poin: 0, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, muteAt: 0, outQ: 0, ch2Seq: 0, pairMissAt: 0, freqSets: 0, star: [] as string[], levRefused: false, levLost: false, err: '', toneFlags: 0, tones: 0 };
+  const st = { units: null as string[] | null, hold: '0', mode: 'RUNT', shortSett: false, freq: 1000, tb: 1e-3, vd: [1, 1], amp: [1, 0.5], saved: '1', src: 1, poin: 0, seq: 0, nan: 0, nanAt: 0, stuckAt: 0, outOffAt: 0, muteAt: 0, outQ: 0, ch2Seq: 0, pairMissAt: 0, freqSets: 0, star: [] as string[], levRefused: false, levLost: false, err: '', toneFlags: 0, tones: 0 };
   const xinc = () => (20 * st.tb) / 65536;
   const cfg: Record<string, string> = {
     '*IDN?': 'OpenOSC,DS1052,T,0.21.14', '*OPC?': '1', 'SYST:ERR?': '0,"No error"', 'TIM:SCAL?': '0.001', 'TIM:OFFS?': '0',
@@ -261,14 +262,15 @@ function fakeBode() {
   const wave: Record<string, () => Answer> = {
     ...Object.fromEntries([1000, 3162.28, 10000].map((f) => [`WAV:TONE? ${f}`, tone])),
     'CHAN1:SCAL?': () => st.saved, 'TRIG:MODE?': () => st.mode, 'TRIG:HOLD?': () => st.hold, 'WAV:PRE?': pre, 'SYST:ERR?': () => (st.err === 'lost' ? ((st.err = ''), null) : st.err || '0,"No error"'),
-    'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, ask), 'ACQ:SETT?': () => grouped(ACQ_SETT_FIELDS.slice(st.shortSett ? 1 : 0), ask), 'WAV:SEQ?': () => String(st.seq + (st.src === 2 && ++st.ch2Seq === st.pairMissAt ? 1 : 0)), 'WAV:DATA?': data, 'OUTP?': () => (++st.outQ === st.outOffAt ? '0' : st.outQ === st.muteAt ? null : '1'),
+    'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, ask), 'ACQ:SETT?': () => grouped(st.shortSett ? ACQ_SETT_FIELDS.slice(1) : st.units ? ACQ_SETT_FIELDS_0246 : ACQ_SETT_FIELDS, ask), 'CHAN1:UNIT?': () => ask('CHAN1:UNIT?'), 'CHAN2:UNIT?': () => ask('CHAN2:UNIT?'), 'WAV:SEQ?': () => String(st.seq + (st.src === 2 && ++st.ch2Seq === st.pairMissAt ? 1 : 0)), 'WAV:DATA?': data, 'OUTP?': () => (++st.outQ === st.outOffAt ? '0' : st.outQ === st.muteAt ? null : '1'),
   };
-  const ask = (q: string) => (q === 'CHAN1:SCAL?' ? st.saved : q === 'TRIG:MODE?' ? st.mode : cfg[q]);
+  const ask = (q: string) => (q.endsWith(':UNIT?') ? st.units?.[+q[4] - 1] ?? 'NAN' : q === 'CHAN1:SCAL?' ? st.saved : q === 'TRIG:MODE?' ? st.mode : cfg[q]);
   const dev = tableDevice(setting, wave, cfg);
   return { dev, st };
 }
 async function runBode(setup: (st: ReturnType<typeof fakeBode>['st']) => void, storeTb = 15, fw = '0.21.14', kind: 'usb' | 'wifi' = 'usb', tone = false) {
   const { dev, st } = fakeBode();
+  if (fwHas(fw, 'ampUnit')) st.units = ['VOLT', 'VOLT'];
   setup(st);
   useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw }, 'ZT703S', tone ? 'DATA=TONE' : ''), profile: 'DS1052', error: null });
   useDev.getState().patch('scope', { tb: TIMEBASES[storeTb] });
@@ -454,11 +456,35 @@ for (const kind of ['usb', 'wifi'] as const) {
   const old = await runBode((st) => (st.nanAt = 2), 15, '0.24.5');
   assert.ok(!old.sent.some((c) => c.startsWith('TRIG:HOLD')), '0.24.5: no holdoff command or query');
 }
+// A current channel (0.24.6): refused from the store with nothing sent, and again on the type the meter answers, on both
+// of readSaved's paths, before any setting; the last result stays and the lease is free.
+{
+  const before = [{ f: 1000, db: -1, ph: 0 }], SETS = /^(SOUR|OUTP|CHAN|TRIG|TIM|ACQ|RUN|STOP|SING)[^?]*$/;
+  const refused = async (store: 'V' | 'A', units: string[], shortSett = false) => {
+    const { scope, bode } = useDev.getState();
+    useDev.setState({ scope: { ...scope, ch: [{ ...scope.ch[0], unit: 'V' }, { ...scope.ch[1], on: false, unit: store }] }, bode: { ...bode, points: before, ran: { points: { start: 1, stop: 2, n: 1, ppd: 1 } } } });
+    const r = await runBode((st) => Object.assign(st, { units, shortSett }), 15, '0.24.6');
+    const s = useDev.getState();
+    return { r, kept: r.points === before && s.bode.ran.points?.stop === 2, free: s.lease === null && !s.bode.running };
+  };
+  const want = 'Bode: CH2 is set to Current: set it to Voltage on the Oscilloscope tab.';
+  const early = await refused('A', ['VOLT', 'AMP']);
+  assert.deepEqual([early.r.error, early.kept, early.free, early.r.sent.filter((c) => /ACQ|CHAN|SOUR/.test(c))], [want, true, true, []], 'Current in the store: refused before anything is sent');
+  for (const shortSett of [false, true]) {
+    const late = await refused('V', ['VOLT', 'AMP'], shortSett);
+    assert.deepEqual([late.r.error, late.kept, late.free], [want, true, true], `changed on the meter just before, short reply ${shortSett}`);
+    assert.ok(late.r.sent.includes('ACQ:SETT?') && late.r.sent.includes('CHAN2:UNIT?') === shortSett, 'the units were read on the path meant');
+    assert.deepEqual(late.r.sent.filter((c) => SETS.test(c)), [], 'no setting sent');
+  }
+  const { r, kept } = await refused('V', ['VOLT', 'VOLT']);
+  assert.deepEqual([r.points.length, kept, r.error], [3, false, null], 'both Voltage: the sweep runs');
+}
 // The link drops while a point settles (10 Hz: 0.5 s with no link call). The lease goes with the connection;
 // `back` decides what the panel's reconnect brings: the same meter, another one, or nothing.
 async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false, fw = '0.21.14', hold = '0') {
   const old = fakeBode();
   old.st.hold = hold;
+  if (fwHas(fw, 'ampUnit')) old.st.units = ['VOLT', 'VOLT'];
   useDev.setState({ ...asMeter({ model: 'DS1052', serial: 'T', fw }, 'ZT703S'), profile: 'DS1052', error: null });
   useDev.getState().patch('bode', { start: 10, stop: 100, ppd: 2 });
   await link.open(old.dev.port);
@@ -472,6 +498,7 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false, fw = 
   if (stop) bodeStop();
   const next = fakeBode();
   next.st.hold = old.st.hold;
+  next.st.units = old.st.units;
   if (back === 'none') useDev.setState({ link: 'disconnected' });
   else {
     await link.open(next.dev.port);
@@ -582,7 +609,7 @@ async function connectBoard(fw: string, answer: (c: string) => string | undefine
   assert.deepEqual([first.board, first.tone, first.gen.ack, first.scope.swap], ['ZT706S', true, true, true], 'first: a ZT706S on 0.23.31 with TONE');
   const second = await capsAfter('0.21.9', '', 'NAN', '-241,"Hardware missing"');
   assert.deepEqual([second.board, second.firmware, second.tone, second.gen.ack, second.scope.swap, second.scope.trigTypes, Object.keys(second.why).sort()],
-    ['ZT703S', 'OpenOSC 0.21.9', false, false, false, ['EDGE'], ['arb', 'cal', 'decoderSetup', 'holdoff', 'qualTrig']], 'second: a ZT703S on 0.21.9, nothing left of the first');
+    ['ZT703S', 'OpenOSC 0.21.9', false, false, false, ['EDGE'], ['amp', 'arb', 'cal', 'decoderSetup', 'holdoff', 'qualTrig']], 'second: a ZT703S on 0.21.9, nothing left of the first');
 }
 
 // --- a part the device lacks: its instrument stays off and nothing about it is sent or checked ---

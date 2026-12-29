@@ -234,7 +234,7 @@ function LinkStatus() {
 
 function MoreMenu() {
   const dev = useDevice(), lease = useDev((s) => s.lease), mode = useDev((s) => s.mode);
-  const files = filesOff(dev), cal = calOff(dev), pip = useDev((s) => s.pip);
+  const files = filesOff(dev), cal = useDev((s) => calOff(deviceOf(s), s.scope.ch)), pip = useDev((s) => s.pip);
   return (
     <Menu id="more-menu" trigger={<MoreVertical size={14} />} title={t('More')} className="w-60 text-sm">
       <MenuItem onClick={() => void io.deviceInfo()}><Info size={14} /> {t('Device info & diagnostics')}</MenuItem>
