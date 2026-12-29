@@ -45,7 +45,7 @@ export type Msg = { text: string; values?: Record<string, string | number> };
 export const msgText = (m: Msg | undefined) => (m ? t(m.text, m.values) : undefined);
 
 // The features a device may lack, each with the reason shown on its disabled control.
-export type Feature = 'ch2' | 'bode' | 'files' | 'cal' | 'qualTrig' | 'xy' | 'math' | 'arb' | 'shapes' | 'decoderSetup';
+export type Feature = 'ch2' | 'bode' | 'files' | 'cal' | 'qualTrig' | 'holdoff' | 'xy' | 'math' | 'arb' | 'shapes' | 'decoderSetup';
 
 // A part the caller only reaches once the device has it (its instrument is on): a missing one is a bug, not a limit.
 export function need<K extends 'gen' | 'dmm' | 'decoder'>(c: Caps, k: K): NonNullable<Caps[K]> {
@@ -84,6 +84,7 @@ export type Caps = {
     view: boolean; // DISP:CONT? POSITION<n>
     swap: boolean; // SYST:SET? "display.swap_channels"
     calibration: boolean;
+    holdoff: boolean; // TRIG:HOLD
   };
   // null: the device has no such part; its instrument is off and nothing about it is sent or checked.
   gen: {

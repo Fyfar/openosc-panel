@@ -6,13 +6,13 @@ import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
 import { curveTrace } from '../src/io/gen.ts';
 import { clearHistory, clearRef, freezeRef, scopeData, showHistory, shownMarks, shownMeas, stepHistory } from '../src/io/scopeData.ts';
-import { exportScope, scopeLoop, scopeRun, scopeSingle } from '../src/io/scope.ts';
+import { exportScope, scopeAuto, scopeLoop, scopeRun, scopeSingle } from '../src/io/scope.ts';
 import { heldZoom, nextZoom, screenWindow, zoomScope } from '../src/io/scopeZoom.ts';
 import { scopeDiff, swapGrouped } from '../src/io/scopeSettings.ts';
 import { setWorkspace, useDev } from '../src/store.ts';
 import { FW, openoscCaps } from '../src/caps/openosc.ts';
-import { PERSIST_INFINITE, TIMEBASES } from '../src/device.ts';
-import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecoder, fakePort, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
+import { PERSIST_INFINITE, REDUCTIONS, TIMEBASES } from '../src/device.ts';
+import { ACQ_SETT_FIELDS, ACQ_SETT_FIELDS_0246, ACQ_STAT_FIELDS, type Answer, distinct, enc, fakeDecoder, fakeHoldoff, fakePort, grouped, IDN, tableDevice, until, asMeter } from './fake-device.mts';
 
 // --- record zoom: the window of a stopped record in the screenWindow shape; 1-2-5 steps around the pointer, an
 // unsnapped Fit, clamps at the record's ends, at 10 samples and at the normal screen when that is longer
@@ -57,7 +57,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, mean: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, shift: false, mixed: false, meas2: '', clip1: false, chSeq: false }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
+  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, shift: false, mixed: false, meas2: '', clip1: false, chSeq: false, noRecord: 0, stopWait: 0, units: false }; // chSeq: CH2's per-channel reads come from another record; clip1: CH1's readouts report a clip; meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -83,7 +83,9 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     if (!w.poin) { bytes[7] = knob.rail; reads.push({ at: performance.now(), src: w.src, star: w.star, stop: w.stop }); }
     return block(bytes);
   };
-  const frame = (buckets = 0) => {
+  const waits: number[] = []; // when each read that finds no new record (knob.noRecord: ms until its NAN) was asked
+  const frame = (buckets = 0): Answer => {
+    if (knob.noRecord) { waits.push(performance.now()); return { after: knob.noRecord, reply: 'NAN' }; }
     if (cfg['TRIG:STAT?'] !== 'STOP' && !knob.roll) w.seq++; // a held record keeps its sequence
     // shift: a qualified trigger, elsewhere in every other record. mixed: Auto, every other record untriggered (origin
     // 0), the rest triggered at the firmware's pretrigger point ((65536 − 1)·500/1000, floored).
@@ -96,15 +98,17 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     if (knob.pulse) one.fill(228, (p.n >> 2) * pt, (p.n >> 1) * pt);
     return block(Uint8Array.from([...head, ...shown.flatMap(() => [...one])]));
   };
+  let stoppedAt = 0; // knob.stopWait: ms after STOP with no record held yet, each WAV:PRE? then waiting 1 s for one
   const setting: Record<string, (arg: string) => void> = {
     'WAV:SOUR': (a) => (w.src = a), 'WAV:STAR': (a) => (w.star = +a), 'WAV:STOP': (a) => (w.stop = +a),
     'WAV:POIN': (a) => (w.poin = +a), 'WAV:POIN:MODE': (a) => { w.peak = a === 'PEAK'; w.mean = a === 'MEAN'; },
-    STOP: () => (cfg['TRIG:STAT?'] = 'STOP'), RUN: () => (cfg['TRIG:STAT?'] = 'TD'), SING: () => (cfg['TRIG:STAT?'] = 'WAIT'),
+    STOP: () => { cfg['TRIG:STAT?'] = 'STOP'; stoppedAt = performance.now(); }, RUN: () => (cfg['TRIG:STAT?'] = 'TD'), SING: () => (cfg['TRIG:STAT?'] = 'WAIT'),
   };
   const { d: decoder, answer: decAnswer } = fakeDecoder(block);
   decoder.prot = 'UART'; // on at the meter, set up on its menu
   decoder.on = true;
   const wave: Record<string, () => Answer> = {
+    'WAV:PRE?': () => (cfg['TRIG:STAT?'] === 'STOP' && performance.now() < stoppedAt + knob.stopWait ? { after: 1000, reply: 'NAN' } : cfg['WAV:PRE?']),
     'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew + (knob.drift ? reads.length : 0)) + (knob.chSeq && w.src === 'CHAN2' ? 1 : 0)), 'WAV:DATA?': data, 'WAV:FRAM?': () => frame(),
     'WAV:MEAS? SCR': () => {
       const r = knob.meas2 && w.src === 'CHAN2' ? cfg['WAV:MEAS? SCR'].replace(/^[^,]*/, knob.meas2) : cfg['WAV:MEAS? SCR'];
@@ -122,12 +126,13 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     'ACQ:STAT?': () => grouped(ACQ_STAT_FIELDS, (q) => cfg[q]),
     'ACQ:SETT?': () => {
       if (knob.nanOnce) return (knob.nanOnce = false), 'NAN'; // the query failed this once (busy)
-      const sent = knob.extraField ? [...ACQ_SETT_FIELDS, 'X'] : ACQ_SETT_FIELDS.slice(0, ACQ_SETT_FIELDS.length - knob.cutField);
+      const sent = knob.units ? ACQ_SETT_FIELDS_0246 : knob.extraField ? [...ACQ_SETT_FIELDS, 'X'] : ACQ_SETT_FIELDS.slice(0, ACQ_SETT_FIELDS.length - knob.cutField);
       return grouped(sent, (q) => cfg[q]);
     },
   };
-  const dev = tableDevice(setting, wave, cfg, decAnswer);
-  return { dev, cfg, reads, knob, decoder, views };
+  const { h: hold, answer: holdAnswer } = fakeHoldoff();
+  const dev = tableDevice(setting, wave, cfg, (c) => { const a = holdAnswer(c); return a === undefined ? decAnswer(c) : a; });
+  return { dev, hold, cfg, reads, knob, decoder, views, waits };
 }
 
 // The firmware rule a second WAV:PRE? on a channel breaks: it releases that channel's record and
@@ -387,7 +392,7 @@ async function withScope({ fft, decoder = false, xy = false, fw = '0.21.9', samp
     await stopLoop();
     await link.close();
   }
-  assert.equal(repeatedPre(s.dev.written), 0, 'no second WAV:PRE? on a channel before its data (FFT runs)');
+  if (!s.knob.stopWait) assert.equal(repeatedPre(s.dev.written), 0, 'no second WAV:PRE? on a channel before its data (FFT runs)');
 }
 const minGap = (reads: Fake['reads']) => Math.min(...reads.slice(1).map((r, i) => r.at - reads[i].at));
 const MIN_GAP = 450; // 500 ms, less the fake port's jitter on a loaded CI runner (without the limit: ~15 ms)
@@ -705,6 +710,17 @@ await withScope({ fft: false, fw: '0.22.15', cfg: { 'TRIG:STAT?': 'STOP' } }, as
   assert.equal(freq()?.n, 1, '0.22, stopped: counted once');
 });
 
+// --- no new record (a long trigger holdoff): the meter answers NAN only after 1 s + the record + the larger of
+// 1 s and a quarter of the record (0.23.13). The panel takes that answer; timing out before it costs a resync.
+await withScope({ fft: false, fw: '0.23.31' }, async (s) => {
+  await until(() => scopeData.frames.length === 2, 'live frames before the trigger stops');
+  s.knob.noRecord = 2050;
+  const syncs = () => s.dev.written.filter((c) => c === '*ESE?').length, y0 = syncs(), waits0 = s.waits.length;
+  await until(() => s.waits.length >= waits0 + 2, 'asked again after the empty answer', 8000);
+  assert.equal(syncs(), y0, 'no resync while the meter waits for a record');
+  s.knob.noRecord = 0;
+});
+
 // --- full-record export (CSV, .sr): every channel in one transaction from one held record. A running scope is
 // stopped for it and started again as it was (Single re-armed), with nothing else sent in between; channels of
 // two records save no file and name the export.
@@ -757,6 +773,52 @@ await withScope({ fft: false }, async (s) => {
   const { file } = await exported(s, 'csv');
   assert.equal(file, null, 'channels of two records: no file');
   assert.match(useDev.getState().error ?? '', /^CSV export failed: channels came from different frames/);
+});
+
+// STOP while the meter still finishes a capture (up to 2 s, nothing held): the export waits for that record. None in
+// the end: no file, the reason told, and the scope runs again either way.
+for (const stopWait of [1800, 60_000]) {
+  await withScope({ fft: false }, async (s) => {
+    s.knob.stopWait = stopWait;
+    const { sent, file } = await exported(s, 'csv');
+    assert.equal(!!file, stopWait < 2000, `capture ends ${stopWait} ms after STOP: ${useDev.getState().error}`);
+    assert.match(useDev.getState().error ?? '', stopWait < 2000 ? /^$/ : /^CSV export failed: preamble "NAN/);
+    assert.equal(sent.findLast((c) => ['STOP', 'RUN', 'SING'].includes(c)), 'RUN', 'started again');
+  });
+}
+
+// --- trigger holdoff (0.24.6): its own query, on both read paths, beside the view shift and the Samples row
+const HOLD = /^TRIG:HOLD/, holdSets = (s: Fake) => s.dev.written.filter((c) => c.startsWith('TRIG:HOLD '));
+const storeHold = () => useDev.getState().scope.trig.hold;
+for (const [what, knobs, swapped] of [['grouped', { units: true }, false], ['single queries', { cutField: 1 }, false], ['swapped', { units: true }, true]] as const) {
+  const view = { '*OPC?': '1', 'DISP:CONT? POSITION1': '400', 'DISP:CONT? POSITION2': '500', 'DISP:CONT? REDUCTION': '1,"HD"' };
+  await withScope({ fft: false, fw: '0.24.6', cfg: view }, async (s) => {
+    Object.assign(s.knob, knobs);
+    link.swapped = swapped;
+    s.hold.s = 0.01; // set with the meter's keys
+    const seen = () => useDev.getState().scope;
+    await until(() => storeHold() === 0.01 && seen().ch[swapped ? 1 : 0].shiftDiv === 0.8, `${what}: the meter's holdoff read`, 4000);
+    assert.deepEqual([seen().ch[swapped ? 0 : 1].shiftDiv, seen().reduction], [0, REDUCTIONS[1]], `${what}: the view replies keep their places`);
+    assert.deepEqual(holdSets(s), [], `${what}: not echoed back`);
+    if (what !== 'grouped') return;
+    useDev.setState({ link: 'connected' }); // edits reach the meter only on a connected link
+    useDev.getState().patch('scope', { trig: { ...seen().trig, hold: 0.025 } });
+    await until(() => s.hold.s === 0.025, 'the edit reaches the meter');
+    await sleep(700); // a settings read later
+    assert.deepEqual([storeHold(), holdSets(s)], [0.025, ['TRIG:HOLD 0.025']], 'sent once, shown as set');
+    s.hold.nan = true;
+    await sleep(700);
+    assert.equal(storeHold(), 0.025, 'a NAN reply keeps the last value');
+    s.hold.nan = false;
+    assert.equal(await scopeAuto(), 'Auto setup applied', 'Auto that only cleared the holdoff did change something');
+    assert.equal(storeHold(), 0, 'Auto setup switches it off');
+    useDev.setState({ link: 'disconnected' });
+  }).finally(() => { link.swapped = false; });
+}
+useDev.setState((st) => ({ scope: { ...st.scope, trig: { ...st.scope.trig, hold: 0.01 } } })); // left by another meter
+await withScope({ fft: false, fw: '0.24.5' }, async (s) => {
+  await until(() => storeHold() === 0, '0.24.5: no holdoff, so Off');
+  assert.ok(!s.dev.written.some((c) => HOLD.test(c)), '0.24.5 never gets TRIG:HOLD');
 });
 
 // --- measurement statistics: a stopped scope repeats its record, counted once; a setting change restarts them

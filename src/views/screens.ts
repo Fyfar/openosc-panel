@@ -65,6 +65,7 @@ export const interleaveNote = (d: Device) => msgText(d.scope.interleaveNote)!;
 // Every trigger type, those the device lacks off with the reason (Edge is always on).
 export const trigTypes = (d: Device) =>
   TRIG_TYPES.map((o) => ({ ...o, off: d.scope.trigTypes.includes(o.id as never) ? undefined : why(d, 'qualTrig', N_('This device has no such trigger')) }));
+export const holdoffOff = (d: Device) => (d.scope.holdoff ? undefined : why(d, 'holdoff', N_('This device has no trigger holdoff')));
 export function xyOff(d: Device, ch: Ch) {
   const off = derivedOff(d).xy;
   if (off) return msgText(off)!;

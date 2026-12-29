@@ -453,7 +453,7 @@
   "Peak (f0)": "峰值 (f0)",
   "Peak to peak": "峰峰值",
   "pending, {n} points (not uploaded)": "待上传，{n} 个点（未上传）",
-  "Performance profile 200/100 (USB is off in faster profiles)": "性能配置 200/100（更快的配置中 USB 会关闭）",
+  "Any performance profile from OpenOSC 0.24.5; on older firmware 200/100 (USB is off in faster ones)": "OpenOSC 0.24.5 起可用任意性能配置；更早的固件用 200/100（更快的配置中 USB 会关闭）",
   "Period": "周期",
   "PERSIST": "余辉",
   "Persistence and reference waveforms": "余辉和参考波形",
@@ -1006,5 +1006,10 @@
   "Picture-in-picture": "画中画",
   "Not connected": "未连接",
   "No picture-in-picture for this view yet": "此视图暂不支持画中画",
-  "No new data for {n} s": "{n} 秒无新数据"
+  "No new data for {n} s": "{n} 秒无新数据",
+  "This device has no trigger holdoff": "此设备没有触发释抑",
+  "holdoff {time}": "释抑 {time}",
+  "Holdoff": "释抑",
+  "\"{text}\" is not a holdoff: type 100 µs to 10 s, or 0 for Off.": "“{text}”不是有效的释抑时间：请输入 100 µs 至 10 s，或输入 0 关闭。",
+  "Longer than a burst, shorter than the time between burst starts. A long one means fewer records, also for the decoder.": "应长于一个脉冲串，短于两个脉冲串起点的间隔。释抑时间长时，记录会变少，解码器可用的记录也会变少。"
 }

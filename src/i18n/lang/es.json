@@ -453,7 +453,7 @@
   "Peak (f0)": "Pico (f0)",
   "Peak to peak": "Pico a pico",
   "pending, {n} points (not uploaded)": "pendiente, {n} puntos (sin cargar)",
-  "Performance profile 200/100 (USB is off in faster profiles)": "Perfil de rendimiento 200/100 (USB se desactiva en los perfiles más rápidos)",
+  "Any performance profile from OpenOSC 0.24.5; on older firmware 200/100 (USB is off in faster ones)": "Cualquier perfil de rendimiento desde OpenOSC 0.24.5; con firmware anterior, 200/100 (en los más rápidos el USB se desactiva)",
   "Period": "Periodo",
   "PERSIST": "PERSIST.",
   "Persistence and reference waveforms": "Persistencia y formas de onda de referencia",
@@ -1006,5 +1006,10 @@
   "Picture-in-picture": "Imagen en imagen",
   "Not connected": "Sin conexión",
   "No picture-in-picture for this view yet": "Esta vista aún no tiene imagen en imagen",
-  "No new data for {n} s": "Sin datos nuevos desde hace {n} s"
+  "No new data for {n} s": "Sin datos nuevos desde hace {n} s",
+  "This device has no trigger holdoff": "Este dispositivo no tiene holdoff de disparo",
+  "holdoff {time}": "holdoff {time}",
+  "Holdoff": "Holdoff",
+  "\"{text}\" is not a holdoff: type 100 µs to 10 s, or 0 for Off.": "«{text}» no es un holdoff: escriba de 100 µs a 10 s, o 0 para desactivarlo.",
+  "Longer than a burst, shorter than the time between burst starts. A long one means fewer records, also for the decoder.": "Más largo que una ráfaga y más corto que el tiempo entre inicios de ráfaga. Si es largo, hay menos registros, también para el decodificador."
 }

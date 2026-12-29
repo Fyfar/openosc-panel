@@ -114,7 +114,7 @@ async function readScope(force = false, settings = true, lease = false) {
   const r = await readScopeReplies(settings, lease ? ['WAV:SEQ?'] : []);
   if (!r) return;
   const swe = r.status.swe.toUpperCase();
-  if (r.settings) remote('scope', { ...settingsOf(r.settings, r.qual, r.view), sweep: sweepOf(swe) }, force);
+  if (r.settings) remote('scope', { ...settingsOf(r.settings, r.qual, r.view, r.hold), sweep: sweepOf(swe) }, force);
   else if (swe !== 'NAN') remote('scope', { sweep: sweepOf(swe) }, force);
   applyStatus(r.status, swe);
 }
@@ -258,6 +258,9 @@ export function geoKey() {
 // How long a fresh record can take: its own duration, or the screen at the timebase now set (a
 // change not yet applied leaves the old record's geometry, e.g. 10 ms/div → 1 s/div).
 const recordMs = (geo: Geo) => 1000 * Math.max(geo.samples * geo.interval, 10 * get().scope.tb);
+// Past the firmware's own wait for one (waitFrame, 0.23.13: 1 s + the record + the larger of 1 s and a quarter of
+// it, then NAN): giving up first costs a resync.
+const freshMs = (record: number) => 1500 + record + Math.max(1000, record / 4);
 
 // Both channels of one acquisition in one block (firmware ≥ 0.21.9). `view` (0.22.7): WAV:VIEW? sends `pts`
 // min/max pairs in the same format but releases the record once staged, so the meter keeps capturing while
@@ -275,7 +278,7 @@ async function fetchFrame(geo: Geo, pts: number, mode: PointMode, view = false, 
   const windowOf = (f: Frame) => screenWindow(geo.samples, geo.interval, origin0(f), s, zoom);
   const placed = (f: Frame[]) => { const v = f.length ? windowOf(f[0]) : w; return v.first === w.first && v.end === w.end; };
   const m = bucketMode(mode, strideOf(w.end - w.first, pts));
-  const timeout = 1500 + recordMs(geo); // a fresh record: the firmware waits 1 s + its duration
+  const timeout = freshMs(recordMs(geo));
   const n = early ? WIRELESS_VIEWS : 1;
   const read = view ? Array<string>(n).fill(`WAV:VIEW? ${pts}`) : [`WAV:POIN ${pts}`, ...modeCmd(m), ...Array<string>(n).fill('WAV:FRAM?')];
   // The geometry is the record's, not the settings': a Single after a stopped record shown at another
@@ -728,7 +731,7 @@ export const scopeForce = async () => { await ctl(['TFORce']); readSoon(); };
 // reports success either way, so pause reads and compare settings ourselves.
 export function scopeAuto(): Promise<string> {
   return withReadsPaused(async () => {
-    const key = () => { const s = get().scope; return JSON.stringify([s.tb, s.ch[0].vdivMv, s.ch[1].vdivMv, s.trig.level]); };
+    const key = () => { const s = get().scope; return JSON.stringify([s.tb, s.ch[0].vdivMv, s.ch[1].vdivMv, s.trig.level, s.trig.hold]); };
     const before = key();
     const err = await ctl(['AUToscale', '*OPC?'], 60000);
     await readScope(true, true, true).catch(() => {});
@@ -741,6 +744,19 @@ export function scopeAuto(): Promise<string> {
 // a record it hasn't read yet, and a repeated WAV:PRE? waits ≤ 1 s for one (NAN for slower records): so a
 // running scope is stopped for the read, then started again as it was (Single re-armed). Stopped, every read is
 // of the record on hold, so CH1 and CH2 match; a mismatch means the record changed on the device itself.
+// STOP may let the running capture finish first, for up to 2 s with nothing held (deep records: firmware HoldWaitMs),
+// and WAV:PRE? gives up after 1 s.
+const STOP_TRIES = 3;
+async function heldChannel(i: 0 | 1, tries: number, run: Run): Promise<Frame> {
+  for (;;) {
+    try {
+      return await fetchChannel(i, 0, 30000, true, 'STR', run);
+    } catch (e) {
+      if (--tries <= 0 || !errText(e).startsWith('preamble "NAN')) throw e;
+    }
+  }
+}
+
 function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
   return link.tx(async (run) => {
     const [stat] = await run(['TRIG:STAT?'], 1500);
@@ -749,7 +765,7 @@ function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
     try {
       if (adapter) return await adapter.wholeCapture(chans, run);
       const got: Frame[] = [];
-      for (const i of chans) got.push(await fetchChannel(i, 0, 30000, true, 'STR', run));
+      for (const i of chans) got.push(await heldChannel(i, wasRunning && !got.length ? STOP_TRIES : 1, run));
       if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error(t('channels came from different frames'));
       return got;
     } finally {

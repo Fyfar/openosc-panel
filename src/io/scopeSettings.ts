@@ -51,6 +51,7 @@ export function trigDiff(t: Trig, u: Trig, qual: boolean): string[] {
   else if (t.level !== u.level) c.push(`TRIG:EDGE:LEV ${volts(u.level)}`);
   if (t.nrej !== u.nrej) c.push(`TRIG:EDGE:NREJ ${onOff(u.nrej)}`);
   if (t.pos !== u.pos) c.push(`TRIG:POS ${u.pos}`);
+  if (t.hold !== u.hold) c.push(`TRIG:HOLD ${u.hold}`);
   return c;
 }
 
@@ -120,7 +121,7 @@ export const sweepOf = (r: string): Scope['sweep'] => (r.startsWith('SING') ? 'S
 // the meter's grouped ACQ:STAT? / ACQ:SETT? (0.22.9) answer the same fields in the same order, `|` between
 // them, one device pass each instead of 35 (scpi/scope.cpp StatusFields / SettingFields). null: a grouped
 // reply too short to trust; that read is dropped and the session goes back to single queries.
-type ScopeReplies = { status: StatusReply; settings: Settings | null; qual: QualReply | null; view: string[] };
+type ScopeReplies = { status: StatusReply; settings: Settings | null; qual: QualReply | null; view: string[]; hold: string };
 // The meter's per-channel view shift (permille of the screen height, 500 = none): not part of ACQ:SETT?.
 // POSITION<n> names the meter's input even under Swap CH1/CH2 (remote/menus.cpp), and it is no CHANn for Link to swap.
 // Then the Display → Samples row (FW.mean), as `index,"name"`.
@@ -130,25 +131,29 @@ const viewQ = (settings: boolean) => {
   if (!settings || !view) return [];
   return [...(link.swapped ? VIEW_Q.toReversed() : VIEW_Q), ...(mean ? ['DISP:CONT? REDUCTION'] : [])];
 };
+// The holdoff ('' without FW.holdoff) is not in ACQ:SETT? either: the last query, after the view's.
+export const holdQ = () => (get().caps.scope.holdoff ? ['TRIG:HOLD?'] : []);
+const extraQ = (settings: boolean) => (settings ? [...viewQ(settings), ...holdQ()] : []);
 export async function readScopeReplies(settings: boolean, head: string[] = []): Promise<ScopeReplies | null> {
   if (groupedReads()) return readGrouped(settings, head);
   const qual = settings && qualTrig();
-  const view = viewQ(settings);
-  const more = settings ? [...Object.values(SETTINGS_Q), ...(qual ? Object.values(QUAL_Q) : []), ...view] : [];
+  const extra = extraQ(settings);
+  const more = settings ? [...Object.values(SETTINGS_Q), ...(qual ? Object.values(QUAL_Q) : []), ...extra] : [];
   // *CLS: the counter queues -230 when there's no signal; don't let the queue fill.
   const vals = (await link.texts([...head, ...Object.values(STATUS_Q), ...more, '*CLS'])).slice(head.length);
-  return splitReplies(vals, settings, qual, view.length ? vals.slice(-view.length) : []);
+  return splitReplies(vals, settings, qual, extra.length ? vals.slice(-extra.length) : []);
 }
 
 const STATUS_N = Object.keys(STATUS_Q).length, SETTINGS_N = Object.keys(SETTINGS_Q).length, QUAL_N = Object.keys(QUAL_Q).length;
 
-function splitReplies(vals: string[], settings: boolean, qual: boolean, view: string[]): ScopeReplies {
-  const at = STATUS_N + SETTINGS_N;
+function splitReplies(vals: string[], settings: boolean, qual: boolean, extra: string[]): ScopeReplies {
+  const at = STATUS_N + SETTINGS_N, views = extra.length - holdQ().length;
   return {
     status: byKey(STATUS_Q, vals),
     settings: settings ? byKey(SETTINGS_Q, vals.slice(STATUS_N, at)) : null,
     qual: settings && qual ? byKey(QUAL_Q, vals.slice(at)) : null,
-    view,
+    view: extra.slice(0, Math.max(0, views)),
+    hold: extra[views] ?? '',
   };
 }
 
@@ -171,10 +176,10 @@ let groupedOff = -1;
 const groupedReads = () => get().caps.scope.grouped && link.opens !== groupedOff;
 
 async function readGrouped(settings: boolean, head: string[]): Promise<ScopeReplies | null> {
-  const [stat, sett, ...view] = (await link.texts([...head, 'ACQ:STAT?', ...(settings ? ['ACQ:SETT?'] : []), ...viewQ(settings), '*CLS'])).slice(head.length);
+  const [stat, sett, ...extra] = (await link.texts([...head, 'ACQ:STAT?', ...(settings ? ['ACQ:SETT?'] : []), ...extraQ(settings), '*CLS'])).slice(head.length);
   const status = fields(stat, STATUS_N), rest = settings ? fields(sett, SETTINGS_N + QUAL_N) : [];
   if (status && rest) { // ACQ:SETT? always carries the qualified fields
-    const r = splitReplies([...status, ...rest], settings, true, view);
+    const r = splitReplies([...status, ...rest], settings, true, extra);
     return link.swapped ? swapGrouped(r) : r; // its per-channel fields come in the meter's input order, unlike the single queries
   }
   // A whole NAN is a query that failed this once (busy, -230): drop the read. Too few fields: the format moved.
@@ -203,7 +208,7 @@ function qualOf(r: QualReply, t: Scope['trig']): Partial<Scope['trig']> {
 }
 
 // q: the qualified trigger replies, null on firmware without them (the fields then keep their value).
-export function settingsOf(r: Settings, q: QualReply | null, view: string[]): Partial<Scope> {
+export function settingsOf(r: Settings, q: QualReply | null, view: string[], hold: string): Partial<Scope> {
   const cur = get().scope;
   const ch = (i: 0 | 1) => {
     const n = i + 1, probe = num(r[`p${n}` as 'p1']), vd = num(r[`s${n}` as 's1']), offs = num(r[`o${n}` as 'o1']);
@@ -232,6 +237,7 @@ export function settingsOf(r: Settings, q: QualReply | null, view: string[]): Pa
       level: Number.isFinite(num(r.lev)) ? num(r.lev) : cur.trig.level,
       nrej: r.nrej === 'NAN' ? cur.trig.nrej : on(r.nrej),
       pos: Number.isFinite(num(r.pos)) ? num(r.pos) : cur.trig.pos,
+      hold: get().caps.scope.holdoff ? finite(hold, cur.trig.hold) : 0,
     },
     ...(Number.isFinite(num(r.mdep)) ? { mdepth: num(r.mdep) } : {}),
     roll: on(r.roll),

@@ -8,7 +8,8 @@ import { clamp, fmtTime } from '../format';
 import * as io from '../io';
 import { patchCh, useDev, type ScopeFold } from '../store';
 import { Btn, CH_COLOR, Seg, Slider, Stepper, typingIn } from '../ui';
-import { TriggerBody, trigText } from './ScopeTrigger';
+import { TriggerBody } from './ScopeTrigger';
+import { trigText } from './trigText';
 import { N_, t } from '../i18n';
 
 const setScope = (p: Partial<ReturnType<typeof useDev.getState>['scope']>) => useDev.getState().patch('scope', p);
