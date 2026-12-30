@@ -2,9 +2,9 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import { assert, near, passed } from './assert.mts';
 import { readdirSync, readFileSync } from 'node:fs';
-import { perDivText, probeText, type Unit, angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta, bodePlan, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, bodeMaxHz, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, parseHoldoff, interleaveBlockers, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, SHAPES, type TrigType } from '../src/device.ts';
+import { meterK, perDivText, probeText, type Unit, angleWidth, servoDuty, servoWidth, widthAngle, genHalvesScope, bodeEta, bodePlan, nextSignal, rssiOf, signalText, signalWarning, SIGNAL_NONE, bodeRangeError, bodeSlow, bodeSweepPlan, bodeMaxHz, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, parseHoldoff, interleaveBlockers, scaleFor, shownWorkspace, TIMEBASES, VDIV_MV, WORKSPACES, SHAPES, type TrigType } from '../src/device.ts';
 import { decDiff, parseDecCsv, parseDecRes } from '../src/io/decoder.ts';
-import { DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decLevelCh, decMatch, type DecKey, decOptions, decProtocol, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
+import { levelUnit, parseLevel, DEC_DEFAULTS, DEC_FIELDS, DEC_PROTOCOLS, decArg, decFields, decLevelCh, decMatch, type DecKey, decOptions, decProtocol, decProtocols, decReadFields, decRefusal, decValue, sbusChannels, ws2812Led } from '../src/decoder.ts';
 import { dbLevel, dmmRangeText, dmmValueText, fmtCharge, fmtDuration, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, approxFreq, hasMarks, measure, measureWithMarks, phaseDelay, powerOf, type MeasStat } from '../src/meas.ts';
 import { addStat, emptyStats, fitLevels, histogram, spanAtLeast, stdDev, windowExtent, heldIdx, fitTrendZoom, stepTrendZoom } from '../src/stats.ts';
@@ -24,7 +24,7 @@ import { dmmDiff } from '../src/io/dmm.ts';
 import { endpointTenths, loopValue, mappedText, parseLoopSet, parseOptions, percentShown, percentText, type LoopSet } from '../src/loop.ts';
 import { curveTracePlan, genDiff, parseGen } from '../src/io/gen.ts';
 import { arbBlock, codesOf, fromTrace, parseArbCsv, PRESETS, presetTable, rateError } from '../src/arb.ts';
-import { currentRefusal, initialTheme, mathBlocker, mathSet, mathShown, mathUnitOf, MEAS_MAX, MEAS_PICKS, powerBlocker, powerShown, resolveTheme, THEMES, unsavedData, useDev, type State } from '../src/store.ts';
+import { type Channel, currentRefusal, initialTheme, mathBlocker, mathSet, mathShown, mathUnitOf, MEAS_MAX, MEAS_PICKS, powerBlocker, powerShown, resolveTheme, THEMES, unsavedData, useDev, type State } from '../src/store.ts';
 import { loadPrefs, parsePrefs } from '../src/prefs.ts';
 import { setSound, setTestRef } from '../src/dmmtest.ts';
 import { decimate, flushPlan, Recording, REC_MAX } from '../src/recording.ts';
@@ -34,7 +34,7 @@ import { addRecord, clearPersistence, colourize, newPersistence, PERSIST_COLS, P
 import { dragPatch, plotHandles } from '../src/views/plotHandles.ts';
 import { wrap } from '../src/views/png.ts';
 import { cellText, sweepCells, sweepCsv, zCells, zCsv } from '../src/views/bodeText.ts';
-import { shownMeasPicks, stepAt, timebaseSteps, toggleMeasPick, typeChange } from '../src/views/screens.ts';
+import { probeChoices, shownMeasPicks, stepAt, timebaseSteps, toggleMeasPick, typeChange } from '../src/views/screens.ts';
 import { capsModel, fwAtLeast, fwHas, genMaxHz, MODELS, ONE_INPUT, openoscCaps, probesFor, SQUARE_ONLY } from '../src/caps/openosc.ts';
 // A board's record with no firmware level read: the uncapped limits (genMaxHz without dacCap).
 const C = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => openoscCaps(m, undefined), G = (m: 'ZT702S' | 'ZT703S' | 'ZT706S') => C(m).gen;
@@ -854,6 +854,17 @@ assert.deepEqual(unwrapPhase([42]), [42]);
     [{ unit: 'A', probe: 100, probeWas: 100 }, { unit: 'A', probe: 10, probeWas: 20 }, { unit: 'A', probe: 10, probeWas: 1 }, { unit: 'V', probe: 1000, probeWas: 1000 }], 'a shared ratio stays, else the first');
   const there = typeChange(caps, { probe: 1 }, 'A'), back = typeChange(caps, { ...there, probe: 100 }, 'V');
   assert.deepEqual([back.probe, typeChange(caps, back, 'A').probe], [1, 100], '×1 → 10 mV/A → ×1 → 10 mV/A');
+  // Shunts: the true A/V here, a preset times 1000 on the meter.
+  assert.deepEqual([probeChoices(caps, 'A'), [1, 0.1, 0.01].map((p) => probeText(p, 'A')), probeText(1, 'V'), probeText(1000, 'A')], [[10, 100, 1000, 0.01, 0.1, 1], ['1 Ω', '10 Ω', '100 Ω'], '×1', '1 mV/A']);
+  assert.deepEqual([probeChoices(openoscCaps('ZT703S', '0.24.5'), 'A'), probeChoices(caps, 'V').some((p) => p < 1)], [[], false], 'none on older firmware or a voltage');
+  const gone = typeChange(caps, { probe: 0.1 }, 'V');
+  assert.deepEqual([gone.probe, typeChange(caps, gone, 'A').probe], [1, 0.1], '10 Ω → Voltage → 10 Ω');
+  assert.deepEqual([perDivText({ vdivMv: 20, probe: 0.1, unit: 'A' }), meterK({ probe: 1, unit: 'V' }), meterK({ probe: 10, unit: 'A' }), meterK({ probe: 1, unit: 'A' })], ['2 mA/div', 1, 1, 1000]);
+  const ch = (probe: number, vdivMv = 50) => ({ on: true, coup: 'DC', unit: 'A', probe, vdivMv, offsetDiv: 1, shiftDiv: 0 }) as Channel;
+  const sc = (c: Channel, trig: Partial<State['scope']['trig']> = {}) => ({ ...g().scope, ch: [c, c], trig: { ...g().scope.trig, type: 'EDGE', src: 1, level: 0.001, ...trig } }) as State['scope'];
+  assert.deepEqual(scopeDiff(sc(ch(100)), { ...sc(ch(0.1), { level: 0.002 }), ch: [ch(0.1), ch(100)] }), ['CHAN1:PROB 100', 'CHAN1:SCAL 5', 'CHAN1:OFFS 5', 'TRIG:EDGE:LEV 2'], '10 mV/A → 10 Ω: the ratio it has, the level times 1000');
+  assert.deepEqual(trigDiff(sc(ch(1), { type: 'RUNT', lvLow: 0, lvHigh: 0 }).trig, sc(ch(1), { type: 'RUNT', lvLow: 0.001, lvHigh: 0.003 }).trig, true, 1000), ['TRIG:LEV:HIGH 3', 'TRIG:LEV:LOW 1'], 'a band too');
+  assert.deepEqual([levelUnit(ch(0.1)), levelUnit(ch(10)), ...['5', '5 mA', '5m', '0.005 A', '5000uA', 'x'].map((x) => parseLevel(x, 'mA')), parseLevel('5m', 'A')], ['mA', 'A', 5, 5, 5, 5, 5, null, 0.005], 'decoder levels in mA');
   const types = (a: Unit, b: Unit) => g().patch('scope', { ch: g().scope.ch.map((c, i) => ({ ...c, on: true, unit: [a, b][i], probe: [a, b][i] === 'A' ? 10 : 1, vdivMv: i ? 200 : 1000 })) as State['scope']['ch'] });
   useDev.setState({ caps, link: 'disconnected', mathIn: 0, mathR: 100, mathAc: true, math: { op: 'OFF', scale: 1, offsetDiv: 0, perR: false } });
   types('V', 'V');
@@ -1307,6 +1318,9 @@ assert.deepEqual(probesFor('0.22.11'), probesFor(undefined), '0.22.11 is not the
   const m = parseMeas('1000,3.3,1.8,0.001,0.99,0,3.3,1.5,30,10,NAN,1000.2,3.28,3.29,0.01,1,EDGE')!;
   assert.deepEqual([m.freq, m.vpp, m.rms, m.period, m.mean, m.min, m.max, m.acRms, m.duty, m.edges], [1000, 3.3, 1.8, 0.001, 0.99, 0, 3.3, 1.5, 30, 10]);
   assert.deepEqual([m.amp, m.top, m.base, m.clipped, m.src], [3.28, 3.29, 0.01, true, 'EDGE']);
+  const sh = parseMeas('1000,3.3,1.8,0.001,0.99,-1,3.3,1.5,30,10,NAN,1000.2,3.28,3.29,0.01,1,EDGE', 1000)!;
+  [[sh.vpp, m.vpp], [sh.rms, m.rms], [sh.mean, m.mean], [sh.min, -1], [sh.max, m.max], [sh.acRms, m.acRms], [sh.amp, m.amp], [sh.top, m.top], [sh.base, m.base]].forEach(([a, b], i) => near(a * 1000, b, 1e-9, `shunt: amplitude ${i}`));
+  assert.deepEqual([sh.freq, sh.period, sh.duty, sh.edges, sh.clipped], [m.freq, m.period, m.duty, m.edges, m.clipped], 'times and counts as they are');
   assert.ok(Number.isNaN(parseMeas('NAN,1,1,NAN,0,0,0,0,NAN,0,NAN,NAN,NAN,NAN,NAN,0,NONE')!.freq));
   assert.equal(parseMeas('NAN'), null, 'a failed query (-230) gives no readouts');
   // 0.22.0 (#171): CNT? is an approximate count, marked like SPEC; CNT is exact.

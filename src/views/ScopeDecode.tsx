@@ -4,8 +4,7 @@
 import { clsx } from 'clsx';
 import { Download, Keyboard } from 'lucide-react';
 import { useState } from 'react';
-import { DEC_FIELDS, DEC_GROUPS, decDetails, decFields, decLevelCh, decMatch, decProtocol, decRefusal, eventValue, asciiText, ws2812Led, type DecEvent, type DecField, type DecKey, type DecRes } from '../decoder';
-import type { Unit } from '../device';
+import { DEC_FIELDS, DEC_GROUPS, decDetails, decFields, decLevelCh, decMatch, decProtocol, decRefusal, eventValue, levelUnit, parseLevel, type Level, asciiText, ws2812Led, type DecEvent, type DecField, type DecKey, type DecRes } from '../decoder';
 import { decFieldOptions, decoderOffText, decoderSetup, decProtocolChoices, useDevice, type Device } from './screens';
 import { fmtDuration, fmtTime, parseSI } from '../format';
 import * as io from '../io';
@@ -89,21 +88,21 @@ function Setup() {
 }
 
 const UNIT: Partial<Record<DecKey, string>> = { baud: 'Bd', linBaud: 'Bd', crsfBaud: 'Bd', canRate: 'bit/s', fdRate: 'bit/s' };
-const fmtOf = (f: DecField & { kind: 'int' | 'volt' | 'time' | 'pct' }, level: Unit) =>
+const fmtOf = (f: DecField & { kind: 'int' | 'volt' | 'time' | 'pct' }, level: Level) =>
   f.kind === 'volt' ? (v: number) => `${v.toFixed(3)} ${level}` : f.kind === 'time' ? fmtTime : f.kind === 'pct' ? (v: number) => `${v.toFixed(1)} %` : (v: number) => String(v);
-const unitOf = (k: DecKey, f: DecField, level: Unit) => (f.kind === 'volt' ? level : f.kind === 'time' ? 's' : f.kind === 'pct' ? '%' : UNIT[k] ?? '');
+const unitOf = (k: DecKey, f: DecField, level: Level) => (f.kind === 'volt' ? level : f.kind === 'time' ? 's' : f.kind === 'pct' ? '%' : UNIT[k] ?? '');
 
 // Only the settings in force for the protocol. Keywords are buttons or lists; a typed number is checked
 // against the meter's range and step before it is sent (a refusal is said here, nothing goes out).
 function Settings() {
   const dec = useDev((s) => s.dec), ch = useDev((s) => s.scope.ch);
-  const levelOf = (k: DecKey) => ch[decLevelCh(k, dec)].unit;
+  const levelOf = (k: DecKey) => levelUnit(ch[decLevelCh(k, dec)]);
   const dev = useDevice();
   const [note, setNote] = useState<string | null>(null);
   const crsf = !!dev.decoder?.crsfBaud, p = decProtocol(dec.prot, crsf);
   const set = (k: DecKey, v: string | number) => { setNote(null); useDev.getState().patch('dec', { [k]: v }); };
   const commit = (k: DecKey, f: DecField) => (text: string) => {
-    const v = parseSI(text, unitOf(k, f, levelOf(k)));
+    const v = f.kind === 'volt' ? parseLevel(text, levelOf(k)) : parseSI(text, unitOf(k, f, levelOf(k)));
     const why = v === null ? t('"{text}" is not a number', { text: text.trim() }) : decRefusal(k, v, useDev.getState().dec, levelOf(k));
     if (why) setNote(why);
     else set(k, v!);

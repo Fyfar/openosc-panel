@@ -2,7 +2,8 @@
 // result and event types io/decoder.ts reads into the store, and how the events table shows and filters them.
 import { N_, t } from './i18n';
 import type { Caps } from './caps';
-import type { Unit } from './device';
+import { isShunt, type Unit } from './device';
+import { parseSI } from './format';
 
 // The meter's decoder (io/decoder.ts readDecoder): `on` its DEC:STAT?, `res` its DEC:RES? (null: no result),
 // `table` the events of the last revision downloaded, `offAtMeter` the meter switched it off while shown.
@@ -158,10 +159,19 @@ export function decLevelCh(k: DecKey, v: DecSetup): 0 | 1 {
   return src === 'CHAN2' ? 1 : 0;
 }
 
+// A shunt's levels stay the meter's number, which is its mA (meterK).
+export type Level = Unit | 'mA';
+export const levelUnit = (c: { probe: number; unit: Unit }): Level => (isShunt(c) ? 'mA' : c.unit);
+// A typed level: "5" is in the field's unit, "5 mA", "5m" and "0.005 A" say their own.
+export function parseLevel(text: string, level: Level): number | null {
+  const v = parseSI(text, level === 'V' ? 'V' : 'A');
+  return v !== null && level === 'mA' && Number.isNaN(Number(text)) ? +(v * 1000).toPrecision(9) : v;
+}
+
 const DEC_STEP = { int: 1, volt: 1e-3, time: 1e-9, pct: 0.1 };
 const DEC_UNIT = { int: '', time: ' s', pct: ' %' };
 // Why the meter would refuse this value (-222 range/step, -221 the CAN FD rate below the nominal), else null.
-export function decRefusal(k: DecKey, v: number, cur: DecValues, level: Unit = 'V'): string | null {
+export function decRefusal(k: DecKey, v: number, cur: DecValues, level: Level = 'V'): string | null {
   const f: DecField = DEC_FIELDS[k];
   if (f.kind === 'choice') return null;
   const unit = f.kind === 'volt' ? ` ${level}` : DEC_UNIT[f.kind];

@@ -1083,5 +1083,6 @@
   "Longer than a burst, shorter than the time between burst starts.": "Plus long qu’une salve, plus court que l’écart entre débuts de salves.",
   "Curve trace: X = CH2, Y = (CH1 − CH2) ÷ R, generator triangle at 20 Hz. The output stays on or off as it was.": "Caractéristique : X = CH2, Y = (CH1 − CH2) ÷ R, triangle 20 Hz du générateur. La sortie reste dans son état.",
   "The generator alone sweeps {range}: blue and white LEDs or bipolar sweeps need an amplifier before R. Pick R near the part's resistance.": "Le générateur seul balaie {range} : les LED bleues et blanches ou un balayage bipolaire demandent un amplificateur avant R. Choisissez R proche de la résistance du composant.",
-  "One ground for CH1, CH2 and the generator; mind the input rating with an amplifier. Current without a part: run Scope Zero and DC Gain on the meter.": "Masse commune à CH1, CH2 et au générateur ; avec un amplificateur, attention à la limite d’entrée. Courant sans composant : lancez Scope Zero et DC Gain sur l’instrument."
+  "One ground for CH1, CH2 and the generator; mind the input rating with an amplifier. Current without a part: run Scope Zero and DC Gain on the meter.": "Masse commune à CH1, CH2 et au générateur ; avec un amplificateur, attention à la limite d’entrée. Courant sans composant : lancez Scope Zero et DC Gain sur l’instrument.",
+  "The meter's screen shows mA as A.": "L'écran de l'appareil affiche les mA en A."
 }

@@ -931,10 +931,43 @@ await withScope({ fft: false, fw: '0.24.6', cfg: { 'TRIG:STAT?': 'STOP' } }, asy
   await until(() => scopeData.frames.length === 2, 'held frames');
   meterSets(s, 'CHAN2:UNIT AMP');
   assert.equal(units(), 'VV', 'the panel has not read it');
-  const { file } = await exported(s, 'csv');
+  const { sent, file } = await exported(s, 'csv');
   assert.equal((await file!.blob.text()).split('\n')[0], 'time_s,CH1_V,CH2_A');
+  assert.ok(!sent.includes('CHAN1:PROB?'), 'no shunt: the ratios are not asked');
 });
 CH_V();
+
+// --- shunts: the meter at the preset 1000 times the true ratio, everything read from it divided by 1000
+const peak = async (file: { blob: Blob }) => Math.max(...(await file.blob.text()).trim().split('\n').slice(1).map((l) => Math.abs(+l.split(',')[2])));
+for (const swapped of [false, true]) {
+  const what = swapped ? 'shunt, swapped' : 'shunt', input = swapped ? 1 : 2; // the screen's CH2
+  await withScope({ fft: true, pulse: true, fw: '0.24.6', cfg: { '*OPC?': '1', 'TRIG:STAT?': 'STOP', 'TRIG:EDGE:SOUR?': `CHAN${input}`, 'TRIG:EDGE:LEV?': '0.5' } }, async (s) => {
+    s.knob.units = true;
+    link.swapped = swapped;
+    useDev.setState({ fftSrc: 1 });
+    await until(() => scopeData.frames.length === 2, `${what}: held frames`);
+    meterSets(s, `CHAN${input}:UNIT AMP`);
+    meterSets(s, `CHAN${input}:PROB 100`);
+    const ch = () => useDev.getState().scope.ch[1], trig = () => useDev.getState().scope.trig, yinc = (i: number) => scopeData.frames.find((f) => f.ch === i)?.scale?.yinc;
+    await until(() => ch().unit === 'A' && ch().probe === 100 && scopeData.fft?.ch === 1, `${what}: 10 mV/A read`, 4000);
+    const clamp = { yinc: yinc(1)!, other: yinc(0), vpp: scopeData.meas[1]!.vpp, step: ch().vdivMv, offs: ch().offsetDiv, peak: await peak((await exported(s, 'csv')).file!) };
+    assert.deepEqual([trig().src, trig().level], [2, 0.5], `${what}: the level of that channel`);
+    useDev.setState({ link: 'connected' });
+    const { scope, patch } = useDev.getState(), from = s.dev.written.length;
+    patch('scope', { ch: [scope.ch[0], { ...scope.ch[1], probe: 0.1 }] });
+    await until(() => trig().level === 0.0005 && scopeData.meas[1]?.vpp === clamp.vpp / 1000 && scopeData.fft?.scale?.yinc === clamp.yinc / 1000, `${what}: level, readouts and FFT in true amperes`, 5000);
+    await sleep(1300); // past the edit's guard: the settings reads keep it
+    assert.deepEqual([ch().probe, ch().vdivMv, ch().offsetDiv, yinc(1), yinc(0)], [0.1, clamp.step, clamp.offs, clamp.yinc / 1000, clamp.other], `${what}: the shunt, the step and the other channel stay`);
+    assert.deepEqual([unitSets({ ...s, dev: { ...s.dev, written: s.dev.written.slice(from) } } as Fake)[0], s.units.u.errs], [`CHAN${input}:PROB 100`, []], `${what}: a ratio the meter takes`);
+    const near = (a: number, b: number, m: string) => assert.ok(b > 0 && Math.abs(a / b - 1) < 1e-3, `${what}: ${m}: ${a}, ${b}`);
+    near(await peak((await exported(s, 'csv')).file!), clamp.peak / 1000, 'the file has true amperes');
+    meterSets(s, `CHAN${input}:PROB 10`);
+    assert.equal(ch().probe, 0.1, 'the panel has not read it');
+    near(await peak((await exported(s, 'csv')).file!), clamp.peak, "a ratio just picked on the meter: the file has the meter's");
+    await until(() => ch().probe === 10 && yinc(1) === clamp.yinc, `${what}: the meter's choice wins`, 4000);
+  }).finally(() => { link.swapped = false; useDev.setState({ link: 'disconnected', fftSrc: 0 }); });
+  CH_V();
+}
 
 // --- measurement statistics: a stopped scope repeats its record, counted once; a setting change restarts them
 await withScope({ fft: false, pulse: true, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {

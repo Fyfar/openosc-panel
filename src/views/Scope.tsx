@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 import { AudioWaveform, ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Crosshair, Eraser, FileUp, Info, FileSpreadsheet, History, ImageDown, Keyboard, ListChecks, RotateCcw, Snowflake, Sparkles, Waves, Zap, ZoomIn, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { REDUCTIONS, type Reduction, HALVED_NOTE, interleaveBlockers, isRolling, perDivText, probeText, vdiv } from '../device';
+import { REDUCTIONS, type Reduction, HALVED_NOTE, interleaveBlockers, isRolling, isShunt, perDivText, probeText, vdiv } from '../device';
 import { ampOff, ch2Off, cmdOff, genHalved, interleaveNote, interleaveOff, memDepths, probeChoices, samplesShown, scopeChannels, stepAt, typeChange, useDevice, vdivSteps } from './screens';
 import { approxFreq, type MeasKey } from '../meas';
 import { refFits, timeWindow, type Interp, type Refs } from '../frame';
@@ -369,6 +369,7 @@ function ChannelBody({ i, c, onChange }: { i: 0 | 1; c: Channel; onChange: (p: P
         <Row label={t("Probe")}>
           <Select label={t('CH{n} probe', { n: i + 1 })} off={cmdOff(dev, 'CHAN1:PROB')} value={c.probe} options={probes.map((p) => ({ id: p, label: probeText(p, c.unit) }))} onChange={(probe) => onChange({ probe })} />
         </Row>
+        {isShunt(c) && <p className="text-[11px] text-muted">{t("The meter's screen shows mA as A.")}</p>}
       </div>
     </div>
   );
