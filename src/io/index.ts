@@ -10,7 +10,7 @@ import { modeOff } from '../caps/derive';
 import { stopDmmLog } from '../dmmlog';
 import { t } from '../i18n';
 import { matches, sleep, VID, type Transport } from '../link';
-import { allowedBle, blePipe, heardBle, pickBle, wifiUrl, wsPipe } from '../transports';
+import { allowedBle, asksForLan, blePipe, heardBle, LAN_OPEN_MS, pickBle, wifiUrl, wsPipe } from '../transports';
 import { useDev, type State } from '../store';
 import { applying, ctl, current, errText, fail, get, type Key, lastSent, link, localAt, looping, now, on, onOff, runLoop, serves, set, stopLoop } from './core';
 import { flushDec, leaveDecoder } from './decoder';
@@ -267,7 +267,12 @@ export async function listBle() {
 async function opener(kind: 'wifi' | 'ble', scope?: string): Promise<() => Promise<Transport>> {
   if (kind === 'wifi') {
     const typed = get().wsAddr, url = typed || wifiUrl();
-    return () => wsPipe(url, !!typed);
+    let openMs = typed && asksForLan(typed) ? LAN_OPEN_MS : undefined;
+    return () => {
+      const ms = openMs;
+      openMs = undefined; // a reconnect: the browser has its answer, and a long wait would use up the time for retries
+      return wsPipe(url, !!typed, ms);
+    };
   }
   const device = scope ? bleDevices.get(scope) : await pickBle();
   if (!device) throw new Error(t('the scope was not heard'));

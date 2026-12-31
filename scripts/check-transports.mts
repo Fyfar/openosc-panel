@@ -3,7 +3,7 @@
 import { assert, passed } from './assert.mts';
 import { Link, sleep } from '../src/link.ts';
 import { SIGNAL_NONE } from '../src/device.ts';
-import { blePipe, choicesAt, linksAt, type Place, wsAddress, wsPipe } from '../src/transports.ts';
+import { blePipe, choicesAt, LAN_OPEN_MS, linksAt, type Place, wsAddress, wsPipe } from '../src/transports.ts';
 import { link } from '../src/io/core.ts';
 import { connect, disconnect, setMode } from '../src/io/index.ts';
 import { scopeData } from '../src/io/scopeData.ts';
@@ -106,7 +106,14 @@ Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Fake
   FakeWS.accept = true;
   FakeWS.asleep = true;
   await assert.rejects(wsPipe('ws://openosc.local:5026/scpi'), /no answer .* Wake it/, 'a silent module is not called busy');
+  // A typed address is another device's: the messages name the address, not the module.
+  const typed = 'ws://192.168.1.9:5025/';
+  const says = (what: RegExp) => (e: Error) => what.test(e.message) && e.message.includes(typed) && !/Wireless Module/.test(e.message);
+  await assert.rejects(wsPipe(typed, true, 20), says(/^no answer from/), 'a typed address that stays silent');
   FakeWS.asleep = false;
+  FakeWS.accept = false;
+  await assert.rejects(wsPipe(typed, true), says(/refused the connection/), 'a typed address that refuses');
+  FakeWS.accept = true;
 }
 
 // --- a fake GATT device with the Nordic UART Service ---------------------------------------------------
@@ -314,10 +321,42 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   await disconnect();
 }
 
-// A typed address (another firmware's simulator): ws:// with a port; from an https page only this computer.
+// --- the first connect to a typed local network address waits for the browser's prompt; a reconnect doesn't ---
+{
+  const waits: number[] = [], real = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms === 8000 || ms === LAN_OPEN_MS) waits.push(ms);
+    return real(fn, ms, ...rest);
+  }) as typeof setTimeout;
+  const opens = async (wsAddr: string) => {
+    waits.length = 0;
+    useDev.setState({ link: 'disconnected', error: null, wsAddr });
+    await connect('wifi');
+    assert.equal(st().link, 'connected', `connected: ${wsAddr || 'the module'}`);
+    return waits[0];
+  };
+  assert.equal(await opens('ws://localhost:5026/'), 8000, 'this computer: no prompt');
+  await disconnect();
+  assert.equal(await opens(''), 8000, 'the module: no prompt');
+  await disconnect();
+  assert.equal(await opens('ws://192.168.1.9:5026/'), LAN_OPEN_MS, 'a local network address: time to answer the prompt');
+  waits.length = 0;
+  const sockets = FakeWS.opened;
+  FakeWS.last.close();
+  await until(() => st().link === 'connected' && FakeWS.opened > sockets, 'a dropped typed link is reopened', 6000);
+  assert.equal(waits[0], 8000, 'a reconnect waits as before');
+  await disconnect();
+  useDev.setState({ wsAddr: '' });
+  globalThis.setTimeout = real;
+}
+
+// A typed address (another firmware's simulator): ws:// with a port; from an https page only this computer and the local network.
 assert.equal(wsAddress(' ws://localhost:5026 '), 'ws://localhost:5026/', 'trimmed, normalized');
 assert.equal(wsAddress('ws://192.168.1.9:5026/scpi'), 'ws://192.168.1.9:5026/scpi', 'a LAN host from an http page');
-assert.equal(wsAddress('ws://192.168.1.9:5026', true), null, 'not from an https page');
+for (const host of ['192.168.1.9', '10.0.0.7', '172.16.0.1', '172.31.255.1', '169.254.3.4', '[fe80::1]', '[fd12:3456::1]', 'scope.local'])
+  assert.equal(wsAddress(`ws://${host}:5026`, true), `ws://${host}:5026/`, `local network from https: ${host}`);
+for (const host of ['8.8.8.8', '172.15.0.1', '172.32.0.1', '192.169.1.1', '[2001:db8::1]', 'example.com', '10.example.com', '192.168.1.9.example.com', 'local', 'scope.local.example.com'])
+  assert.equal(wsAddress(`ws://${host}:5026`, true), null, `not from an https page: ${host}`);
 assert.equal(wsAddress('ws://127.0.0.1:5026', true), 'ws://127.0.0.1:5026/', 'loopback from https');
 assert.equal(wsAddress('ws://[::1]:5026', true), 'ws://[::1]:5026/', 'IPv6 loopback from https');
 for (const bad of ['ws://localhost', 'wss://localhost:1', 'http://localhost:5026', 'localhost:5026', 'ws://'])

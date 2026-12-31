@@ -8,7 +8,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { genSummary, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import { connectTexts, MODULE_BUILD, msgText } from './caps';
 import * as io from './io';
-import { choicesAt, here, linksAt, onModule, wsAddress } from './transports';
+import { asksForLan, choicesAt, here, linksAt, onModule, wsAddress } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
 import { set, setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { boardLabel, cmdOff, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, linkBusy, useDevice, workspaceOff } from './views/screens';
@@ -540,7 +540,8 @@ function OtherDevices({ kind, secure }: { kind: LinkKind; secure: boolean }) {
         }}
         className={clsx('w-full rounded-md border bg-canvas px-2 py-1.5 font-mono text-sm', bad ? 'border-danger' : 'border-border')}
       />
-      {bad && <span className="text-danger">{secure ? t('From this page only an address on this computer works (ws://localhost:port).') : t('Not a ws://host:port address.')}</span>}
+      {bad && <span className="text-danger">{secure ? t('From this page only an address on this computer or your local network works (ws://192.168.1.20:port, ws://name.local:port).') : t('Not a ws://host:port address.')}</span>}
+      {secure && wsAddr && asksForLan(wsAddr) && <span className="text-muted">{t('Chrome and Edge only. Allow access to the local network when the browser asks. The OpenOSC Wireless Module works only from its own page, not from this one.')}</span>}
     </label>
   );
 }
