@@ -41,14 +41,24 @@ export const choicesAt = (p: Place): LinkKind[] => {
 };
 
 // A typed WebSocket address (`ws://host:port[/path]`), null when it isn't one. From an https page the browser
-// connects only to this computer (localhost, 127.0.0.1, [::1]); other hosts work from an http page.
+// connects only to this computer and, in Chrome and Edge once the user allows it (Local Network Access), to a host it
+// can tell is on the local network by its name alone: a private address or `.local`. Other hosts work from an http page.
 export function wsAddress(text: string, secure = false): string | null {
   let u: URL;
   try { u = new URL(text.trim()); } catch { return null; }
   if (u.protocol !== 'ws:' || !u.port) return null;
-  return secure && !isLoopback(u.hostname) ? null : u.href;
+  return secure && !isLoopback(u.hostname) && !isLocalNet(u.hostname) ? null : u.href;
 }
+// A typed address on this computer: read at USB's speed (COMMANDS.md "Link speed").
+export const onThisComputer = (address: string) => isLoopback(new URL(address).hostname);
 const isLoopback = (host: string) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
+// `host` is a URL's hostname, so an IPv4 address is in its dotted form and a name in lower case. The patterns take a whole
+// address: `10.example.com` is a public name.
+const PRIVATE_V4 = /^(10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))(\.\d+)+$/;
+const PRIVATE_V6 = /^\[f([cd][\da-f]|e[89ab])[\da-f]:/; // fc00::/7, fe80::/10
+const isLocalNet = (host: string) => host.endsWith('.local') || PRIVATE_V4.test(host) || PRIVATE_V6.test(host);
+// Whether the browser asks the user before it connects a secure page to this typed address (Local Network Access).
+export const asksForLan = (address: string) => isLocalNet(new URL(address).hostname);
 
 // The module serves the page and the socket on one host; `npm run dev` proxies /scpi to a module.
 export const wifiUrl = () => (DEV ? `ws://${location.host}/scpi` : `ws://${location.hostname}:5026/scpi`);
@@ -73,16 +83,19 @@ const WS_FRAME = 1024; // the module's input buffer: a larger frame closes the s
 // The module's mDNS answers A but never AAAA: macOS waits 5 s for it on `openosc.local` (Chrome asks for both,
 // Safari connects on the A record), so the open must outlast that.
 const WS_OPEN_MS = 8000;
+// The first connect to an address the browser asks about (asksForLan): the user's answer counts into the open.
+export const LAN_OPEN_MS = 30_000;
 
 // The page must be the module's own (or the dev proxy): any other Origin gets 403, a second client 409.
-export async function wsPipe(url: string, typed = false): Promise<Transport> {
+// `typed`: another device's address, not the module's.
+export async function wsPipe(url: string, typed = false, openMs = WS_OPEN_MS): Promise<Transport> {
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   const box = inbox();
   ws.addEventListener('message', (e) => box.push(typeof e.data === 'string' ? enc.encode(e.data) : new Uint8Array(e.data)));
   ws.addEventListener('close', box.end);
   try {
-    await opened(ws);
+    await opened(ws, openMs, typed ? url : '');
   } catch (e) {
     ws.close();
     box.end();
@@ -94,7 +107,7 @@ export async function wsPipe(url: string, typed = false): Promise<Transport> {
       for (let i = 0; i < chunk.length; i += WS_FRAME) ws.send(chunk.slice(i, i + WS_FRAME));
     },
   });
-  return { kind: 'wifi', local: typed && isLoopback(new URL(url).hostname), readable: box.readable, writable, close: () => { box.end(); return closed(ws); } };
+  return { kind: 'wifi', local: typed && onThisComputer(url), readable: box.readable, writable, close: () => { box.end(); return closed(ws); } };
 }
 
 // The module has one slot and frees it once the closing handshake is through: until then a new connect gets 409.
@@ -111,7 +124,8 @@ function closed(ws: WebSocket) {
 
 // A refused handshake (403, 409) only shows as a close: the browser hides the status. A sleeping or
 // unreachable module answers nothing, so the open times out instead.
-function opened(ws: WebSocket) {
+// `address`: a typed one, whose device the messages can't know; '' for the module.
+function opened(ws: WebSocket, openMs: number, address: string) {
   return new Promise<void>((resolve, reject) => {
     const done = (error?: Error) => {
       clearTimeout(timer);
@@ -120,9 +134,13 @@ function opened(ws: WebSocket) {
       if (error) reject(error); else resolve();
     };
     const ok = () => done();
-    const refused = () => done(new Error(t('the Wireless Module refused Wi-Fi SCPI: another client holds it, or it is off in Settings → Wireless Module. After a lost connection, try again in 30 s')));
-    const silent = () => done(new Error(t('no answer from the Wireless Module. Wake it in Settings → Wireless Module → Power (it sleeps when idle) and check it is on this network')));
-    const timer = setTimeout(silent, WS_OPEN_MS);
+    const refused = () => done(new Error(address
+      ? t('{address} refused the connection. Check the address and the port, that no other client is connected, and that the browser may access the local network', { address })
+      : t('the Wireless Module refused Wi-Fi SCPI: another client holds it, or it is off in Settings → Wireless Module. After a lost connection, try again in 30 s')));
+    const silent = () => done(new Error(address
+      ? t('no answer from {address}. Check that the device is on and on this network', { address })
+      : t('no answer from the Wireless Module. Wake it in Settings → Wireless Module → Power (it sleeps when idle) and check it is on this network')));
+    const timer = setTimeout(silent, openMs);
     ws.addEventListener('open', ok);
     ws.addEventListener('close', refused);
   });

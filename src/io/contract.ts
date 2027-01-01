@@ -7,7 +7,7 @@ import type { Adapter } from './adapter';
 import { untilRecord, bodePts, sweeping } from './bode';
 import { get, link, now, on, set, slowLink } from './core';
 import { scopeData } from './scopeData';
-import { heldZoom, screenWindow } from './scopeZoom';
+import { heldZoom, LIVE_PTS, screenWindow } from './scopeZoom';
 import { isRolling } from '../device';
 import { bucketMode, FFT_MS, fftWindow, geoKey, howOf, modeCmd, parseFrame, strideOf, wavRun, type Live, type PointMode } from './scope';
 
@@ -34,7 +34,8 @@ function headOf(st: Live) {
 // The first read under new settings takes the whole capture in `pts` points; each later one the screen's window
 // of the capture the last reply described. NAN: nothing new yet, no error.
 async function liveFrames(st: Live, pts: number, mode: PointMode): Promise<Frame[]> {
-  const ask = askOf(st, pts, mode);
+  const fast = link.kind === 'wifi' && get().fastLink && mode !== 'STR'; // STR: X-Y and MATH, which keep their own count
+  const ask = askOf(st, fast ? LIVE_PTS : pts, mode);
   st.how = `FRAM ${ask.pts || 'all'} ${howOf(ask.mode)}/ch`;
   const [r] = await wavRun([`WAV:STAR ${ask.first + 1}`, `WAV:STOP ${ask.stop}`, `WAV:POIN ${ask.pts}`, ...modeCmd(ask.mode), 'WAV:FRAM?'], FRAMED_MS);
   if (!r.bin) { await sleep(NOTHING_NEW_MS); return []; }

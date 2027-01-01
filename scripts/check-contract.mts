@@ -424,19 +424,19 @@ class BridgeWS extends EventTarget {
   close() { if (this.readyState !== 3) { this.readyState = 3; this.dispatchEvent(new Event('close')); } }
 }
 Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Object.assign(BridgeWS, { OPEN: 1 }) });
-for (const [addr, pts] of [['ws://127.0.0.1:5025/scpi', 1024], ['ws://localhost:5025/scpi', 1024], ['ws://192.168.1.20:5026/scpi', 320]] as const) {
+for (const [addr, pts, fastLink] of [['ws://127.0.0.1:5025/scpi', 1024, false], ['ws://localhost:5025/scpi', 1024, false], ['ws://192.168.1.20:5026/scpi', 320, false], ['ws://192.168.1.20:5026/scpi', 1024, true]] as const) {
   const d = contractDevice({ cap: FULL, record: 3072, interval: 1e-6, triggered: true, grow: 0, nanEvery: 0, dmmCode: 0 });
   BridgeWS.port = d.port as never;
-  useDev.setState({ mode: 'scope', link: 'disconnected', error: null, wsAddr: addr });
+  useDev.setState({ mode: 'scope', link: 'disconnected', error: null, wsAddr: addr, fastLink });
   await connect('wifi');
   assert.deepEqual([get().link, link.kind], ['connected', 'wifi'], `${addr}: connected as a Wi-Fi link`);
   await until(() => d.written.some((c) => c.startsWith('WAV:POIN ') && c !== 'WAV:POIN 0'), `${addr}: a live read`, 4000);
   await sleep(300);
   const asked = [...new Set(d.written.filter((c) => /^WAV:POIN [1-9]/.test(c)))];
-  assert.deepEqual(asked, [`WAV:POIN ${pts}`], `${addr}: the running trace asks ${pts} points (${asked.join(' ')})`);
+  assert.deepEqual(asked, [`WAV:POIN ${pts}`], `${addr}${fastLink ? ', fast link' : ''}: the running trace asks ${pts} points (${asked.join(' ')})`);
   await disconnect();
 }
-useDev.setState({ wsAddr: '' });
+useDev.setState({ wsAddr: '', fastLink: false });
 // OpenOSC (commands null) on a local address: still slow. Set by hand: the decision, not a meter on a socket.
 link.kind = 'wifi';
 (link as unknown as { local: boolean }).local = true;

@@ -224,6 +224,10 @@ After a Disconnect, **Reconnect** takes you back to the same meter without the d
 - **USB:** Chrome, Edge, Opera or Firefox 151+ on desktop. Safari and iOS have no Web Serial.
 - **Wi-Fi:** the Wireless Module and **OpenOSC 0.22.19 or newer** on both the meter and the
   module. Any browser, phones and tablets included.
+- **Wi-Fi, other firmware:** a device with its own WebSocket works from the live app too: choose **Wi-Fi** and type its
+  address, `ws://192.168.1.20:5025` or `ws://name.local:5025`. Chrome or Edge, which ask for access to the local
+  network. The OpenOSC Wireless Module works only from its own page. On a fast link, **Fast link (1024 points)** under
+  the address gives a running trace more detail.
 - **Bluetooth:** the Wireless Module and **OpenOSC 0.23.20 or newer** on both. Chrome or Edge.
 
 > [!CAUTION]
