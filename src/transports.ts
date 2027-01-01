@@ -49,6 +49,8 @@ export function wsAddress(text: string, secure = false): string | null {
   if (u.protocol !== 'ws:' || !u.port) return null;
   return secure && !isLoopback(u.hostname) && !isLocalNet(u.hostname) ? null : u.href;
 }
+// A typed address on this computer: read at USB's speed (COMMANDS.md "Link speed").
+export const onThisComputer = (address: string) => isLoopback(new URL(address).hostname);
 const isLoopback = (host: string) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
 // `host` is a URL's hostname, so an IPv4 address is in its dotted form and a name in lower case. The patterns take a whole
 // address: `10.example.com` is a public name.
@@ -105,7 +107,7 @@ export async function wsPipe(url: string, typed = false, openMs = WS_OPEN_MS): P
       for (let i = 0; i < chunk.length; i += WS_FRAME) ws.send(chunk.slice(i, i + WS_FRAME));
     },
   });
-  return { kind: 'wifi', local: typed && isLoopback(new URL(url).hostname), readable: box.readable, writable, close: () => { box.end(); return closed(ws); } };
+  return { kind: 'wifi', local: typed && onThisComputer(url), readable: box.readable, writable, close: () => { box.end(); return closed(ws); } };
 }
 
 // The module has one slot and frees it once the closing handshake is through: until then a new connect gets 409.

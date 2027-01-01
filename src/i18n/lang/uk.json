@@ -955,6 +955,7 @@
   "Chrome and Edge only. Allow access to the local network when the browser asks. The OpenOSC Wireless Module works only from its own page, not from this one.": "Лише Chrome та Edge. Дозвольте доступ до локальної мережі, коли браузер запитає. Wireless Module OpenOSC працює лише зі своєї сторінки, не з цієї.",
   "{address} refused the connection. Check the address and the port, that no other client is connected, and that the browser may access the local network": "{address}: у підключенні відмовлено. Перевірте адресу й порт, чи не підключено інший клієнт і чи дозволено браузеру доступ до локальної мережі",
   "no answer from {address}. Check that the device is on and on this network": "немає відповіді від {address}. Перевірте, що пристрій увімкнено і він у цій мережі",
+  "Fast link (1024 points)": "Швидкий зв’язок (1024 точки)",
   "Not a ws://host:port address.": "Це не адреса виду ws://хост:порт.",
   "Not reported by this device's firmware": "Прошивка цього пристрою про це не повідомляє",
   "Fixed level": "Фіксований рівень",

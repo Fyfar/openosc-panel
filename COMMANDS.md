@@ -38,6 +38,8 @@ blocks you want, nothing else is sent to your device.
   capture.
 - **Link speed:** over Wi-Fi and Bluetooth the panel counts on about 70 kB/s, 10 to 15 ms a round trip and
   stalls of 2 to 6 s, so it asks for fewer points there ([How the panel reads captures](#how-the-panel-reads-captures)).
+  If your device's Wi-Fi is faster, the user can turn on **Fast link (1024 points)** under its address: only a running
+  trace's points change, the timeouts stay.
   A reply larger than 64 kB is asked for only when the user starts it (screenshot, export). A WebSocket address
   other than this computer's counts as Wi-Fi.
 
@@ -179,8 +181,8 @@ CHAN2,0,0,4,1,1e-6,-1e-6,0,0.04,0,128
    in the capture, even before its first sample. Without a trigger, around sample
    `floor((record − 1) × TRIG:POS / 100) + 1` with `HPOS`, `floor((record − 1) / 2) + 1` without it.
 3. Points an input, `n`:
-   - running trace: 1024 over USB, 320 over Wi-Fi, 512 over Bluetooth (`PEAK`, `STR` when the window has no more
-     samples than `n`); stopped: 1024 on every link, read again about 4 times a second;
+   - running trace: 1024 over USB, 320 over Wi-Fi (1024 with **Fast link**), 512 over Bluetooth (`PEAK`, `STR` when
+     the window has no more samples than `n`); stopped: 1024 on every link, read again about 4 times a second;
    - X-Y and MATH: 8192 single samples (`STR`), 1024 while running over Wi-Fi or Bluetooth;
    - FFT on: `WAV:POIN 0` over a window of up to 65536 samples, 8192 while running over Wi-Fi or Bluetooth, every
      500 ms;
@@ -333,6 +335,8 @@ Not in this version.
 
 ## Changes
 
+- **2027-01-01:** the user can ask for 1024 points of a running trace over Wi-Fi (**Fast link**). Nothing changes for a
+  device.
 - **2026-12-22:** the panel places a triggered window from `xorigin` plus `TIM:OFFS`, so a firmware may keep its
   trigger anywhere in the capture; `TIM:OFFS` no longer has to move the trigger within it.
 - **2026-12-21:** `WIN` required; the `WAV:FRAM?` header adds `samples`, `interval` and `record`; `xorigin` without a

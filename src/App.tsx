@@ -8,7 +8,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { genSummary, LINK_LABEL, reconnectMs, shownWorkspace, signalQuality, signalText, signalWarning, SWITCH_MS, WORKSPACES, type LinkKind, type Mode, type Workspace } from './device';
 import { connectTexts, MODULE_BUILD, msgText } from './caps';
 import * as io from './io';
-import { asksForLan, choicesAt, here, linksAt, onModule, wsAddress } from './transports';
+import { asksForLan, choicesAt, here, linksAt, onModule, onThisComputer, wsAddress } from './transports';
 import { language, LANGUAGES, N_, setLanguage, t } from './i18n';
 import { set, setWorkspace, THEMES, unsavedData, useDev } from './store';
 import { boardLabel, cmdOff, modeTabOff, calOff, deviceOf, filesOff, firmwareLabel, linkBusy, useDevice, workspaceOff } from './views/screens';
@@ -523,26 +523,29 @@ function ConnectScreen() {
 
 // Firmware other than OpenOSC (COMMANDS.md): its serial port has another USB ID, its socket another address.
 function OtherDevices({ kind, secure }: { kind: LinkKind; secure: boolean }) {
-  const allPorts = useDev((s) => s.allPorts), wsAddr = useDev((s) => s.wsAddr);
+  const allPorts = useDev((s) => s.allPorts), wsAddr = useDev((s) => s.wsAddr), fastLink = useDev((s) => s.fastLink);
   const [text, setText] = useState(wsAddr);
   const bad = text.trim() !== '' && !wsAddress(text, secure);
   if (kind === 'usb') return <div className="mt-3"><Toggle label={t('Show all serial ports (other firmware)')} on={allPorts} onChange={(v) => set({ allPorts: v })} /></div>;
   if (kind !== 'wifi' || MODULE_BUILD) return null;
   return (
-    <label className="mt-3 block space-y-1 text-xs">
-      <span className="text-muted">{t('Other address (other firmware), e.g. ws://localhost:5026')}</span>
-      <input
-        value={text}
-        placeholder="ws://host:port"
-        onChange={(e) => {
-          setText(e.target.value);
-          set({ wsAddr: wsAddress(e.target.value, secure) ?? '' }); // a half-typed address is no address
-        }}
-        className={clsx('w-full rounded-md border bg-canvas px-2 py-1.5 font-mono text-sm', bad ? 'border-danger' : 'border-border')}
-      />
-      {bad && <span className="text-danger">{secure ? t('From this page only an address on this computer or your local network works (ws://192.168.1.20:port, ws://name.local:port).') : t('Not a ws://host:port address.')}</span>}
-      {secure && wsAddr && asksForLan(wsAddr) && <span className="text-muted">{t('Chrome and Edge only. Allow access to the local network when the browser asks. The OpenOSC Wireless Module works only from its own page, not from this one.')}</span>}
-    </label>
+    <div className="mt-3 space-y-2">
+      <label className="block space-y-1 text-xs">
+        <span className="text-muted">{t('Other address (other firmware), e.g. ws://localhost:5026')}</span>
+        <input
+          value={text}
+          placeholder="ws://host:port"
+          onChange={(e) => {
+            setText(e.target.value);
+            set({ wsAddr: wsAddress(e.target.value, secure) ?? '' }); // a half-typed address is no address
+          }}
+          className={clsx('w-full rounded-md border bg-canvas px-2 py-1.5 font-mono text-sm', bad ? 'border-danger' : 'border-border')}
+        />
+        {bad && <span className="text-danger">{secure ? t('From this page only an address on this computer or your local network works (ws://192.168.1.20:port, ws://name.local:port).') : t('Not a ws://host:port address.')}</span>}
+        {secure && wsAddr && asksForLan(wsAddr) && <span className="text-muted">{t('Chrome and Edge only. Allow access to the local network when the browser asks. The OpenOSC Wireless Module works only from its own page, not from this one.')}</span>}
+      </label>
+      {wsAddr && !onThisComputer(wsAddr) && <Toggle label={t('Fast link (1024 points)')} on={fastLink} onChange={(v) => set({ fastLink: v })} />}
+    </div>
   );
 }
 

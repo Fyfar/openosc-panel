@@ -136,6 +136,7 @@ export type State = {
   // WebSocket address (a firmware's simulator), '' for the Wireless Module's own. Not saved: a reload is OpenOSC's again.
   allPorts: boolean;
   wsAddr: string;
+  fastLink: boolean; // at a typed address: a running trace in 1024 points, not Wi-Fi's 320 (contract devices). Not saved either
   dmmDbRef: number | null;
   trendY: TrendY | null;
   fft: boolean;
@@ -332,6 +333,7 @@ export const useDev = create<State>((set) => ({
   pip: false,
   allPorts: false,
   wsAddr: '',
+  fastLink: false,
   dmmDbRef: null,
   trendY: null,
   fft: false,

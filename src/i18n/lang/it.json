@@ -955,6 +955,7 @@
   "Chrome and Edge only. Allow access to the local network when the browser asks. The OpenOSC Wireless Module works only from its own page, not from this one.": "Solo Chrome ed Edge. Consenti l'accesso alla rete locale quando il browser lo chiede. Il Wireless Module di OpenOSC funziona solo dalla propria pagina, non da questa.",
   "{address} refused the connection. Check the address and the port, that no other client is connected, and that the browser may access the local network": "{address} ha rifiutato la connessione. Controlla l'indirizzo e la porta, che nessun altro client sia connesso e che il browser possa accedere alla rete locale",
   "no answer from {address}. Check that the device is on and on this network": "nessuna risposta da {address}. Controlla che il dispositivo sia acceso e su questa rete",
+  "Fast link (1024 points)": "Collegamento veloce (1024 punti)",
   "Not a ws://host:port address.": "Non è un indirizzo ws://host:porta.",
   "Not reported by this device's firmware": "Non indicato dal firmware di questo dispositivo",
   "Fixed level": "Livello fisso",
